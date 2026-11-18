@@ -1,0 +1,38 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+*.egg-info/
+dist/
+build/
+
+# Secrets et configuration locale
+.env
+.env.*
+!.env.example
+
+# Système et éditeurs
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.log
+
+# Modèles, jeux de données et résultats d'entraînement (jamais dans Git)
+*.onnx
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.pkl
+donnees/
+datasets/
+work_dirs/
+runs/

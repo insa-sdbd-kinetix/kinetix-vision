@@ -1,0 +1,48 @@
+# Vérifications lancées automatiquement à chaque "git commit".
+# Installation (une seule fois par personne, après avoir cloné le dépôt) :
+#   pip install pre-commit
+#   pre-commit install
+
+repos:
+  # Vérifications générales, valables pour tous les fichiers
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: trailing-whitespace        # supprime les espaces en fin de ligne
+      - id: end-of-file-fixer          # ajoute un retour à la ligne en fin de fichier
+      - id: check-merge-conflict       # bloque si des marqueurs de conflit (<<<<<<<) sont restés
+      - id: check-yaml                 # vérifie que les fichiers .yml / .yaml sont valides
+      - id: check-json                 # vérifie que les fichiers .json sont valides
+      - id: check-toml                 # vérifie que les fichiers .toml sont valides
+      - id: check-added-large-files    # bloque les fichiers de plus de 5 Mo
+        args: ["--maxkb=5000"]
+      - id: detect-private-key         # bloque les clés privées ajoutées par erreur
+
+  # Recherche de secrets (mots de passe, jetons, clés d'API)
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.21.2
+    hooks:
+      - id: gitleaks
+
+  # Formatage et analyse du code Python
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.12.0
+    hooks:
+      - id: ruff-check
+        args: ["--fix"]
+      - id: ruff-format
+
+  # Règles propres au projet
+  - repo: local
+    hooks:
+      - id: pas-de-video
+        name: Pas de vidéo dans le dépôt
+        entry: "Les vidéos ne vont jamais dans Git (licences et poids). Retire ce fichier du commit."
+        language: fail
+        files: '(?i)\.(mp4|mov|mkv|avi|webm)$'
+
+      - id: pas-de-poids
+        name: Pas de poids de modèle dans le dépôt
+        entry: "Les poids des modèles vont dans le stockage objet (bucket modeles), jamais dans Git."
+        language: fail
+        files: '(?i)\.(onnx|pt|pth|ckpt|safetensors|pkl)$'
