@@ -1,0 +1,17 @@
+## 1. Points non vus (45 points, ajustement sur 20 cliquables)
+- calibration fournie (même 45 points) : médiane 1.31 m, p90 8.54 m, max 13.79 m
+- plaque mince, 20 points cliquables : médiane 8.48 m, p90 20.83 m, max 29.68 m
+- homographie 4 coins (image brute) : médiane 12.03 m, p90 22.57 m, max 26.14 m
+- plaque mince, 23 points (20 + centre) : médiane 8.06 m, p90 19.80 m, max 32.23 m (42 non vus)
+- calibration fournie (mêmes 42 points) : médiane 1.32 m, p90 9.08 m, max 13.79 m
+- plaque mince, 10 points au hasard (200 tirages) : médiane des médianes 8.89 m, p90 12.99 m
+- plaque mince, 20 points au hasard (200 tirages) : médiane des médianes 5.05 m, p90 7.07 m
+- plaque mince, 30 points au hasard (200 tirages) : médiane des médianes 3.29 m, p90 4.86 m
+
+## 2. Pieds des joueurs (boîtes de la vérité MOT -> positions GSR)
+(120 images du clip, une toutes les 2 s)
+- calibration fournie : médiane 1.33 m, p90 6.09 m, max 17.20 m
+- plaque mince, 20 points cliquables : médiane 9.88 m, p90 18.79 m, max 48.59 m
+- plaque mince, 23 points (20 + centre) : médiane 4.51 m, p90 11.26 m, max 43.81 m
+- plaque mince, 65 points : médiane 2.93 m, p90 8.03 m, max 13.94 m
+- homographie 4 coins (image brute) : médiane 11.69 m, p90 19.15 m, max 35.49 m

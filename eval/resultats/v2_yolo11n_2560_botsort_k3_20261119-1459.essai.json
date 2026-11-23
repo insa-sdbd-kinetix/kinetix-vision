@@ -1,0 +1,81 @@
+{
+  "nom": "v2_yolo11n_2560_botsort_k3",
+  "date": "2026-11-19T15:14:13",
+  "resultat": "eval/resultats/v2_yolo11n_2560_botsort_k3_20261119-1459.json",
+  "video": "donnees/soccertrack_v2/mot/clips/128057.mp4",
+  "video_id": "v2",
+  "debut": 3450,
+  "fin": 4200,
+  "n_images": 750,
+  "resolution": [
+    4096,
+    1080
+  ],
+  "modele": "donnees/modeles/yolo11n.pt",
+  "imgsz": 2560,
+  "tuiles": false,
+  "tracker": "botsort",
+  "conf": 0.1,
+  "marge_filtre_m": 2.0,
+  "k_equipes": 3,
+  "repetitions": 3,
+  "temps_chargement_s": 0.56,
+  "temps_total_s": 297.98,
+  "temps_total_s_reps": [
+    309.83,
+    291.78,
+    297.98
+  ],
+  "temps_etapes_s": {
+    "lecture": 7.76,
+    "detection": 251.03,
+    "projection_filtre": 0.83,
+    "suivi": 22.74,
+    "equipes": 15.09
+  },
+  "energie_wh": 2.099,
+  "energie_wh_reps": [
+    2.209,
+    2.036,
+    2.099
+  ],
+  "ram_max_go": 1.12,
+  "detections_brutes": 22038,
+  "detections_apres_filtre": 18258,
+  "equipes": {
+    "taille_groupes": [
+      5432,
+      3502,
+      4028
+    ],
+    "groupe_arbitres": 1,
+    "pistes_arbitres": [
+      2,
+      6,
+      9,
+      10,
+      19,
+      20,
+      31,
+      144,
+      292,
+      470,
+      494,
+      587,
+      604,
+      627,
+      664,
+      698
+    ]
+  },
+  "machine": {
+    "cpu": "11th Gen Intel(R) Core(TM) i7-1165G7 @ 2.80GHz",
+    "threads": 8,
+    "ram_totale_go": 3.9,
+    "gpu": "aucun",
+    "systeme": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+    "python": "3.12.3",
+    "torch": "2.15.0+cpu",
+    "ultralytics": "8.4.215"
+  }
+}

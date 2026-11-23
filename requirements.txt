@@ -1,0 +1,21 @@
+# Pipeline (CPU). Pour torch CPU : pip install --index-url https://download.pytorch.org/whl/cpu torch torchvision
+torch==2.15.0
+torchvision==0.29.2
+ultralytics==8.4.215
+lap==0.5.14
+opencv-python==5.1.0.95
+numpy==2.5.4
+scipy==1.18.1
+scikit-learn==1.9.1
+PyYAML==6.0.3
+
+# Mesures
+motmetrics==1.4.0
+ijson==3.6.0
+codecarbon==3.3.2
+huggingface_hub==2.4.0
+
+# Développement
+pytest==9.2.0
+ruff==0.17.5
+pre-commit

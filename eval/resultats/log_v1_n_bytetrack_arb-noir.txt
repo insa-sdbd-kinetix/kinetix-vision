@@ -1,0 +1,6 @@
+[codecarbon INFO @ 12:15:34] offline tracker init
+[codecarbon WARNING @ 12:15:34] Multiple instances of codecarbon are allowed to run at the same time.
+WARNING ⚠️ NMS time limit 2.050s exceeded
+WARNING ⚠️ NMS time limit 2.050s exceeded
+{"nom": "v1_yolo11n_2560_bytetrack_arb-noir", "temps_total_s": 5421.54, "temps_etapes_s": {"lecture": 18.39, "detection": 560.14, "projection_filtre": 1.6, "suivi": 4807.92, "equipes": 32.12}, "energie_wh": 20.954, "ram_max_go": 0.85}
+-> eval/resultats/v1_yolo11n_2560_bytetrack_arb-noir_20261123-1215.json

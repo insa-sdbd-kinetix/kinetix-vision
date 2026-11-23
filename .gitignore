@@ -36,3 +36,15 @@ donnees/
 datasets/
 work_dirs/
 runs/
+
+# Captures et résultats d'essais (images de datasets sous licence)
+eval/captures/
+
+# Brief de l'assistant de code : local, jamais poussé
+CLAUDE.md
+
+# Gros result.json des essais (plusieurs Mo, régénérables avec run.py et eval/plafond.py).
+# On versionne seulement les fiches d'essai, les mesures, la synthèse, les logs et le journal.
+eval/resultats/*.json
+!eval/resultats/*.essai.json
+!eval/resultats/*.mesures.json

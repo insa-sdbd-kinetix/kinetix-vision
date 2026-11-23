@@ -26,7 +26,7 @@ repos:
 
   # Formatage et analyse du code Python
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.12.0
+    rev: v0.17.5
     hooks:
       - id: ruff-check
         args: ["--fix"]

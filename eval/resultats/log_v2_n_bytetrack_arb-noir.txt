@@ -1,0 +1,4 @@
+[codecarbon INFO @ 13:48:43] offline tracker init
+[codecarbon WARNING @ 13:48:43] Multiple instances of codecarbon are allowed to run at the same time.
+{"nom": "v2_yolo11n_2560_bytetrack_arb-noir", "temps_total_s": 304.99, "temps_etapes_s": {"lecture": 9.22, "detection": 274.46, "projection_filtre": 0.24, "suivi": 2.28, "equipes": 18.02}, "energie_wh": 2.333, "ram_max_go": 0.89}
+-> eval/resultats/v2_yolo11n_2560_bytetrack_arb-noir_20261123-1348.json
