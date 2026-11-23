@@ -14,3 +14,9 @@ concurrency:
 jobs:
   ci:
     uses: insa-sdbd-kinetix/.github/.github/workflows/ci-python.yml@main
+    with:
+      # torch en version CPU (bien plus léger, la CI n'a pas de GPU). Mêmes versions que
+      # requirements.txt, sinon pip réinstalle torch depuis PyPI en version CUDA.
+      installation: >-
+        pip install --index-url https://download.pytorch.org/whl/cpu torch==2.15.0 torchvision==0.29.2
+        && pip install -r requirements.txt

@@ -1,0 +1,55 @@
+# eval
+
+Chargeurs de vérité terrain, calcul des mesures et résultats des essais.
+
+## Formats de vérité terrain
+
+### SoccerTrack v2
+
+Source : Hugging Face `atomscott/soccertrack-v2` (accès restreint, jeton requis).
+Doc : dépôt GitHub `AtomScott/SoccerTrack-v2`, dossier `docs/` (`format-mot.md`, `format-gsr.md`).
+Licence des données : `cc-by-4.0`, confirmée sur la fiche Hugging Face (release v1.2).
+Fiche et journaux de version téléchargés dans `donnees/soccertrack_v2/fiche/`.
+
+Fichiers téléchargés pour le match 128057 (~310 Mo, dans `donnees/soccertrack_v2/`) :
+
+| Fichier | Contenu vérifié |
+|---|---|
+| `mot/clips/128057.mp4` | Clip de 239 s, 4096×1080, 25 im/s, 5 976 images |
+| `mot/128057.txt` | MOTChallenge, sans en-tête, 10 colonnes : `frame,id,x,y,w,h,conf,class,vis,unused`. Boîtes en **pixels** (coin haut gauche). Ici `conf,class,vis` valent `-1`. **Images numérotées à partir de 0** (la doc dit 1 : divergence). 22 identifiants, uniquement les joueurs : **arbitres non annotés**. |
+| `ball/128057_1st_ball.npz` | Clés `frame` (1 à 67 625, soit la 1re mi-temps entière), `x`, `y` (mètres, origine au centre du terrain, x ∈ [-57,75 ; 57,75]), `status` (-1 = pas de donnée ; 0 à 3 : sens **non documenté**, ni sur GitHub, ni sur la fiche, ni dans le code du chargeur), `y_flipped` (False). **Ce n'est pas une mesure image par image** : la fiche précise que c'est une reconstruction ancrée aux événements annotés et interpolée en lignes droites à vitesse constante entre eux. On ne l'utilise donc qu'aux images des événements. |
+| `bas/128057/128057_12_class_events.json` | `{"actions": [...]}`, 1 932 événements. Chacun a `gameTime` (`"1 - m:ss"`), `label` (PASS, DRIVE, HIGH PASS, OUT, THROW IN, CROSS, SHOT, FREE KICK, GOAL, HEADER, PLAYER SUCCESSFUL TACKLE, BALL PLAYER BLOCK), `position` (ms depuis la 1re image de la mi-temps), `frame` (image **1-indexée**, à utiliser plutôt que de la recalculer), `team`, `player_id`. 942 en 1re mi-temps. |
+| `raw/128057/128057_homography.npy` | Matrice 3×3, **terrain (repère coin) → image corrigée de la distorsion**. Vérifié : son inverse, appliqué après la carte `mapx`, donne 1,6 m d'erreur médiane sur les 65 points. |
+| `raw/128057/*_mapx.npy`, `*_mapy.npy`, `*_camera_intrinsics.npz` | Cartes de correction de la distorsion de la caméra. |
+| `raw/128057/128057_player_nodes.csv` | Événements (passes…) avec `x,y` normalisés dans [0, 1]. Pas une trajectoire continue. |
+
+`gsr/128057/128057_1st.json` (2,7 Go, **supprimé** après compactage, décision 8 ; il se retélécharge) : c'est le seul fichier avec les positions des joueurs
+**en mètres**, image par image. Trop gros pour la RAM de WSL : on le lit en flux (`ijson`) et on
+garde une copie compacte dans `donnees/cache/` (`eval/compacter_gsr.py`). Format réel (différent de la doc) :
+
+- objet COCO SoccerNet `info / images / annotations / categories`, 67 625 images (25 im/s) ;
+- `image_id` est une chaîne `"3913" + image sur 6 chiffres numérotée à partir de 1` ;
+- `supercategory: "pitch"` : lignes du terrain normalisées, une par image ;
+- `supercategory: "object"` : `track_id`, `attributes.role` (`player` / `goalkeeper` uniquement,
+  **pas d'arbitre**), `attributes.team` (`left` / `right`), `attributes.jersey` (chaîne),
+  `bbox_pitch.x_bottom_middle / y_bottom_middle` (mètres, origine au centre) ;
+- 22 objets par image (20 joueurs + 2 gardiens), 23 pistes au total ;
+- `bbox_image` **n'est pas une vraie boîte** (la fiche v1.2 confirme, au moins pour le match 132877, qu'elle est recalculée à partir de la position terrain) (hauteur presque fixe ~41 px) : on ne s'en sert que
+  pour l'alignement. Pour les boîtes en pixels, on utilise le MOT.
+
+Repère du terrain : mètres, origine au centre, terrain de 105 × 68 m, coins en (±52,5 ; ±34).
+D'après la fiche, x croît vers la moitié droite vue de la caméra, et y vers la touche **proche** de la
+caméra. Vérifié : repère GSR = repère coin des points de calibration − (52,5 ; 34), sans retournement.
+Attention, `raw/128057/128057_keypoints.json` utilise un autre repère : origine dans un coin,
+x ∈ [0, 105], y ∈ [0, 68]. Il contient 65 correspondances pixel ↔ mètre.
+
+**Alignement** : l'image k du clip MOT est l'image k de la 1re mi-temps du GSR (décalage 0,
+vérifié sur 12 images réparties dans le clip et à l'œil).
+
+**Homographie fournie** : `inv(128057_homography.npy)` envoie l'image **corrigée de la
+distorsion** (cartes `mapx`, au format OpenCV int16) vers le terrain, dans le repère avec
+l'origine au coin. Elle ne marche pas sur l'image brute.
+
+### TeamTrack
+
+Pas encore étudié.

@@ -1,0 +1,430 @@
+# Journal des essais
+
+Machine : Intel i7-1165G7 (8 threads), **CPU seul (pas de GPU)**, WSL2 avec ~3 Go de RAM.
+Toutes les durées sont sur CPU.
+
+## Résumé (19/11, fin de journée)
+
+1. Rangement fait : `requirements.txt`, CodeCarbon (énergie **estimée** sous WSL), scripts dans `eval/`, `synthese.csv` (14 essais), 19 tests verts.
+2. V1 = images 400–1149 (jeu ouvert), V2 = 3450–4199 (coup de pied arrêté), lues directement dans le clip MOT du match 128057.
+3. Pipeline en mètres avec la calibration fournie, filtre hors terrain avant le suivi : −17 % de détections sur V1 (spectateurs, bancs).
+4. **Plafond de mesure** : même la vérité MOT parfaite n'obtient que 0,69 de rappel sur V1 et 0,54 sur V2 à 2 m. Les objectifs de rappel, de précision, de changements d'ID et de vitesses sont inatteignables avec ce protocole.
+5. Meilleur V1 : YOLO11n 2560 + ByteTrack + k=2 : rappel 0,65 (94 % du plafond), précision 0,63, IDF1 0,54, 4,8 min, 2,2 Wh, 1,0 Go.
+6. V2 (phase dense) : rappel 0,39 (72 % du plafond), IDF1 0,28, accord des équipes 0,70 : les occlusions coûtent cher.
+7. Le k=3 pour les arbitres est instable (il coupe une équipe entre ombre et soleil) : repli k=2, meilleur partout, désormais dans la config.
+8. ByteTrack ≈ BoT-SORT. YOLO11s et les tuiles gagnent +0,015 de rappel pour 2,2 à 2,7 fois plus de temps et d'énergie, et dépassent 10 min : pas justifié.
+9. Ballon : 0 % partout. Le faux positif (ballon posé hors terrain) est corrigé, mais la baseline COCO ne voit pas le ballon dans les pieds, et l'échantillon est minuscule (13 + 2 événements).
+10. Calibration : la plaque mince à 20–23 points fait 4,5–10 m sur les pieds, contre 1,33 m pour la calibration fournie. Piste à abandonner au profit d'un modèle de distorsion.
+
+## Décisions à te soumettre
+
+1. **Protocole de mesure.** Le plafond (point 4) rend les objectifs inatteignables. Je propose : rappel, précision, IDF1 et changements d'ID **en pixels** (IoU ≥ 0,5 contre la vérité MOT), et les mètres seulement pour l'erreur de position et les vitesses ; le plafond à rapporter à chaque fois. Autres options : un seuil de 3 m, ou des objectifs relatifs au plafond.
+2. **Calibration de nos vidéos.** Abandonner la plaque mince et tester un modèle de distorsion OpenCV (points cliqués le long des lignes) + homographie ?
+3. **Format de sortie.** `homography_matrix` seule ne suffit pas quand l'objectif déforme. Il faut ajouter la distorsion (paramètres de la caméra ou référence à une carte). Confirmer aussi le repère de `position_m` (j'ai pris l'origine au coin, comme l'exemple) et le fait que `state` vaut toujours `detected`.
+4. **Vitesses.** 8,8 % de pas > 10 m/s même avec la vérité MOT. Ajouter un lissage simple dans `trajectoires` (moyenne glissante ou Savitzky-Golay) ?
+5. **Ballon.** On s'arrête à la baseline, ou on mesure sur toute la mi-temps (942 événements, vidéo complète de 3,3 Go à télécharger) avant de choisir un modèle dédié ?
+6. **Arbitres.** Essayer un k=3 plus robuste (teinte a/b sans la luminosité, une couleur par piste) ou rester en k=2 ?
+7. **Venv et cache sur `C:`.** `~/.venvs/sdbd` (2,1 Go) et le cache pip (0,74 Go) sont dans le disque WSL, sur `C:`, contre la règle de CLAUDE.md. Options : `pip cache purge` ; recréer un venv sur `D:` (imports plus lents) ; ou déplacer la distribution WSL sur `D:` (`wsl --export` / `--import`, à faire par toi). La RAM n'est pas un frein : 1,2 Go au maximum, pas besoin de `.wslconfig` pour l'instant.
+8. **Résultats dans Git ?** Les `result.json` font 3 à 3,5 Mo pièce (66 Mo au total dans `eval/resultats/`). Je propose de n'y versionner que `synthese.csv`, les `.mesures.json`, les `.essai.json` et le journal, et d'ignorer les gros JSON.
+9. **CLAUDE.md à corriger.** Le tableau des données indique encore « Ballon annoté : Non » pour SoccerTrack v2 (c'est une reconstruction interpolée) ; « V3 = 10 s extraites de V1 » contredit la décision 5 ; la ligne « Équipes : k-means à 2 groupes » est à confirmer après ce repli.
+10. **Nettoyage.** `donnees/extraits/v3_128057_0-10s.mp4` (47 Mo, réencodé, plus utilisé) : je le supprime ?
+
+---
+
+---
+
+## 19/11 — Étape 1 : rangement
+
+**Fait**
+- `requirements.txt` avec les versions installées. CodeCarbon 3.3.2 installé.
+- Scripts de mesure sortis du scratchpad vers `eval/` :
+  - `eval/chargeurs.py` : MOT, GSR (lecture en flux + copie compacte), ballon, événements,
+    points de calibration ;
+  - `eval/compacter_gsr.py` : ligne de commande qui produit la copie compacte du GSR ;
+  - `eval/mesures.py`, `eval/evaluer.py` (voir étape 3).
+- `configs/football.yaml` : dimensions, détection, filtre, suivi, équipes, calibration.
+- `eval/videos.yaml` : plages d'images de V1, V2 et V3.
+
+**Choix**
+- Les extraits sont **lus directement dans le clip MOT** (saut d'image OpenCV vérifié exact),
+  sans réencodage. L'ancien `donnees/extraits/v3_128057_0-10s.mp4` était réencodé en mp4v : les
+  chiffres V3 du 19/11 au matin ont été obtenus dessus, et ils ne sont plus comparables tels quels.
+- `status` du ballon : sens introuvable (ni la doc GitHub, ni la fiche Hugging Face, ni le code du
+  chargeur officiel). On n'utilise que `-1` (pas de donnée). La fiche précise que `ball/` est une
+  **reconstruction interpolée entre les événements**, pas une mesure image par image. On mesure donc
+  le ballon **aux images des événements annotés** (BAS v1.2, champ `frame`), où la position est
+  ancrée.
+- Licence confirmée sur la fiche Hugging Face : `cc-by-4.0`.
+
+**À signaler**
+- Règle « rien sur `C:` » : le venv `~/.venvs/sdbd` (2,1 Go) et le cache pip (0,74 Go) sont dans le
+  disque virtuel de WSL, `C:\Users\pc\AppData\Local\wsl\...\ext4.vhdx`, donc sur `C:`. Je n'y ai pas
+  touché (le venv sert peut-être à d'autres projets). Voir les décisions à soumettre.
+
+## 19/11 — Étape 2 : V1 et V2
+
+Source : `mot/clips/128057.mp4`, qui couvre les images 0 à 5975 de la 1re mi-temps (4 min).
+
+| ID | Images | Temps | Choix |
+|---|---|---|---|
+| V1 | 400 – 1149 | 16,0 – 46,0 s | Fenêtre de 30 s avec le plus de passes et conduites (13), sans arrêt de jeu (ni OUT, ni THROW IN, ni FREE KICK, ni GOAL) |
+| V2 | 3450 – 4199 | 138,0 – 168,0 s | Fenêtre où les boîtes MOT se chevauchent le plus (18,8 paires par image, contre 5,1 en moyenne sur le clip). C'est aussi la plus dense de toute la mi-temps d'après le GSR (paires de joueurs à moins de 2 m). Mise en place d'un coup de pied arrêté dans la surface gauche, puis centre (image 4029) et tête (4078), vérifié à l'œil |
+| V3 | 0 – 249 | 0 – 10 s | Tests rapides |
+
+V1 ne contient pas V3 (CLAUDE.md disait « V3 = 10 s extraites de V1 », la décision 5 demande des
+moments différents).
+
+## 19/11 — Étape 3 : pipeline en mètres
+
+**Calibration fournie (décision 1)** : table pixel brut → mètres, calculée une fois (12 s), dans
+`donnees/cache/table_128057.npy`. Méthode : chaque pixel de l'image corrigée est projeté par
+`inv(homography)`, puis la carte `mapx` est inversée par plus proche voisin.
+
+- Repère vérifié : `GSR = repère coin − (52,5 ; 34)`, sans retournement d'axe.
+- Sur les 65 points de calibration : erreur médiane 1,62 m, max 14 m.
+- **Plancher de l'erreur de position** : pieds des boîtes de la vérité MOT projetés, comparés au
+  GSR (21 images réparties sur le clip, appariement optimal) : **médiane 1,32 m, p90 6,07 m**.
+  Même avec une détection parfaite, l'objectif « erreur médiane ≤ 1,5 m » n'a donc que 0,2 m
+  de marge, et le p90 sera élevé quoi qu'on fasse. Les grosses erreurs sont sur les bords du
+  panoramique.
+
+**Pipeline (`run.py`)** : lecture → détection (YOLO, personnes + ballon dans le même passage) →
+projection des pieds par la table → **filtre hors terrain (marge 2 m)** → suivi (tracker
+Ultralytics appelé image par image sur les détections gardées) → couleur du torse → à la fin,
+k-means à 3 groupes sur toute la vidéo, vote par piste, **plus petit groupe = arbitres**
+(`type: referee`, `team: null`, exclus des mesures).
+
+- Sortie au format de l'équipe (`eval/resultats/<essai>.json`). Pour les mesures, on écrit aussi
+  `<essai>.essai.json` (temps par étape, médiane de 3 répétitions, RAM, énergie CodeCarbon,
+  machine, versions, paramètres) et `<essai>.mesures.json`.
+- `eval/evaluer.py` ajoute une ligne par essai à `eval/resultats/synthese.csv`.
+- Captures : 3 images par essai dans `eval/captures/`, nommées `<essai>_f<image>.jpg`. Home en
+  rouge, away en cyan, arbitres en jaune, ballon en violet.
+
+**Choix**
+- `position_m` est en **repère coin** (0..105, 0..68), comme `top_left_corner = [0, 0]` dans
+  l'exemple de CLAUDE.md. L'évaluation le convertit en repère centre (GSR).
+- `homography_matrix` = `inv(128057_homography.npy)`, qui vaut pour l'image **corrigée de la
+  distorsion**. La projection utilise en plus la carte `mapx`. Le format ne permet pas de le
+  dire : à soumettre (voir les décisions).
+- `state` vaut toujours `detected` : les trackers Ultralytics ne rendent pas les pistes perdues.
+  Rien n'est `interpolated` ni `occluded` pour l'instant.
+- Ballon : on garde la détection `sports ball` la plus confiante de l'image et on projette le bas
+  de sa boîte. Si le ballon est en l'air, la position est fausse, c'est assumé pour une baseline.
+- Énergie : CodeCarbon en mode hors ligne (`OfflineEmissionsTracker`, pays FRA, aucun appel
+  réseau). WSL ne donne pas accès aux compteurs RAPL : l'énergie CPU est **estimée** à partir
+  du TDP et de la charge. C'est un ordre de grandeur, pas une mesure.
+- Mesures (`eval/mesures.py`, py-motmetrics, seuil 2 m, repère centre) : rappel, précision, IDF1,
+  changements d'ID par minute, fragmentations, MOTA, erreur de position médiane et p90 (sur les
+  appariements), part des points à plus de 2 m hors du terrain, part des pas > 10 m/s entre deux
+  images consécutives d'une même piste, ballon à < 1 m aux images d'événements, accord des
+  équipes (meilleure des 2 correspondances home/away ↔ left/right). En plus : la précision
+  **sans** exclure les arbitres, pour voir l'effet du k=3.
+- « Points hors terrain » : avec le filtre avant le suivi, cette mesure est quasi nulle par
+  construction. Elle ne contrôle plus que les positions lissées par le tracker.
+
+**Premier essai de fonctionnement** (50 images, imgsz 1280, ne compte pas dans la synthèse) :
+la chaîne tourne de bout en bout. Signal à surveiller : le k=3 a mis 26 % des détections dans le
+« groupe arbitres », alors que 3 arbitres pour 22 joueurs devraient faire ~12 %.
+
+## 19/11 — Étape 5 : calibration (étude, pipeline inchangé)
+
+Script : `eval/calibration.py`, sortie complète dans `eval/resultats/calibration_20261119.txt`.
+
+**Points de calibration non vus** (65 points du dataset ; ajustement sur un sous-ensemble,
+mesure sur le reste)
+
+| Méthode | Médiane | p90 | max |
+|---|---|---|---|
+| Calibration fournie (mêmes 45 points) | **1,31 m** | 8,5 m | 13,8 m |
+| Plaque mince, 20 points « cliquables » (coins, surfaces, ligne médiane) | 8,48 m | 20,8 m | 29,7 m |
+| Plaque mince, 23 points (les mêmes 20 + point central et rond central) | 8,06 m | 19,8 m | 32,2 m |
+| Plaque mince, 20 points au hasard (200 tirages) | 5,05 m (médiane des médianes) | 7,1 m | — |
+| Plaque mince, 30 points au hasard (200 tirages) | 3,29 m | 4,9 m | — |
+| Homographie 4 coins, image brute | 12,0 m | 22,6 m | 26,1 m |
+
+**Pieds des joueurs** (boîtes de la vérité MOT projetées → positions GSR, 120 images du clip)
+
+| Méthode | Médiane | p90 | max |
+|---|---|---|---|
+| Calibration fournie | **1,33 m** | 6,1 m | 17,2 m |
+| Plaque mince, 20 points cliquables | 9,88 m | 18,8 m | 48,6 m |
+| Plaque mince, 23 points | 4,51 m | 11,3 m | 43,8 m |
+| Plaque mince, 65 points | 2,93 m | 8,0 m | 13,9 m |
+| Homographie 4 coins, image brute | 11,7 m | 19,2 m | 35,5 m |
+
+**Conclusion** : le 1,3 m du matin (en laissant un seul point de côté sur 64) était très
+optimiste. Avec un nombre de points réaliste à cliquer (~20), la plaque mince fait **4,5 à 10 m**
+sur les pieds, loin de l'objectif de 1,5 m. Même avec les 65 points, elle fait 2,9 m, deux fois
+plus que la calibration fournie. Les points cliquables sont presque tous sur le bord du
+terrain, et l'interpolation ne contraint pas l'intérieur. La calibration fournie gagne parce
+qu'elle **modélise l'objectif** (distorsion) au lieu d'interpoler.
+
+**Piste à soumettre** : pour nos propres vidéos, estimer la distorsion de l'objectif (OpenCV, à
+partir de points cliqués **le long des lignes**, qui doivent être droites), puis une homographie.
+C'est ce que fait SoccerTrack. À mesurer avant d'en parler à l'équipe. Je ne l'ai pas codé.
+
+## 19/11 — Étape 6 : tests
+
+19 tests, tous sur données synthétiques ou faux modèle, `pytest` et `ruff` passent :
+`test_joueurs` (faux YOLO, tuiles), `test_suivi` (2 objets gardent leur ID), `test_equipes`
+(2 et 3 groupes, vote), `test_terrain_trajectoires` (homographie, table, filtre, plaque mince),
+`test_ballon`, `test_eval` (mesures sur cas parfaits et cas avec changement d'ID, chargeurs sur
+fichiers synthétiques).
+
+## 19/11 — Étape 4 : essais sur V1 et V2
+
+File : `eval/essais_19-11.sh` (log : `eval/resultats/file_essais.log`). YOLO11n en 2560,
+ByteTrack puis BoT-SORT, 3 répétitions chacun. Puis YOLO11s en 2560 et YOLO11n en tuiles de
+1280 (principe de SAHI, codé dans `joueurs.detecter_tuiles` sans la bibliothèque `sahi`),
+1 seule répétition faute de temps (temps indicatifs).
+
+### Plafond de mesure (important pour lire tous les chiffres)
+
+On fait passer la **vérité MOT elle-même** (boîtes parfaites, vrais identifiants) dans les mêmes
+mesures : pieds projetés par la calibration fournie, comparés au GSR à < 2 m, V1.
+
+| | Rappel | Précision | IDF1 | Changements d'ID/min | Erreur méd. | p90 |
+|---|---|---|---|---|---|---|
+| **Plafond (vérité MOT)** | **0,694** | 0,694 | **0,674** | **52** | 0,74 m | 1,58 m |
+
+Avec la calibration fournie, ~31 % des joueurs projetés tombent à plus de 2 m de leur position
+GSR. Ces cas comptent comme ratés, et l'appariement échange les identifiants des joueurs
+voisins. **Conséquences** :
+- les objectifs rappel/précision ≥ 0,85 et changements d'ID ≤ 5/min sont **inatteignables** avec
+  ce protocole sur ce match, quel que soit le modèle ;
+- il faut lire nos chiffres **par rapport au plafond**, pas aux objectifs ;
+- l'erreur de position médiane n'est calculée que sur les appariements (< 2 m) : elle sera
+  toujours < 2 m, et donc trop flatteuse.
+
+Je ne sais pas trancher entre deux causes possibles : des erreurs de la calibration (p90 de
+8,5 m sur ses propres points non vus, surtout aux bords du panoramique) ou des positions GSR
+décalées dans le temps (vu à l'œil sur l'image 200 : certains points sont en retard sur le
+joueur). C'est à soumettre (voir les décisions).
+
+### V1, YOLO11n 2560, k=3 : premiers résultats
+
+| Tracker | Rappel | Précision | IDF1 | ID/min | Accord équipes | Temps | Énergie | RAM |
+|---|---|---|---|---|---|---|---|---|
+| Plafond (vérité MOT) | 0,694 | 0,694 | 0,674 | 52 | — | — | — | — |
+| ByteTrack | 0,604 | 0,677 | 0,532 | 180 | 0,93 | 325 s | 2,46 Wh | 1,11 Go |
+| BoT-SORT | 0,433 | 0,604 | 0,455 | 82 | **0,53** | 315 s | 2,19 Wh | 1,10 Go |
+
+**Le k=3 (décision 4) ne marche pas de façon fiable.** Sur les **mêmes détections**, les trois
+groupes font 2 480 / 4 570 / 10 052 détections avec ByteTrack, et 4 342 / 8 137 / 4 939 avec
+BoT-SORT. Seules changent les boîtes lissées par le tracker. Sur la capture BoT-SORT
+(`v1_yolo11n_2560_botsort_k3_f00775.jpg`), le k-means **coupe l'équipe bleue en deux** (ombre et
+soleil), et le « plus petit groupe » est **toute l'équipe blanche**. L'arbitre en rose atterrit
+dans une équipe. Le rappel de BoT-SORT s'effondre parce qu'une équipe entière est exclue comme
+« arbitres ». Avec ByteTrack, le découpage tombe mieux (15 % de détections « arbitres », pour
+~12 % attendus), mais c'est de la chance.
+
+**Repli (prévu par la décision 4)** : k=2 sur V1 et V2, avec ByteTrack et BoT-SORT
+(`eval/essais_19-11_k2.sh`, lancé après la file principale). J'ajoute aussi à l'évaluation les
+colonnes `rappel_avec_arbitres`, `idf1_avec_arbitres` et `id_switch_par_min_avec_arbitres`,
+pour séparer l'effet du tracker de celui du k-means. `synthese.csv` sera régénéré en entier à la
+fin, parce que son en-tête a changé.
+
+Pistes pour un k=3 plus robuste (non testées) : ne garder que la teinte (canaux a/b du Lab,
+sans la luminosité) pour ne plus séparer ombre et soleil ; une couleur par piste au lieu d'une
+par détection ; choisir le plus petit groupe en nombre de pistes.
+
+### File principale terminée (k=3, tous CPU)
+
+| Essai | Rép. | Rappel | Préc. | IDF1 | ID/min | Accord éq. | Temps | Énergie | RAM |
+|---|---|---|---|---|---|---|---|---|---|
+| V1 n 2560 ByteTrack | 3 | 0,604 | 0,677 | 0,532 | 180 | 0,93 | 325 s | 2,46 Wh | 1,11 Go |
+| V1 n 2560 BoT-SORT | 3 | 0,433 | 0,604 | 0,455 | 82 | 0,53 | 315 s | 2,19 Wh | 1,10 Go |
+| V1 **s** 2560 ByteTrack | 1 | 0,622 | 0,677 | 0,537 | 110 | 0,93 | **642 s** | 5,16 Wh | 1,22 Go |
+| V1 n **tuiles 1280** ByteTrack | 1 | 0,621 | 0,666 | 0,542 | 152 | 0,93 | **770 s** | 6,27 Wh | 1,00 Go |
+| V2 n 2560 ByteTrack | 3 | 0,240 | 0,427 | 0,175 | 384 | 0,65 | 275 s | 2,08 Wh | 1,08 Go |
+| V2 n 2560 BoT-SORT | 3 | 0,253 | 0,418 | 0,178 | 400 | 0,60 | 298 s | 2,10 Wh | 1,12 Go |
+
+Temps par étape (V1 n ByteTrack, médiane de 3) : lecture 7 s, **détection 295 s (91 %)**,
+projection + filtre 2 s, suivi 3 s, équipes 18 s. BoT-SORT : suivi 23 s, à cause de la
+compensation de mouvement de caméra (`sparseOptFlow`), inutile avec une caméra fixe.
+
+**Lecture**
+- **Temps** : seul YOLO11n en 2560 tient l'objectif de 10 min pour V1 (5,4 min sur CPU).
+  YOLO11s (10,7 min) et les tuiles (12,8 min) le dépassent, pour un gain de rappel de +0,02
+  seulement, avec 2,1 à 2,5 fois plus d'énergie. Sur ce match, la mesure ne justifie ni l'un ni
+  l'autre (règle de CLAUDE.md : « passe à la suivante seulement si la mesure le justifie »).
+  Mais avec un plafond à 0,69, un gain de 0,02 est peut-être significatif : à revoir quand le
+  protocole sera corrigé.
+- **Filtre hors terrain** : 23 709 détections brutes → 19 701 gardées (−17 %) sur V1. Il retire
+  bien les spectateurs, les remplaçants et les gens derrière les buts (captures).
+- **Ballon** : 0 sur 13 événements de V1 et 0 sur 2 de V2, pour tous les essais. Analyse plus bas.
+- **Vitesses > 10 m/s** : 8 à 12 % des pas. C'est le tremblement de la boîte d'une image à l'autre,
+  amplifié par la projection : 1 px au fond du terrain vaut plusieurs décimètres. L'objectif de
+  1 % est loin. Un lissage des trajectoires sera nécessaire, ce n'est pas un problème de détection.
+- **V2** : tout s'effondre (rappel 0,24). Plafond à calculer pour savoir si c'est le suivi ou la
+  calibration : le regroupement est dans la surface lointaine, au bord du panoramique.
+
+### Repli k=2 (décision 4) et plafonds de V1 et V2
+
+| Essai | Rappel | Préc. | IDF1 | ID/min | Accord éq. | Temps | Énergie |
+|---|---|---|---|---|---|---|---|
+| **Plafond V1** (vérité MOT) | 0,694 | 0,694 | 0,674 | 52 | — | — | — |
+| V1 ByteTrack k=3 | 0,604 | 0,677 | 0,532 | 180 | 0,93 | 325 s | 2,46 Wh |
+| V1 ByteTrack **k=2** | **0,652** | 0,629 | 0,538 | 190 | **0,97** | 288 s | 2,17 Wh |
+| V1 BoT-SORT k=3 | 0,433 | 0,604 | 0,455 | 82 | 0,53 | 315 s | 2,19 Wh |
+| V1 BoT-SORT **k=2** | **0,652** | 0,618 | 0,529 | 168 | 0,95 | 299 s | 2,11 Wh |
+| **Plafond V2** (vérité MOT) | 0,544 | 0,544 | 0,419 | 368 | — | — | — |
+| V2 ByteTrack k=3 | 0,240 | 0,427 | 0,175 | 384 | 0,65 | 275 s | 2,08 Wh |
+| V2 ByteTrack **k=2** | **0,389** | 0,499 | 0,280 | 452 | 0,70 | 286 s | 2,16 Wh |
+| V2 BoT-SORT k=2 | 0,391 | 0,498 | 0,277 | 436 | 0,70 | 298 s | 2,08 Wh |
+
+(Essais k=2 : 1 répétition, détection identique aux essais k=3.)
+
+**Lecture**
+- **k=2 vaut mieux que k=3** sur les 4 essais : +0,05 de rappel sur V1 avec ByteTrack, +0,15 sur
+  V2. La précision baisse de 0,05 sur V1, parce que les arbitres sont comptés comme joueurs. C'est
+  la baisse attendue par la décision 4. Je recommande k=2 tant que le k=3 n'est pas plus robuste.
+- **ByteTrack et BoT-SORT sont équivalents** une fois le k-means stabilisé (V1 : 0,652 tous les
+  deux). L'écart vu en k=3 venait du k-means, pas du tracker. BoT-SORT a un peu moins de
+  changements d'ID (168 contre 190/min sur V1), mais il passe 23 s au lieu de 3 s dans le suivi
+  (compensation de mouvement inutile ici). Pas de quoi justifier Deep-EIoU tant que le plafond
+  de mesure domine.
+- **Par rapport au plafond** : rappel V1 0,652 / 0,694 = **94 %**, V2 0,389 / 0,544 = **72 %**.
+  La phase dense coûte bien au pipeline (occlusions), mais la moitié de l'écart avec l'objectif
+  vient déjà de la mesure.
+- **Changements d'ID** : le plafond lui-même fait 52/min (V1) et 368/min (V2). Cette mesure en
+  mètres, avec cette calibration, n'est pas exploitable telle quelle. Elle mesure surtout
+  l'échange d'identifiants entre joueurs voisins mal projetés.
+- **Vitesses > 10 m/s** : 8,8 % (V1) et 14,8 % (V2) **même avec la vérité MOT**. L'objectif de 1 %
+  demande de lisser les trajectoires. Ce n'est pas un problème de détection.
+- **Accord des équipes en V2 : 0,70.** Dans la mêlée, les boîtes se chevauchent, et le torse
+  mesuré mélange deux maillots.
+
+### Ballon : 0 % expliqué
+
+Sur V1, la détection `sports ball` la plus confiante est **le même objet immobile sur les 750
+images** (pixel 3484, 822 ; confiance ~0,65) : un ballon posé au bord de la touche proche, **hors
+du terrain** (y = 40 m dans le repère centre, au-delà de 34 + 2). Le vrai ballon n'est jamais
+choisi. La vérité terrain est cohérente : aux 13 événements de V1, le ballon VT est à 0–2 m du
+joueur le plus proche.
+
+**Correction** (dans l'esprit de la décision 3) : le même filtre hors terrain (marge 2 m)
+s'applique aux ballons avant de choisir le plus confiant. Relance de V1 et V2 (ByteTrack, k=2,
+1 répétition) : `eval/essais_19-11_ballon.sh`.
+
+Attention, l'échantillon est petit : 13 événements dans V1 et 2 dans V2. Un taux sur 2 images ne
+veut rien dire. Pour mesurer le ballon sérieusement, il faudra des extraits plus longs, ou toute
+la mi-temps (942 événements), ce qui demande la vidéo complète (3,3 Go).
+
+### GSR brut (décision 8)
+
+`eval/compacter_gsr.py` régénère la copie compacte en 68 s (0,55 Go de RAM). Elle est
+**identique** à celle du matin (1 487 750 lignes, différence max 0). Le JSON brut de 2,7 Go est
+supprimé, `donnees/` pèse maintenant ~0,5 Go. Pour le retrouver :
+`hf download atomscott/soccertrack-v2 --repo-type dataset --local-dir donnees/soccertrack_v2 --include "gsr/128057/128057_1st.json"`.
+
+### Ballon après le filtre hors terrain
+
+V1 et V2 relancés (ByteTrack, k=2, 1 répétition) : **toujours 0 sur 13 (V1) et 0 sur 2 (V2)**.
+Le faux positif a disparu : un ballon n'est plus détecté que sur 179 images sur 750 en V1, contre
+750 avant. Mais aux événements, le ballon n'est vu que 2 fois sur 13, et à 5–10 m de sa position
+VT. Au moment d'une passe, le ballon est dans les pieds du joueur : ~10 px, caché ou collé à la
+boîte. C'est le raté attendu de la baseline COCO `sports ball` (CLAUDE.md). Les autres mesures
+sont inchangées (le filtre ne touche que le ballon).
+
+Les deux `.essai.json` de ces relances ont été complétés **à la main** avec `filtre_ballon: true` :
+ils ont démarré avant que `run.py` écrive ce champ. Les essais suivants l'écriront eux-mêmes.
+
+### Variabilité des temps
+
+| Essai | Rép. 1 | Rép. 2 | Rép. 3 | Médiane gardée |
+|---|---|---|---|---|
+| V1 ByteTrack k=3 | 461 s | 325 s | 283 s | 325 s |
+| V1 BoT-SORT k=3 | 342 s | 315 s | 291 s | 315 s |
+| V2 ByteTrack k=3 | 297 s | 275 s | 275 s | 275 s |
+| V2 BoT-SORT k=3 | 310 s | 292 s | 298 s | 298 s |
+
+La 1re répétition est plus lente : vidéo pas encore dans le cache (disque `D:` vu depuis WSL),
+préchauffage du modèle, fréquence variable du CPU portable. La médiane de 3 est donc nécessaire. Les
+essais à 1 répétition (YOLO11s, tuiles, k=2) n'ont qu'un temps **indicatif**. Pendant la 1re
+répétition de V1 BoT-SORT, j'ai lancé un calcul de quelques secondes (plafond, en `nice 19`), ce qui
+peut l'avoir un peu ralentie. Ça n'affecte pas la médiane.
+
+### Rangement final
+
+- `eval/resultats/synthese.csv` régénéré en entier (14 lignes, plafonds V1 et V2 compris,
+  51 colonnes). L'ancien en-tête n'avait pas les colonnes « avec arbitres » ni `filtre_ballon`.
+- La vidéo annotée UrbanSoccer (27 Mo) est déplacée de `eval/resultats/` vers `donnees/urbansoccer/`.
+  Aucune vidéo ne doit être sous `eval/` (décision 9, et les hooks bloquent les `.mp4`).
+- `ruff check .`, `ruff format --check .` et `pytest` (19 tests) passent.
+- Rien n'est commité.
+
+## 23/11 — Vidéo de contrôle
+
+`eval/rendu_video.py <result.json> [--verite]` : image annotée (réduite à 1920 px) en haut,
+terrain 2D en bas avec une traîne de 1 s par piste, et en option les positions GSR en gris.
+Sortie dans `donnees/rendus/` (ignoré par Git, images du dataset). ~45 s pour V1, 320 Mo de RAM.
+Codec `mp4v` : OpenCV n'encode pas en H.264 ici et `ffmpeg` n'est pas installé.
+Rendus faits pour le meilleur essai k=2 ByteTrack sur V1 et V2.
+
+## 23/11 — Équipes et arbitres : essai de prétraitement des couleurs
+
+Essais hors pipeline (sur les pistes de V1 et V2 déjà calculées, sans relancer la détection).
+
+- Le match a au moins 5 tenues, pas 3 : bleu, blanc, gardien orange, gardien gris foncé,
+  arbitre noir (+ juges de touche sombres, chasuble rose au bord). Les gardiens sont des joueurs
+  dans le GSR : un « 3e groupe » les mélange forcément aux arbitres.
+- Teinte seule (a/b, sans L) : écartée. Blanc et noir ont la même teinte neutre ; seule la
+  luminosité sépare l'équipe blanche de l'arbitre.
+- Correction d'éclairage par la pelouse (couleur du maillot / couleur de l'herbe de la boîte
+  × herbe moyenne de l'image) + masque de l'herbe dans le torse : la dispersion des couleurs
+  d'une équipe ne baisse pas (écart-type de L ≈ 30-44 avant et après). Accord équipes V1
+  0,967 → 0,966 ; V2 0,751 → 0,793 (gain incertain, voir point suivant).
+- La dispersion ne vient pas de l'ombre : sur V2 les « erreurs » sont toutes dans le
+  regroupement devant le but (x ≈ -40 à -51 m) : boîtes qui contiennent un bleu et un blanc,
+  et appariement à 2 m en mètres qui associe la détection au mauvais joueur GSR (vignettes
+  bleues comptées « blanc » et inversement). L'accord V2 n'est donc pas une mesure fiable.
+- Arbitre comme « couleur aberrante » (k=2 puis distance aux deux équipes, euclidienne ou de
+  Mahalanobis) : échec. L'arbitre (17 sur V1, 3 sur V2) n'est pas plus loin des équipes que
+  des pistes de joueurs mélangées ou lointaines ; le gardien orange l'est autant que lui.
+
+Choix : on garde le module `equipes` tel quel (k=2, médiane Lab du torse). Rien n'est modifié.
+Pistes : mesurer les équipes en pixels (MOT + équipe GSR) pour avoir un chiffre fiable ;
+pour les arbitres, une autre information que la couleur seule (couleur de l'arbitre donnée
+dans la config du match, règles de position/mouvement, ou petit classifieur de rôle).
+
+## 23/11 — Arbitre donné par sa couleur (config `equipes.arbitre`)
+
+Code : `attribuer_roles` dans `equipes` (k-means à 2 groupes + vote par piste ; une piste dont
+la couleur médiane est plus proche de la couleur de l'arbitre que des deux équipes devient
+arbitre). Palette de 11 couleurs nommées. `run.py --arbitre <couleur|aucun>`. `groupe_arbitres`
+(k=3) supprimé. Colonne `arbitre` ajoutée à `synthese.csv` (vide pour les anciens essais).
+
+| Essai (YOLO11n 2560, ByteTrack) | Précision | IDF1 | Accord équipes | Pistes arbitres |
+|---|---|---|---|---|
+| V1 k=2 sans arbitre | 0,629 | 0,538 | 0,966 | 0 |
+| V1 arbitre noir | **0,660** | **0,552** | 0,966 | 8 (arbitre + juge de touche) |
+| V2 k=2 sans arbitre | 0,499 | 0,280 | 0,697 | 0 |
+| V2 arbitre noir | **0,529** | **0,287** | 0,697 | 1 (l'arbitre) |
+
+Aucune piste marquée arbitre n'est appariée à un joueur GSR. Rappel inchangé (gardiens gardés).
+Détection identique aux essais du 19/11 (mêmes chiffres de rappel).
+
+Temps : V2 305 s (normal). **V1 à 5 422 s, non valable** : l'étape de suivi a pris 4 808 s au
+lieu de ~3 s, le swap de WSL était plein (1 023 / 1 024 Mo, VS Code ~1 Go en parallèle).
+Les mesures de qualité ne dépendent pas du temps ; ce temps-là est à ignorer. Encore une raison
+de passer WSL à 8 Go (`.wslconfig`).
+
+## 23/11 — SCRUM-121 : PR propre (branche feature/SCRUM-121-pipeline-foot)
+
+- Branche créée depuis `origin/main` (la PR CI de Clément, #1, est fusionnée).
+- CI : entrée `installation` = torch / torchvision CPU (versions de requirements.txt, sinon pip
+  réinstalle la version CUDA depuis PyPI) puis `pip install -r requirements.txt`.
+- ruff aligné : `v0.17.5` dans pre-commit et requirements.txt.
+- `.gitignore` : CLAUDE.md, et les gros `eval/resultats/*.json` (sauf `*.essai.json` et
+  `*.mesures.json`).
+- Code réécrit en style simple (boucles explicites, une étape par ligne, `with open`) avec des
+  docstrings numpy. Vérifié sans changement de résultat : `evaluer` donne les mêmes chiffres sur
+  2 essais, `run.py` sur 40 images rend un result.json identique à l'octet, `calibration.py`
+  les mêmes erreurs.
+- `eval/essai.sh` remplace les 3 scripts d'essais du 19/11 (ils utilisaient `--k-equipes`,
+  supprimé). `eval/test_rapide.py` (1er test UrbanSoccer) supprimé, son log déplacé dans
+  `donnees/urbansoccer/`.
+- Les JSON écrits finissent par un retour à la ligne (hook `end-of-file-fixer`).
+- `pre-commit run --all-files` et `pytest` (19 tests) passent.

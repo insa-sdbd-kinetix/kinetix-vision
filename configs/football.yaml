@@ -1,0 +1,35 @@
+# Configuration du pipeline football.
+sport: football
+
+terrain:
+  longueur_m: 105.0   # SoccerTrack v2 : 105 x 68 m (fiche Hugging Face)
+  largeur_m: 68.0
+
+detection:
+  modele: donnees/modeles/yolo11n.pt
+  imgsz: 2560         # décision 6 : haute résolution (rappel 0,95 contre 0,67 en 1280 sur V3)
+  conf: 0.1           # bas exprès : ByteTrack utilise les détections faibles en 2e passe
+  tuiles:             # découpage en tuiles (principe de SAHI), avec --tuiles
+    taille: 1280
+    recouvrement: 0.2
+
+filtre_hors_terrain:
+  marge_m: 2.0        # décision 3 : après la détection, avant le suivi
+
+suivi:
+  tracker: bytetrack  # bytetrack ou botsort (config Ultralytics par défaut)
+
+equipes:
+  # k-means à 2 groupes pour les équipes. Arbitre : couleur de sa tenue, à donner pour chaque
+  # match (noir, gris, blanc, jaune, orange, rouge, rose, vert, bleu_clair, bleu, violet), ou
+  # null s'il n'y en a pas. Le k=3 du 19/11 ne trouvait pas les arbitres (voir journal du 23/11).
+  arbitre: noir       # match 128057 de SoccerTrack v2
+
+# Calibration fournie par SoccerTrack v2 (décision 1) : correction de distorsion + homographie.
+# La table pixel -> mètres est calculée une fois puis gardée dans donnees/cache/.
+calibration:
+  type: soccertrack_v2
+  carte_distorsion: donnees/soccertrack_v2/raw/128057/128057_mapx.npy
+  homographie_terrain_vers_image: donnees/soccertrack_v2/raw/128057/128057_homography.npy
+  points: donnees/soccertrack_v2/raw/128057/128057_keypoints.json
+  table: donnees/cache/table_128057.npy

@@ -1,0 +1,635 @@
+"""Pipeline Kinetix : vidéo -> result.json (format de l'équipe, voir CLAUDE.md).
+
+Exemple :
+    python run.py donnees/soccertrack_v2/mot/clips/128057.mp4 --video-id v1 \
+        --debut 400 --fin 1150 [--tracker botsort] [--modele ...] [--tuiles] [--arbitre noir]
+
+Écrit aussi <sortie>.essai.json (temps par étape, RAM, énergie, machine, paramètres) et
+3 captures annotées dans eval/captures/. C'est le seul fichier qui lit et écrit sur le disque :
+les modules de vision/ ne font que des calculs.
+"""
+
+import argparse
+import json
+import os
+import platform
+import resource
+import statistics
+import time
+from datetime import datetime
+from pathlib import Path
+
+import cv2
+import numpy as np
+import yaml
+
+from vision.modules.ballon.ballon import choisir_ballon
+from vision.modules.equipes.equipes import (
+    ARBITRE,
+    attribuer_roles,
+    couleur_lab,
+    couleurs_maillots,
+    separer_equipes,
+)
+from vision.modules.joueurs.joueurs import detecter, detecter_tuiles
+from vision.modules.suivi.suivi import creer_tracker, suivre
+from vision.modules.terrain.terrain import table_projection
+from vision.modules.trajectoires.trajectoires import dans_terrain, pieds, projeter
+
+ETAPES = ["lecture", "detection", "projection_filtre", "suivi", "equipes"]
+
+# Nom des 4 coins du terrain dans le JSON de sortie (clés du fichier de points de calibration)
+COINS = {
+    "(0,0)": "top_left_corner",
+    "(105,0)": "top_right_corner",
+    "(0,68)": "bottom_left_corner",
+    "(105,68)": "bottom_right_corner",
+}
+
+# Couleur des boîtes sur les captures (BGR) : home en rouge, away en cyan, arbitre en jaune
+COULEURS_CAPTURE = {"home": (0, 0, 255), "away": (255, 200, 0), None: (0, 255, 255)}
+
+
+def lire_yaml(chemin):
+    """Lit un fichier YAML.
+
+    Parameters
+    ----------
+    chemin : str or Path
+        Chemin du fichier.
+
+    Returns
+    -------
+    dict
+        Contenu du fichier.
+    """
+    with open(chemin, encoding="utf-8") as f:
+        return yaml.safe_load(f)
+
+
+def ecrire_json(donnees, chemin, indent=None):
+    """Écrit des données dans un fichier JSON.
+
+    Parameters
+    ----------
+    donnees : dict
+        Données à écrire.
+    chemin : str or Path
+        Chemin du fichier.
+    indent : int or None, optional
+        Indentation (None = fichier compact).
+    """
+    with open(chemin, "w", encoding="utf-8") as f:
+        json.dump(donnees, f, indent=indent)
+        f.write("\n")  # fin de fichier propre (hook pre-commit)
+
+
+def charger_table(cfg):
+    """Charge la table pixel -> mètres, ou la calcule et la garde en cache la première fois.
+
+    Parameters
+    ----------
+    cfg : dict
+        Configuration du sport (section `calibration`).
+
+    Returns
+    -------
+    np.ndarray
+        Table (h, w, 2), voir `terrain.table_projection`.
+    """
+    calibration = cfg["calibration"]
+    if Path(calibration["table"]).exists():
+        return np.load(calibration["table"])
+
+    terrain_vers_image = np.load(calibration["homographie_terrain_vers_image"])
+    image_vers_terrain = np.linalg.inv(terrain_vers_image)
+    carte = np.load(calibration["carte_distorsion"])
+    table = table_projection(carte, image_vers_terrain)
+    Path(calibration["table"]).parent.mkdir(parents=True, exist_ok=True)
+    np.save(calibration["table"], table)
+    return table
+
+
+def filtre_terrain(boites, table, cfg):
+    """Garde les boîtes dont les pieds sont sur le terrain (à la marge de la config près).
+
+    Parameters
+    ----------
+    boites : np.ndarray
+        Boîtes (n, 5 ou plus) : x, y, largeur, hauteur, ...
+    table : np.ndarray
+        Table pixel -> mètres.
+    cfg : dict
+        Configuration du sport.
+
+    Returns
+    -------
+    np.ndarray
+        Booléens (n,).
+    """
+    positions = projeter(pieds(boites[:, :4]), table)
+    return dans_terrain(
+        positions,
+        cfg["terrain"]["longueur_m"],
+        cfg["terrain"]["largeur_m"],
+        cfg["filtre_hors_terrain"]["marge_m"],
+    )
+
+
+def une_passe(args, cfg, modele, table, images_a_capturer):
+    """Fait passer toute la vidéo dans le pipeline, une fois.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Arguments de la ligne de commande.
+    cfg : dict
+        Configuration du sport.
+    modele : ultralytics.YOLO
+        Détecteur déjà chargé.
+    table : np.ndarray
+        Table pixel -> mètres.
+    images_a_capturer : set of int
+        Numéros des images à garder pour les captures.
+
+    Returns
+    -------
+    images : list of dict
+        Une entrée par image : pistes, couleurs, ballon, nombre de détections.
+    temps : dict
+        Temps total de chaque étape, en secondes.
+    roles : dict
+        {id de piste: 0, 1 ou ARBITRE}.
+    infos_equipes : dict
+        Taille des groupes, couleur de l'arbitre, pistes d'arbitres.
+    captures : dict
+        {numéro d'image: image BGR}.
+    """
+    tracker = creer_tracker(args.tracker)
+    temps = {}
+    for etape in ETAPES:
+        temps[etape] = 0.0
+    images = []
+    captures = {}
+
+    video = cv2.VideoCapture(args.video)
+    video.set(cv2.CAP_PROP_POS_FRAMES, args.debut)
+    for numero in range(args.debut, args.fin):
+        t0 = time.perf_counter()
+        ok, image = video.read()
+        if not ok:
+            break
+
+        t1 = time.perf_counter()
+        if args.tuiles:
+            tuiles = cfg["detection"]["tuiles"]
+            detections = detecter_tuiles(
+                modele, image, tuiles["taille"], tuiles["recouvrement"], cfg["detection"]["conf"]
+            )
+        else:
+            detections = detecter(modele, image, args.imgsz, cfg["detection"]["conf"])
+
+        t2 = time.perf_counter()
+        personnes = detections["personnes"]
+        garde = filtre_terrain(personnes, table, cfg)
+
+        t3 = time.perf_counter()
+        pistes = suivre(tracker, personnes[garde], image)
+
+        t4 = time.perf_counter()
+        couleurs = couleurs_maillots(image, pistes[:, :4])
+
+        t5 = time.perf_counter()
+        # Même filtre hors terrain pour le ballon : sinon un ballon posé au bord de la touche,
+        # immobile et bien visible, gagne sur toutes les images (vu sur V1 le 19/11).
+        ballons = detections["ballons"]
+        ballon = choisir_ballon(ballons[filtre_terrain(ballons, table, cfg)])
+
+        images.append(
+            {
+                "numero": numero,
+                "pistes": pistes,
+                "couleurs": couleurs,
+                "ballon": ballon,
+                "n_brut": len(personnes),
+                "n_filtre": int(garde.sum()),
+            }
+        )
+        if numero in images_a_capturer:
+            captures[numero] = image
+        temps["lecture"] += t1 - t0
+        temps["detection"] += t2 - t1
+        temps["projection_filtre"] += t3 - t2
+        temps["suivi"] += t4 - t3
+        temps["equipes"] += t5 - t4
+    video.release()
+
+    # Équipes : k-means à 2 groupes sur toute la vidéo, vote par piste, puis arbitres
+    # repérés par la couleur de leur tenue si le match en a (equipes.arbitre dans la config).
+    t0 = time.perf_counter()
+    nom_couleur_arbitre = cfg["equipes"].get("arbitre")
+    ids = np.concatenate([im["pistes"][:, 4] for im in images]).astype(int)
+    couleurs = np.concatenate([im["couleurs"] for im in images])
+    etiquettes = separer_equipes(couleurs, k=2)
+    if nom_couleur_arbitre:
+        couleur_arbitre = couleur_lab(nom_couleur_arbitre)
+    else:
+        couleur_arbitre = None
+    roles = attribuer_roles(ids, couleurs, etiquettes, couleur_arbitre)
+    temps["equipes"] += time.perf_counter() - t0
+
+    pistes_arbitres = []
+    for piste, role in roles.items():
+        if role == ARBITRE:
+            pistes_arbitres.append(piste)
+    infos_equipes = {
+        "taille_groupes": np.bincount(etiquettes, minlength=2).tolist(),
+        "arbitre": nom_couleur_arbitre,
+        "pistes_arbitres": sorted(pistes_arbitres),
+    }
+    return images, temps, roles, infos_equipes, captures
+
+
+def arrondir(valeurs, decimales):
+    """Arrondit une liste de nombres (pour un JSON plus léger).
+
+    Parameters
+    ----------
+    valeurs : iterable of float
+        Nombres à arrondir.
+    decimales : int
+        Nombre de décimales.
+
+    Returns
+    -------
+    list of float
+    """
+    return [round(float(v), decimales) for v in valeurs]
+
+
+def nom_equipe(role):
+    """Nom de l'équipe dans le JSON de sortie.
+
+    Parameters
+    ----------
+    role : int or None
+        0, 1, ARBITRE ou None.
+
+    Returns
+    -------
+    str or None
+        "home", "away", ou None pour un arbitre ou une piste inconnue.
+    """
+    if role == 0:
+        return "home"
+    if role == 1:
+        return "away"
+    return None
+
+
+def construire_resultat(args, cfg, table, images, roles, fps, resolution):
+    """Construit le JSON de sortie au format de l'équipe.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Arguments de la ligne de commande.
+    cfg : dict
+        Configuration du sport.
+    table : np.ndarray
+        Table pixel -> mètres.
+    images : list of dict
+        Sortie de `une_passe`.
+    roles : dict
+        {id de piste: 0, 1 ou ARBITRE}.
+    fps : float
+        Images par seconde de la vidéo.
+    resolution : tuple of int
+        (largeur, hauteur) de la vidéo.
+
+    Returns
+    -------
+    dict
+        Résultat au format décrit dans CLAUDE.md.
+    """
+    frames = []
+    for im in images:
+        objets = []
+        pistes = im["pistes"]
+        positions = projeter(pieds(pistes[:, :4]), table)
+        for k in range(len(pistes)):
+            x, y, w, h, piste, confiance, _ = pistes[k]
+            role = roles.get(int(piste))
+            if role == ARBITRE:
+                type_objet = "referee"
+            else:
+                type_objet = "player"
+            objets.append(
+                {
+                    "id": f"{type_objet}_{int(piste)}",
+                    "type": type_objet,
+                    "team": nom_equipe(role),
+                    "video_bbox_px": arrondir([x, y, w, h], 1),
+                    "position_m": arrondir(positions[k], 3),
+                    "confidence": round(float(confiance), 3),
+                    "state": "detected",
+                }
+            )
+
+        ballon = im["ballon"]
+        if ballon is not None:
+            position = projeter(pieds(ballon[None, :4]), table)[0]
+            objets.append(
+                {
+                    "id": "ball",
+                    "type": "ball",
+                    "team": None,
+                    "video_bbox_px": arrondir(ballon[:4], 1),
+                    "position_m": arrondir(position, 3),
+                    "confidence": round(float(ballon[4]), 3),
+                    "state": "detected",
+                }
+            )
+
+        frames.append(
+            {
+                "frame_index": im["numero"],
+                "timestamp_s": round(im["numero"] / fps, 3),
+                "objects": objets,
+            }
+        )
+
+    calibration = cfg["calibration"]
+    terrain_vers_image = np.load(calibration["homographie_terrain_vers_image"])
+    with open(calibration["points"], encoding="utf-8") as f:
+        points = json.load(f)
+    reperes = []
+    for cle, nom in COINS.items():
+        x, y = cle.strip("()").split(",")
+        reperes.append(
+            {"name": nom, "video_point_px": points[cle], "pitch_point_m": [float(x), float(y)]}
+        )
+
+    return {
+        "metadata": {
+            "video_id": args.video_id,
+            "sport": cfg["sport"],
+            "resolution": list(resolution),
+            "fps": fps,
+            "pitch_dimensions_m": {
+                "length": cfg["terrain"]["longueur_m"],
+                "width": cfg["terrain"]["largeur_m"],
+            },
+        },
+        "calibration": {
+            # Homographie de l'image *corrigée de la distorsion* vers le terrain (repère coin).
+            # La projection utilise en plus la carte de distorsion de SoccerTrack v2.
+            "homography_matrix": np.linalg.inv(terrain_vers_image).tolist(),
+            "pitch_landmarks": reperes,
+        },
+        "frames": frames,
+    }
+
+
+def sauver_captures(captures, images, roles, nom, dossier):
+    """Dessine les pistes sur quelques images et les enregistre en JPEG.
+
+    Parameters
+    ----------
+    captures : dict
+        {numéro d'image: image BGR}.
+    images : list of dict
+        Sortie de `une_passe`.
+    roles : dict
+        {id de piste: 0, 1 ou ARBITRE}.
+    nom : str
+        Nom de l'essai (début du nom des fichiers).
+    dossier : str
+        Dossier de sortie.
+    """
+    par_numero = {}
+    for im in images:
+        par_numero[im["numero"]] = im
+
+    for numero, image in captures.items():
+        im = par_numero[numero]
+        for x, y, w, h, piste, _, _ in im["pistes"]:
+            couleur = COULEURS_CAPTURE[nom_equipe(roles.get(int(piste)))]
+            cv2.rectangle(image, (int(x), int(y)), (int(x + w), int(y + h)), couleur, 3)
+            cv2.putText(image, str(int(piste)), (int(x), int(y) - 4), 0, 0.8, couleur, 2)
+        if im["ballon"] is not None:
+            x, y, w, h = im["ballon"][:4]
+            centre = (int(x + w / 2), int(y + h / 2))
+            cv2.circle(image, centre, 14, (255, 0, 255), 3)
+        cv2.imwrite(str(Path(dossier) / f"{nom}_f{numero:05d}.jpg"), image)
+
+
+def creer_mesure_energie():
+    """Crée un tracker CodeCarbon hors ligne (aucun appel réseau).
+
+    Returns
+    -------
+    codecarbon.OfflineEmissionsTracker or None
+        None si CodeCarbon n'est pas disponible.
+    """
+    try:
+        from codecarbon import OfflineEmissionsTracker
+    except ImportError:
+        return None
+    return OfflineEmissionsTracker(
+        country_iso_code="FRA", save_to_file=False, log_level="error", measure_power_secs=5
+    )
+
+
+def decrire_machine():
+    """Décrit la machine et les versions, pour les noter avec chaque essai.
+
+    Returns
+    -------
+    dict
+        CPU, nombre de threads, RAM, GPU, système, versions de Python, torch et ultralytics.
+    """
+    import torch
+    import ultralytics
+
+    modele_cpu = ""
+    with open("/proc/cpuinfo", encoding="utf-8") as f:
+        for ligne in f:
+            if ligne.startswith("model name"):
+                modele_cpu = ligne.split(":", 1)[1].strip()
+                break
+    with open("/proc/meminfo", encoding="utf-8") as f:
+        ram_ko = int(f.readline().split()[1])
+
+    return {
+        "cpu": modele_cpu,
+        "threads": os.cpu_count(),
+        "ram_totale_go": round(ram_ko / 1e6, 1),
+        "gpu": "aucun",
+        "systeme": platform.platform(),
+        "python": platform.python_version(),
+        "torch": torch.__version__,
+        "ultralytics": ultralytics.__version__,
+    }
+
+
+def lire_arguments():
+    """Lit les arguments de la ligne de commande.
+
+    Returns
+    -------
+    argparse.Namespace
+    """
+    parseur = argparse.ArgumentParser()
+    parseur.add_argument("video")
+    parseur.add_argument("--sport", default="football")
+    parseur.add_argument("--config", default="configs/football.yaml")
+    parseur.add_argument("--video-id", default=None)
+    parseur.add_argument("--debut", type=int, default=0)
+    parseur.add_argument("--fin", type=int, default=None)
+    parseur.add_argument("--modele", default=None)
+    parseur.add_argument("--imgsz", type=int, default=None)
+    parseur.add_argument("--tracker", default=None)
+    parseur.add_argument("--tuiles", action="store_true", help="découpage en tuiles (SAHI)")
+    parseur.add_argument("--repetitions", type=int, default=1)
+    parseur.add_argument("--arbitre", default=None, help="couleur de l'arbitre, ou 'aucun'")
+    parseur.add_argument("--sortie", default=None)
+    parseur.add_argument("--captures", default="eval/captures")
+    return parseur.parse_args()
+
+
+def main():
+    args = lire_arguments()
+    cfg = lire_yaml(args.config)
+
+    # Les arguments de la ligne de commande remplacent la config
+    if args.arbitre == "aucun":
+        cfg["equipes"]["arbitre"] = None
+    elif args.arbitre:
+        cfg["equipes"]["arbitre"] = args.arbitre
+    if args.modele is None:
+        args.modele = cfg["detection"]["modele"]
+    if args.imgsz is None:
+        args.imgsz = cfg["detection"]["imgsz"]
+    if args.tracker is None:
+        args.tracker = cfg["suivi"]["tracker"]
+    if args.video_id is None:
+        args.video_id = Path(args.video).stem
+
+    video = cv2.VideoCapture(args.video)
+    fps = video.get(cv2.CAP_PROP_FPS) or 25.0
+    largeur = int(video.get(cv2.CAP_PROP_FRAME_WIDTH))
+    hauteur = int(video.get(cv2.CAP_PROP_FRAME_HEIGHT))
+    if args.fin is None:
+        args.fin = int(video.get(cv2.CAP_PROP_FRAME_COUNT))
+    video.release()
+    resolution = (largeur, hauteur)
+
+    # Nom de l'essai : vidéo, modèle, résolution, tracker, arbitre
+    if args.tuiles:
+        taille = "tuiles" + str(cfg["detection"]["tuiles"]["taille"])
+    else:
+        taille = str(args.imgsz)
+    arbitre = cfg["equipes"]["arbitre"] or "aucun"
+    nom = f"{args.video_id}_{Path(args.modele).stem}_{taille}_{args.tracker}_arb-{arbitre}"
+    if args.sortie:
+        sortie = Path(args.sortie)
+    else:
+        horodatage = datetime.now().strftime("%Y%m%d-%H%M")
+        sortie = Path(f"eval/resultats/{nom}_{horodatage}.json")
+    sortie.parent.mkdir(parents=True, exist_ok=True)
+    Path(args.captures).mkdir(parents=True, exist_ok=True)
+
+    from ultralytics import YOLO
+
+    t0 = time.perf_counter()
+    modele = YOLO(args.modele)
+    table = charger_table(cfg)
+    temps_chargement = time.perf_counter() - t0
+
+    # 3 captures : à 15 %, 50 % et 85 % de l'extrait
+    n_images = args.fin - args.debut
+    images_a_capturer = set()
+    for part in (0.15, 0.5, 0.85):
+        images_a_capturer.add(args.debut + int(n_images * part))
+
+    temps_par_repetition = []
+    energies = []
+    totaux = []
+    for _ in range(args.repetitions):
+        energie = creer_mesure_energie()
+        if energie is not None:
+            energie.start()
+        t0 = time.perf_counter()
+        images, temps, roles, infos_equipes, captures = une_passe(
+            args, cfg, modele, table, images_a_capturer
+        )
+        totaux.append(time.perf_counter() - t0)
+        if energie is not None:
+            energie.stop()
+            kwh = float(energie.final_emissions_data.energy_consumed)
+            energies.append(kwh * 1000)
+        temps_par_repetition.append(temps)
+
+    resultat = construire_resultat(args, cfg, table, images, roles, fps, resolution)
+    ecrire_json(resultat, sortie)
+    sauver_captures(captures, images, roles, nom, args.captures)
+
+    # Médiane des répétitions pour chaque étape
+    temps_etapes = {}
+    for etape in ETAPES:
+        valeurs = [t[etape] for t in temps_par_repetition]
+        temps_etapes[etape] = round(statistics.median(valeurs), 2)
+    if energies:
+        energie_wh = round(statistics.median(energies), 3)
+    else:
+        energie_wh = None
+    if args.tuiles:
+        imgsz = None
+    else:
+        imgsz = args.imgsz
+
+    essai = {
+        "nom": nom,
+        "date": datetime.now().isoformat(timespec="seconds"),
+        "resultat": str(sortie),
+        "video": args.video,
+        "video_id": args.video_id,
+        "debut": args.debut,
+        "fin": args.fin,
+        "n_images": len(images),
+        "resolution": resolution,
+        "modele": args.modele,
+        "imgsz": imgsz,
+        "tuiles": args.tuiles,
+        "tracker": args.tracker,
+        "conf": cfg["detection"]["conf"],
+        "marge_filtre_m": cfg["filtre_hors_terrain"]["marge_m"],
+        "k_equipes": 2,
+        "arbitre": cfg["equipes"]["arbitre"],
+        "filtre_ballon": True,  # ballons hors terrain retirés (depuis le 19/11 16 h)
+        "repetitions": args.repetitions,
+        "temps_chargement_s": round(temps_chargement, 2),
+        "temps_total_s": round(statistics.median(totaux), 2),
+        "temps_total_s_reps": arrondir(totaux, 2),
+        "temps_etapes_s": temps_etapes,
+        "energie_wh": energie_wh,
+        "energie_wh_reps": arrondir(energies, 3),
+        # ru_maxrss est en kilo-octets sous Linux
+        "ram_max_go": round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1e6, 2),
+        "detections_brutes": sum(im["n_brut"] for im in images),
+        "detections_apres_filtre": sum(im["n_filtre"] for im in images),
+        "equipes": infos_equipes,
+        "machine": decrire_machine(),
+    }
+    ecrire_json(essai, sortie.with_suffix(".essai.json"), indent=2)
+
+    resume = {}
+    for cle in ("nom", "temps_total_s", "temps_etapes_s", "energie_wh", "ram_max_go"):
+        resume[cle] = essai[cle]
+    print(json.dumps(resume, ensure_ascii=False))
+    print(f"-> {sortie}")
+
+
+if __name__ == "__main__":
+    main()
