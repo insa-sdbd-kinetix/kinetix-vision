@@ -53,3 +53,20 @@ l'origine au coin. Elle ne marche pas sur l'image brute.
 ### TeamTrack
 
 Pas encore étudié.
+
+## Protocole de mesure (depuis le 24/11, SCRUM-122)
+
+- **Détection et suivi : en pixels.** py-motmetrics, une prédiction est correcte si sa boîte
+  recouvre une boîte MOT avec une IoU ≥ 0,5. Rappel, précision, IDF1, changements
+  d'identifiant, fragmentations, MOTA. Les arbitres prédits sont exclus (le MOT n'en a pas) ;
+  les colonnes `*_avec_arbitres` les gardent.
+- **Projection : en mètres**, sur toutes les paires appariées (sans seuil de distance) :
+  position prédite contre position GSR. Les identifiants MOT et GSR étant différents, chaque
+  joueur MOT est relié à un joueur GSR par appariement hongrois des pieds projetés, image par
+  image, puis vote (`mesures.correspondance_identifiants`). Sur V1 et V2 : 22 joueurs MOT,
+  22 joueurs GSR distincts. L'accord des équipes passe par la même correspondance.
+- Vitesses, points hors terrain, ballon : en mètres, comme avant.
+- Colonne `protocole` de `synthese.csv` : `pixels_iou05`, ou `metres_2m` pour les lignes
+  d'avant (appariement à moins de 2 m en mètres).
+- Décalage temporel GSR / vidéo : aucun (`eval/decalage_gsr.py`, minimum plat entre 0 et +1
+  image, 1,339 m contre 1,331 m). Résultat dans `resultats/decalage_gsr_20261124.txt`.
