@@ -70,3 +70,6 @@ Pas encore étudié.
   d'avant (appariement à moins de 2 m en mètres).
 - Décalage temporel GSR / vidéo : aucun (`eval/decalage_gsr.py`, minimum plat entre 0 et +1
   image, 1,339 m contre 1,331 m). Résultat dans `resultats/decalage_gsr_20261124.txt`.
+- Lissage des trajectoires (depuis le 24/11, SCRUM-125) : Savitzky-Golay sur 0,5 s par piste
+  (`trajectoires.lissage_s`). Colonne `lissage_s` de `synthese.csv` (vide = sans lissage).
+  `eval/lisser_resultat.py` lisse un result.json existant pour mesurer sans relancer YOLO.

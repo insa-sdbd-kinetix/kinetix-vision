@@ -1,4 +1,4 @@
-"""Pipeline Kinetix : vidéo -> result.json (format de l'équipe, voir CLAUDE.md).
+"""Pipeline Kinetix : vidéo -> result.json, au format de sortie défini par l'équipe.
 
 Exemple :
     python run.py donnees/soccertrack_v2/mot/clips/128057.mp4 --video-id v1 \
@@ -34,7 +34,7 @@ from vision.modules.equipes.equipes import (
 from vision.modules.joueurs.joueurs import detecter, detecter_tuiles
 from vision.modules.suivi.suivi import creer_tracker, suivre
 from vision.modules.terrain.terrain import table_projection
-from vision.modules.trajectoires.trajectoires import dans_terrain, pieds, projeter
+from vision.modules.trajectoires.trajectoires import dans_terrain, lisser_piste, pieds, projeter
 
 ETAPES = ["lecture", "detection", "projection_filtre", "suivi", "equipes"]
 
@@ -310,7 +310,7 @@ def construire_resultat(args, cfg, table, images, roles, fps, resolution):
     Returns
     -------
     dict
-        Résultat au format décrit dans CLAUDE.md.
+        Résultat au format de sortie de l'équipe (metadata, calibration, frames).
     """
     frames = []
     for im in images:
@@ -389,6 +389,39 @@ def construire_resultat(args, cfg, table, images, roles, fps, resolution):
         },
         "frames": frames,
     }
+
+
+def lisser_positions(resultat, duree_s):
+    """Lisse les positions terrain de chaque piste du résultat (le ballon n'est pas touché).
+
+    Modifie `resultat` sur place : seules les valeurs de `position_m` changent.
+
+    Parameters
+    ----------
+    resultat : dict
+        Résultat au format de l'équipe (voir `construire_resultat`).
+    duree_s : float
+        Durée de la fenêtre de lissage, en secondes. 0 = pas de lissage.
+    """
+    if duree_s <= 0:
+        return
+    fps = resultat["metadata"]["fps"]
+
+    # On regroupe les objets par piste, dans l'ordre des images
+    objets_par_piste = {}
+    for frame in resultat["frames"]:
+        for objet in frame["objects"]:
+            if objet["type"] == "ball":
+                continue
+            piste = objet["id"].split("_")[-1]
+            objets_par_piste.setdefault(piste, []).append((frame["frame_index"], objet))
+
+    for objets in objets_par_piste.values():
+        images = [image for image, _ in objets]
+        positions = [objet["position_m"] for _, objet in objets]
+        lissees = lisser_piste(images, positions, fps, duree_s)
+        for k in range(len(objets)):
+            objets[k][1]["position_m"] = arrondir(lissees[k], 3)
 
 
 def sauver_captures(captures, images, roles, nom, dossier):
@@ -572,6 +605,7 @@ def main():
         temps_par_repetition.append(temps)
 
     resultat = construire_resultat(args, cfg, table, images, roles, fps, resolution)
+    lisser_positions(resultat, cfg["trajectoires"]["lissage_s"])
     ecrire_json(resultat, sortie)
     sauver_captures(captures, images, roles, nom, args.captures)
 
@@ -608,6 +642,7 @@ def main():
         "k_equipes": 2,
         "arbitre": cfg["equipes"]["arbitre"],
         "filtre_ballon": True,  # ballons hors terrain retirés (depuis le 19/11 16 h)
+        "lissage_s": cfg["trajectoires"]["lissage_s"],
         "repetitions": args.repetitions,
         "temps_chargement_s": round(temps_chargement, 2),
         "temps_total_s": round(statistics.median(totaux), 2),

@@ -24,9 +24,9 @@ Toutes les durées sont sur CPU.
 4. **Vitesses.** 8,8 % de pas > 10 m/s même avec la vérité MOT. Ajouter un lissage simple dans `trajectoires` (moyenne glissante ou Savitzky-Golay) ?
 5. **Ballon.** On s'arrête à la baseline, ou on mesure sur toute la mi-temps (942 événements, vidéo complète de 3,3 Go à télécharger) avant de choisir un modèle dédié ?
 6. **Arbitres.** Essayer un k=3 plus robuste (teinte a/b sans la luminosité, une couleur par piste) ou rester en k=2 ?
-7. **Venv et cache sur `C:`.** `~/.venvs/sdbd` (2,1 Go) et le cache pip (0,74 Go) sont dans le disque WSL, sur `C:`, contre la règle de CLAUDE.md. Options : `pip cache purge` ; recréer un venv sur `D:` (imports plus lents) ; ou déplacer la distribution WSL sur `D:` (`wsl --export` / `--import`, à faire par toi). La RAM n'est pas un frein : 1,2 Go au maximum, pas besoin de `.wslconfig` pour l'instant.
+7. **Venv et cache sur `C:`.** `~/.venvs/sdbd` (2,1 Go) et le cache pip (0,74 Go) sont dans le disque WSL, sur `C:`, contre la règle du brief du projet. Options : `pip cache purge` ; recréer un venv sur `D:` (imports plus lents) ; ou déplacer la distribution WSL sur `D:` (`wsl --export` / `--import`, à faire par toi). La RAM n'est pas un frein : 1,2 Go au maximum, pas besoin de `.wslconfig` pour l'instant.
 8. **Résultats dans Git ?** Les `result.json` font 3 à 3,5 Mo pièce (66 Mo au total dans `eval/resultats/`). Je propose de n'y versionner que `synthese.csv`, les `.mesures.json`, les `.essai.json` et le journal, et d'ignorer les gros JSON.
-9. **CLAUDE.md à corriger.** Le tableau des données indique encore « Ballon annoté : Non » pour SoccerTrack v2 (c'est une reconstruction interpolée) ; « V3 = 10 s extraites de V1 » contredit la décision 5 ; la ligne « Équipes : k-means à 2 groupes » est à confirmer après ce repli.
+9. **Brief du projet à corriger.** Le tableau des données indique encore « Ballon annoté : Non » pour SoccerTrack v2 (c'est une reconstruction interpolée) ; « V3 = 10 s extraites de V1 » contredit la décision 5 ; la ligne « Équipes : k-means à 2 groupes » est à confirmer après ce repli.
 10. **Nettoyage.** `donnees/extraits/v3_128057_0-10s.mp4` (47 Mo, réencodé, plus utilisé) : je le supprime ?
 
 ---
@@ -71,7 +71,7 @@ Source : `mot/clips/128057.mp4`, qui couvre les images 0 à 5975 de la 1re mi-te
 | V2 | 3450 – 4199 | 138,0 – 168,0 s | Fenêtre où les boîtes MOT se chevauchent le plus (18,8 paires par image, contre 5,1 en moyenne sur le clip). C'est aussi la plus dense de toute la mi-temps d'après le GSR (paires de joueurs à moins de 2 m). Mise en place d'un coup de pied arrêté dans la surface gauche, puis centre (image 4029) et tête (4078), vérifié à l'œil |
 | V3 | 0 – 249 | 0 – 10 s | Tests rapides |
 
-V1 ne contient pas V3 (CLAUDE.md disait « V3 = 10 s extraites de V1 », la décision 5 demande des
+V1 ne contient pas V3 (le brief disait « V3 = 10 s extraites de V1 », la décision 5 demande des
 moments différents).
 
 ## 19/11 — Étape 3 : pipeline en mètres
@@ -103,7 +103,7 @@ k-means à 3 groupes sur toute la vidéo, vote par piste, **plus petit groupe = 
 
 **Choix**
 - `position_m` est en **repère coin** (0..105, 0..68), comme `top_left_corner = [0, 0]` dans
-  l'exemple de CLAUDE.md. L'évaluation le convertit en repère centre (GSR).
+  l'exemple du format de sortie de l'équipe. L'évaluation le convertit en repère centre (GSR).
 - `homography_matrix` = `inv(128057_homography.npy)`, qui vaut pour l'image **corrigée de la
   distorsion**. La projection utilise en plus la carte `mapx`. Le format ne permet pas de le
   dire : à soumettre (voir les décisions).
@@ -248,7 +248,7 @@ compensation de mouvement de caméra (`sparseOptFlow`), inutile avec une caméra
 - **Temps** : seul YOLO11n en 2560 tient l'objectif de 10 min pour V1 (5,4 min sur CPU).
   YOLO11s (10,7 min) et les tuiles (12,8 min) le dépassent, pour un gain de rappel de +0,02
   seulement, avec 2,1 à 2,5 fois plus d'énergie. Sur ce match, la mesure ne justifie ni l'un ni
-  l'autre (règle de CLAUDE.md : « passe à la suivante seulement si la mesure le justifie »).
+  l'autre (règle du brief : « passe à la suivante seulement si la mesure le justifie »).
   Mais avec un plafond à 0,69, un gain de 0,02 est peut-être significatif : à revoir quand le
   protocole sera corrigé.
 - **Filtre hors terrain** : 23 709 détections brutes → 19 701 gardées (−17 %) sur V1. Il retire
@@ -325,7 +325,7 @@ V1 et V2 relancés (ByteTrack, k=2, 1 répétition) : **toujours 0 sur 13 (V1) e
 Le faux positif a disparu : un ballon n'est plus détecté que sur 179 images sur 750 en V1, contre
 750 avant. Mais aux événements, le ballon n'est vu que 2 fois sur 13, et à 5–10 m de sa position
 VT. Au moment d'une passe, le ballon est dans les pieds du joueur : ~10 px, caché ou collé à la
-boîte. C'est le raté attendu de la baseline COCO `sports ball` (CLAUDE.md). Les autres mesures
+boîte. C'est le raté attendu de la baseline COCO `sports ball` (prévu dans le brief). Les autres mesures
 sont inchangées (le filtre ne touche que le ballon).
 
 Les deux `.essai.json` de ces relances ont été complétés **à la main** avec `filtre_ballon: true` :
@@ -417,7 +417,7 @@ de passer WSL à 8 Go (`.wslconfig`).
 - CI : entrée `installation` = torch / torchvision CPU (versions de requirements.txt, sinon pip
   réinstalle la version CUDA depuis PyPI) puis `pip install -r requirements.txt`.
 - ruff aligné : `v0.17.5` dans pre-commit et requirements.txt.
-- `.gitignore` : CLAUDE.md, et les gros `eval/resultats/*.json` (sauf `*.essai.json` et
+- `.gitignore` : le brief local, et les gros `eval/resultats/*.json` (sauf `*.essai.json` et
   `*.mesures.json`).
 - Code réécrit en style simple (boucles explicites, une étape par ligne, `with open`) avec des
   docstrings numpy. Vérifié sans changement de résultat : `evaluer` donne les mêmes chiffres sur
@@ -480,3 +480,37 @@ manquantes et écrit dans `synthese.csv.tmp` puis renomme (`os.replace`). Plus b
 de maintenance en `"w"`, et un plantage laisse l'ancien fichier intact. Test ajouté. Conseil :
 ne pas garder `synthese.csv` ouvert dans l'éditeur pendant un essai.
 Temps : non concernés (pas de relance de YOLO).
+
+## 24/11 — SCRUM-125 : lissage des trajectoires (branche feature/SCRUM-125-lissage-trajectoires)
+
+`trajectoires.lisser_piste` : Savitzky-Golay d'ordre 2 sur 13 images (0,5 s à 25 im/s), piste
+par piste et morceau continu par morceau continu (un trou coupe la piste ; un morceau de moins
+de 13 images reste tel quel). Le ballon n'est pas lissé. Réglage `trajectoires.lissage_s` dans
+la config (0 = sans lissage), noté dans `.essai.json` et dans la colonne `lissage_s`.
+Mesure sans relancer YOLO : `eval/lisser_resultat.py` applique la même fonction que `run.py`
+à un result.json existant. Vérifié sur 40 images : boîtes identiques, positions déplacées de
+0,12 m en moyenne (2,2 m au plus, un saut aplati).
+
+| Essai (pixels, IoU 0,5) | Lissage | Vitesses > 10 m/s | Erreur pos. méd. / p90 (m) | Hors terrain > 2 m |
+|---|---|---|---|---|
+| Plafond V1 | non | 8,83 % | 1,09 / 6,68 | 0 % |
+| Plafond V1 | 0,5 s | **0,32 %** | 1,08 / 6,70 | 0 % |
+| V1 n 2560 ByteTrack arbitre noir | non | 9,67 % | 1,06 / 6,36 | 0 % |
+| V1 n 2560 ByteTrack arbitre noir | 0,5 s | **1,31 %** | 1,05 / 6,36 | 0 % |
+| Plafond V2 | non | 14,83 % | 2,49 / 4,27 | 4,09 % |
+| Plafond V2 | 0,5 s | **0,98 %** | 2,49 / 4,26 | 4,04 % |
+| V2 n 2560 ByteTrack arbitre noir | non | 12,26 % | 2,00 / 4,73 | 0 % |
+| V2 n 2560 ByteTrack arbitre noir | 0,5 s | **2,62 %** | 2,01 / 4,69 | 0 % |
+
+Lecture :
+- Le lissage divise les vitesses aberrantes par 7 à 27. Le plafond passe sous l'objectif
+  (≤ 1 %) sur V1 et V2 ; le pipeline V1 en est proche (1,31 %).
+- L'erreur de position ne bouge pas : elle vient de la calibration, pas du tremblement.
+- Rappel, précision, IDF1 inchangés (les boîtes ne changent pas).
+- Ce qui reste sur V1 (222 pas sur 16 927) : 92 dans les morceaux de moins de 13 images,
+  non lissés (32 % de leurs pas), et 130 dans les morceaux lissés (0,8 %, ~13 m/s : sauts
+  d'identité d'un joueur à l'autre ou bords du panoramique). Moins de pistes coupées
+  (SCRUM-123) devrait réduire les deux.
+- Plafond V2, 4 % hors terrain : le joueur au poteau de corner (-50, +34), que la calibration
+  fournie place à plus de 2 m dehors (déjà vu à l'étape 2). Le pipeline n'en a pas : ce joueur
+  est retiré par le filtre hors terrain avant le suivi.

@@ -16,6 +16,9 @@ detection:
 filtre_hors_terrain:
   marge_m: 2.0        # décision 3 : après la détection, avant le suivi
 
+trajectoires:
+  lissage_s: 0.5      # Savitzky-Golay par piste (13 images à 25 im/s), 0 = sans lissage
+
 suivi:
   tracker: bytetrack  # bytetrack ou botsort (config Ultralytics par défaut)
 
