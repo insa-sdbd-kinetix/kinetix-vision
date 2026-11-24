@@ -21,7 +21,6 @@ videos:
 
 # Vérité terrain (1re mi-temps du match 128057)
 verite:
-  mot: donnees/soccertrack_v2/mot/128057.txt       # boîtes en pixels (détection et suivi)
   gsr_compact: donnees/cache/gsr_128057_1st.npy   # produit par eval/compacter_gsr.py
   ballon: donnees/soccertrack_v2/ball/128057_1st_ball.npz
   evenements: donnees/soccertrack_v2/bas/128057/128057_12_class_events.json

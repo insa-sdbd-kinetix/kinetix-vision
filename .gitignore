@@ -48,4 +48,3 @@ CLAUDE.md
 eval/resultats/*.json
 !eval/resultats/*.essai.json
 !eval/resultats/*.mesures.json
-eval/resultats/*.tmp
