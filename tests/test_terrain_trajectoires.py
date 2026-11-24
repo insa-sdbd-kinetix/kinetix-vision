@@ -40,3 +40,22 @@ def test_plaque_mince_interpole_un_plan():
     px = np.array([[x, y] for x in range(0, 50, 10) for y in range(0, 50, 10)], float)
     f = plaque_mince(px, px * 0.5)
     np.testing.assert_allclose(f([[25, 15]]), [[12.5, 7.5]], atol=1e-6)
+
+
+def test_lissage_reduit_le_bruit_et_respecte_les_trous():
+    from vision.modules.trajectoires.trajectoires import lisser_piste
+
+    rng = np.random.default_rng(0)
+    # Joueur qui court en ligne droite à 5 m/s, avec 0,3 m de bruit, puis un trou de 5 images
+    images = np.concatenate([np.arange(0, 50), np.arange(55, 60)])
+    vraies = np.column_stack([images * 5 / 25, np.zeros(len(images))])
+    bruitees = vraies + rng.normal(0, 0.3, vraies.shape)
+    lissees = lisser_piste(images, bruitees, fps=25, duree_s=0.5)
+
+    erreur_avant = np.abs(bruitees[:50] - vraies[:50]).mean()
+    erreur_apres = np.abs(lissees[:50] - vraies[:50]).mean()
+    assert erreur_apres < erreur_avant / 2
+    # Le morceau après le trou (5 images < fenêtre de 13) n'est pas modifié
+    np.testing.assert_allclose(lissees[50:], bruitees[50:])
+    # duree_s = 0 : pas de lissage
+    np.testing.assert_allclose(lisser_piste(images, bruitees, fps=25, duree_s=0), bruitees)

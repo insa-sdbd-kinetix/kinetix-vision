@@ -1,6 +1,7 @@
-"""Pixels -> mètres : pieds des boîtes, projection sur le terrain, filtre hors terrain."""
+"""Pixels -> mètres : pieds des boîtes, projection sur le terrain, filtre hors terrain, lissage."""
 
 import numpy as np
+from scipy.signal import savgol_filter
 
 
 def pieds(boites):
@@ -91,3 +92,68 @@ def dans_terrain(positions_m, longueur, largeur, marge):
         dans_x = (x >= -marge) & (x <= longueur + marge)
         dans_y = (y >= -marge) & (y <= largeur + marge)
     return dans_x & dans_y
+
+
+def taille_fenetre(fps, duree_s):
+    """Nombre d'images de la fenêtre de lissage : impair, au moins 3.
+
+    Parameters
+    ----------
+    fps : float
+        Images par seconde.
+    duree_s : float
+        Durée voulue de la fenêtre, en secondes.
+
+    Returns
+    -------
+    int
+        Par exemple 13 pour 0,5 s à 25 images par seconde.
+    """
+    fenetre = int(round(duree_s * fps))
+    if fenetre % 2 == 0:
+        fenetre += 1
+    return max(fenetre, 3)
+
+
+def lisser_piste(images, positions, fps, duree_s=0.5, ordre=2):
+    """Lisse la trajectoire d'un joueur avec un filtre de Savitzky-Golay.
+
+    Le filtre ajuste un polynôme (ici de degré 2) sur une fenêtre glissante d'environ
+    `duree_s` secondes : il enlève le tremblement des boîtes sans trop arrondir les
+    changements de direction. Une piste peut avoir des trous (joueur perdu quelques images) :
+    on lisse chaque morceau continu à part. Un morceau plus court que la fenêtre reste tel quel.
+
+    Parameters
+    ----------
+    images : array_like
+        Numéros d'image de la piste (n,), dans l'ordre croissant.
+    positions : array_like
+        Positions (n, 2) en mètres.
+    fps : float
+        Images par seconde.
+    duree_s : float, optional
+        Durée de la fenêtre de lissage, en secondes. 0 = pas de lissage.
+    ordre : int, optional
+        Degré du polynôme.
+
+    Returns
+    -------
+    np.ndarray
+        Positions lissées (n, 2).
+    """
+    images = np.asarray(images)
+    lissees = np.array(positions, dtype=float).reshape(-1, 2)
+    if duree_s <= 0:
+        return lissees
+    fenetre = taille_fenetre(fps, duree_s)
+
+    # Début de chaque morceau continu : là où l'image suivante n'est pas la précédente + 1
+    coupures = np.flatnonzero(np.diff(images) != 1) + 1
+    debuts = [0] + list(coupures)
+    fins = list(coupures) + [len(images)]
+    for debut, fin in zip(debuts, fins, strict=True):
+        morceau = lissees[debut:fin]
+        if len(morceau) < fenetre or np.isnan(morceau).any():
+            continue
+        lissees[debut:fin] = savgol_filter(morceau, fenetre, ordre, axis=0)
+    return lissees

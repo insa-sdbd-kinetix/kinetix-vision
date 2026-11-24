@@ -480,3 +480,37 @@ manquantes et écrit dans `synthese.csv.tmp` puis renomme (`os.replace`). Plus b
 de maintenance en `"w"`, et un plantage laisse l'ancien fichier intact. Test ajouté. Conseil :
 ne pas garder `synthese.csv` ouvert dans l'éditeur pendant un essai.
 Temps : non concernés (pas de relance de YOLO).
+
+## 24/11 — SCRUM-125 : lissage des trajectoires (branche feature/SCRUM-125-lissage-trajectoires)
+
+`trajectoires.lisser_piste` : Savitzky-Golay d'ordre 2 sur 13 images (0,5 s à 25 im/s), piste
+par piste et morceau continu par morceau continu (un trou coupe la piste ; un morceau de moins
+de 13 images reste tel quel). Le ballon n'est pas lissé. Réglage `trajectoires.lissage_s` dans
+la config (0 = sans lissage), noté dans `.essai.json` et dans la colonne `lissage_s`.
+Mesure sans relancer YOLO : `eval/lisser_resultat.py` applique la même fonction que `run.py`
+à un result.json existant. Vérifié sur 40 images : boîtes identiques, positions déplacées de
+0,12 m en moyenne (2,2 m au plus, un saut aplati).
+
+| Essai (pixels, IoU 0,5) | Lissage | Vitesses > 10 m/s | Erreur pos. méd. / p90 (m) | Hors terrain > 2 m |
+|---|---|---|---|---|
+| Plafond V1 | non | 8,83 % | 1,09 / 6,68 | 0 % |
+| Plafond V1 | 0,5 s | **0,32 %** | 1,08 / 6,70 | 0 % |
+| V1 n 2560 ByteTrack arbitre noir | non | 9,67 % | 1,06 / 6,36 | 0 % |
+| V1 n 2560 ByteTrack arbitre noir | 0,5 s | **1,31 %** | 1,05 / 6,36 | 0 % |
+| Plafond V2 | non | 14,83 % | 2,49 / 4,27 | 4,09 % |
+| Plafond V2 | 0,5 s | **0,98 %** | 2,49 / 4,26 | 4,04 % |
+| V2 n 2560 ByteTrack arbitre noir | non | 12,26 % | 2,00 / 4,73 | 0 % |
+| V2 n 2560 ByteTrack arbitre noir | 0,5 s | **2,62 %** | 2,01 / 4,69 | 0 % |
+
+Lecture :
+- Le lissage divise les vitesses aberrantes par 7 à 27. Le plafond passe sous l'objectif
+  (≤ 1 %) sur V1 et V2 ; le pipeline V1 en est proche (1,31 %).
+- L'erreur de position ne bouge pas : elle vient de la calibration, pas du tremblement.
+- Rappel, précision, IDF1 inchangés (les boîtes ne changent pas).
+- Ce qui reste sur V1 (222 pas sur 16 927) : 92 dans les morceaux de moins de 13 images,
+  non lissés (32 % de leurs pas), et 130 dans les morceaux lissés (0,8 %, ~13 m/s : sauts
+  d'identité d'un joueur à l'autre ou bords du panoramique). Moins de pistes coupées
+  (SCRUM-123) devrait réduire les deux.
+- Plafond V2, 4 % hors terrain : le joueur au poteau de corner (-50, +34), que la calibration
+  fournie place à plus de 2 m dehors (déjà vu à l'étape 2). Le pipeline n'en a pas : ce joueur
+  est retiré par le filtre hors terrain avant le suivi.

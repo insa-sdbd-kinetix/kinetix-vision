@@ -1,4 +1,4 @@
-"""Calcul des mesures (voir CLAUDE.md, section Mesures).
+"""Calcul des mesures.
 
 Les fonctions prennent des dict et des tableaux numpy, et ne lisent aucun fichier.
 Repère des positions : mètres, origine au centre du terrain (celui de la vérité GSR).
