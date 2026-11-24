@@ -10,23 +10,40 @@ Lit aussi <essai>.essai.json (temps, énergie, RAM, paramètres), écrit par run
 import argparse
 import csv
 import json
+import os
 import sys
 from pathlib import Path
 
 import numpy as np
 import yaml
 
+RACINE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from chargeurs import charger_ballon, charger_evenements, charger_gsr, lire_json  # noqa: E402
+sys.path.insert(0, str(RACINE))
+from chargeurs import (  # noqa: E402
+    charger_ballon,
+    charger_evenements,
+    charger_gsr,
+    charger_mot,
+    lire_json,
+)
 from mesures import (  # noqa: E402
     accord_equipes,
-    mesures_suivi,
+    correspondance_identifiants,
+    erreurs_position,
+    mediane_et_p90,
+    mesures_suivi_pixels,
     part_hors_terrain,
     part_vitesses_aberrantes,
     taux_ballon,
 )
 
+from vision.modules.trajectoires.trajectoires import pieds, projeter  # noqa: E402
+
 SYNTHESE = Path(__file__).resolve().parent / "resultats" / "synthese.csv"
+# Protocole de mesure de la détection et du suivi (colonne `protocole` de synthese.csv).
+# Les lignes plus anciennes valent "metres_2m" : appariement à moins de 2 m en mètres.
+PROTOCOLE = "pixels_iou05"
 
 # Colonnes de synthese.csv, dans l'ordre
 COLONNES = [
@@ -47,6 +64,7 @@ COLONNES = [
     "arbitre",
     "filtre_ballon",
     "repetitions",
+    "protocole",
     "rappel",
     "precision",
     "precision_avec_arbitres",
@@ -132,7 +150,7 @@ COLONNES_AFFICHEES = [
 
 
 def lire_predictions(resultat, centre):
-    """Range les objets du result.json par image, dans le repère de la vérité (centre).
+    """Range les objets du result.json par image.
 
     Parameters
     ----------
@@ -140,28 +158,29 @@ def lire_predictions(resultat, centre):
         Contenu du result.json.
     centre : np.ndarray
         Position (2,) du centre du terrain dans le repère de sortie (origine au coin).
+        Les positions rendues ont l'origine au centre, comme la vérité GSR.
 
     Returns
     -------
     dict
         Clés :
-        - "joueurs" : {image: (ids, positions)}, sans les arbitres ;
-        - "tous" : {image: (ids, positions)}, arbitres compris ;
+        - "joueurs" : {image: (ids, boîtes (n, 4))}, sans les arbitres ;
+        - "tous" : {image: (ids, boîtes (n, 4))}, arbitres compris ;
+        - "positions" : {(image, id): position (2,)}, arbitres compris ;
         - "pistes" : {id: [(image, x, y), ...]}, pour les vitesses ;
         - "equipes" : {(image, id): "home" / "away" / None} ;
-        - "ballon" : {image: position (2,)} ;
-        - "positions" : liste de toutes les positions (arbitres compris).
+        - "ballon" : {image: position (2,)}.
     """
     joueurs = {}
     tous = {}
+    positions = {}
     pistes = {}
     equipes = {}
     ballon = {}
-    positions = []
     for frame in resultat["frames"]:
         image = frame["frame_index"]
-        ids_joueurs, pos_joueurs = [], []
-        ids_tous, pos_tous = [], []
+        ids_joueurs, boites_joueurs = [], []
+        ids_tous, boites_tous = [], []
         for objet in frame["objects"]:
             position = np.array(objet["position_m"]) - centre
             if objet["type"] == "ball":
@@ -169,28 +188,91 @@ def lire_predictions(resultat, centre):
                 continue
             piste = int(objet["id"].split("_")[1])
             ids_tous.append(piste)
-            pos_tous.append(position)
-            positions.append(position)
+            boites_tous.append(objet["video_bbox_px"])
+            positions[(image, piste)] = position
             pistes.setdefault(piste, []).append((image, position[0], position[1]))
             if objet["type"] == "player":
                 ids_joueurs.append(piste)
-                pos_joueurs.append(position)
+                boites_joueurs.append(objet["video_bbox_px"])
                 equipes[(image, piste)] = objet["team"]
         joueurs[image] = (
             np.array(ids_joueurs, dtype=int),
-            np.array(pos_joueurs, dtype=float).reshape(-1, 2),
+            np.array(boites_joueurs, dtype=float).reshape(-1, 4),
         )
         tous[image] = (
             np.array(ids_tous, dtype=int),
-            np.array(pos_tous, dtype=float).reshape(-1, 2),
+            np.array(boites_tous, dtype=float).reshape(-1, 4),
         )
     return {
         "joueurs": joueurs,
         "tous": tous,
+        "positions": positions,
         "pistes": pistes,
         "equipes": equipes,
         "ballon": ballon,
+    }
+
+
+def lire_verite(videos, table, images, centre):
+    """Charge la vérité terrain d'un extrait : boîtes MOT et positions GSR.
+
+    Les identifiants MOT et GSR ne sont pas les mêmes : on les relie par
+    `correspondance_identifiants`, à partir des pieds MOT projetés sur le terrain.
+
+    Parameters
+    ----------
+    videos : dict
+        Contenu de eval/videos.yaml.
+    table : np.ndarray
+        Table pixel -> mètres.
+    images : list of int
+        Images de l'extrait.
+    centre : np.ndarray
+        Position (2,) du centre du terrain dans le repère coin.
+
+    Returns
+    -------
+    dict
+        Clés :
+        - "boites" : {image: (ids MOT, boîtes (n, 4))} ;
+        - "positions" : {(image, id GSR): position (2,)}, origine au centre ;
+        - "equipes" : {(image, id MOT): 0 ou 1} ;
+        - "correspondance" : {id MOT: id GSR}.
+    """
+    mot = charger_mot(videos["verite"]["mot"])
+    gsr = charger_gsr(videos["verite"]["gsr_compact"], min(images), max(images) + 1)
+
+    boites = {}
+    pieds_mot = {}
+    for image in images:
+        lignes = mot[mot[:, 0] == image]
+        boites[image] = (lignes[:, 1].astype(int), lignes[:, 2:6])
+        pieds_mot[image] = (
+            lignes[:, 1].astype(int),
+            projeter(pieds(lignes[:, 2:6]), table) - centre,
+        )
+
+    positions_gsr = {}
+    positions = {}
+    equipe_gsr = {}
+    for image, lignes in gsr.items():
+        positions_gsr[image] = (lignes[:, 1].astype(int), lignes[:, 9:11].astype(float))
+        for ligne in lignes:
+            positions[(image, int(ligne[1]))] = ligne[9:11].astype(float)
+            equipe_gsr[(image, int(ligne[1]))] = int(ligne[3])
+
+    correspondance = correspondance_identifiants(pieds_mot, positions_gsr, images)
+    equipes = {}
+    for image in images:
+        for id_mot in boites[image][0]:
+            id_gsr = correspondance.get(int(id_mot))
+            if (image, id_gsr) in equipe_gsr:
+                equipes[(image, int(id_mot))] = equipe_gsr[(image, id_gsr)]
+    return {
+        "boites": boites,
         "positions": positions,
+        "equipes": equipes,
+        "correspondance": correspondance,
     }
 
 
@@ -250,18 +332,18 @@ def evaluer(chemin_resultat, chemin_videos):
     centre = np.array([longueur / 2, largeur / 2])
     images = [frame["frame_index"] for frame in resultat["frames"]]
 
-    # Vérité terrain : positions GSR et équipe de chaque joueur
-    gsr = charger_gsr(videos["verite"]["gsr_compact"], min(images), max(images) + 1)
-    vt = {}
-    equipe_vt = {}
-    for image, lignes in gsr.items():
-        vt[image] = (lignes[:, 1].astype(int), lignes[:, 9:11].astype(float))
-        for ligne in lignes:
-            equipe_vt[(image, int(ligne[1]))] = int(ligne[3])
-
+    with open(RACINE / "configs/football.yaml", encoding="utf-8") as f:
+        cfg = yaml.safe_load(f)
+    table = np.load(RACINE / cfg["calibration"]["table"])
+    vt = lire_verite(videos, table, images, centre)
     pred = lire_predictions(resultat, centre)
-    mesures, apparies = mesures_suivi(vt, pred["joueurs"], images, fps)
-    mesures_tous, _ = mesures_suivi(vt, pred["tous"], images, fps)
+
+    # Détection et suivi : en pixels, contre les boîtes MOT
+    mesures, apparies = mesures_suivi_pixels(vt["boites"], pred["joueurs"], images, fps)
+    mesures_tous, _ = mesures_suivi_pixels(vt["boites"], pred["tous"], images, fps)
+    # Projection : en mètres, sur toutes les paires appariées
+    erreurs = erreurs_position(apparies, pred["positions"], vt["positions"], vt["correspondance"])
+    mesures["erreur_pos_med_m"], mesures["erreur_pos_p90_m"] = mediane_et_p90(erreurs)
     taux, n_images_ballon = taux_ballon(
         pred["ballon"], ballon_aux_evenements(videos["verite"]), images
     )
@@ -275,11 +357,13 @@ def evaluer(chemin_resultat, chemin_videos):
     ligne["rappel_avec_arbitres"] = mesures_tous["rappel"]
     ligne["idf1_avec_arbitres"] = mesures_tous["idf1"]
     ligne["id_switch_par_min_avec_arbitres"] = mesures_tous["id_switch_par_min"]
-    ligne["hors_terrain_pct"] = 100 * part_hors_terrain(pred["positions"], longueur, largeur)
+    toutes_positions = list(pred["positions"].values())
+    ligne["protocole"] = PROTOCOLE
+    ligne["hors_terrain_pct"] = 100 * part_hors_terrain(toutes_positions, longueur, largeur)
     ligne["vitesses_sup_10ms_pct"] = 100 * part_vitesses_aberrantes(pred["pistes"], fps)
     ligne["ballon_taux_1m"] = taux
     ligne["ballon_n_images"] = n_images_ballon
-    ligne["equipes_accord"] = accord_equipes(apparies, equipe_vt, pred["equipes"])
+    ligne["equipes_accord"] = accord_equipes(apparies, vt["equipes"], pred["equipes"])
     ligne["pistes_arbitres"] = len(essai["equipes"]["pistes_arbitres"])
     ligne["filtre_ballon"] = essai.get("filtre_ballon", False)
     if essai["temps_total_s"] is None:
@@ -301,21 +385,34 @@ def evaluer(chemin_resultat, chemin_videos):
 
 
 def ajouter_a_la_synthese(ligne, chemin_synthese):
-    """Ajoute une ligne à synthese.csv (crée le fichier avec son en-tête s'il n'existe pas).
+    """Ajoute une ligne à synthese.csv, sans risque de le vider.
+
+    On relit les lignes existantes, on ajoute la nouvelle, et on réécrit tout le fichier
+    avec les colonnes actuelles (`COLONNES`) : une colonne ajoutée depuis reste vide pour
+    les anciennes lignes. L'écriture se fait dans un fichier temporaire, renommé seulement
+    à la fin : si le script plante en route, l'ancien fichier reste intact.
 
     Parameters
     ----------
     ligne : dict
         Ligne rendue par `evaluer`.
     chemin_synthese : str
-        Chemin du fichier CSV.
+        Chemin du fichier CSV (créé s'il n'existe pas).
     """
-    nouveau = not Path(chemin_synthese).exists()
-    with open(chemin_synthese, "a", newline="", encoding="utf-8") as f:
-        ecrivain = csv.DictWriter(f, fieldnames=COLONNES)
-        if nouveau:
-            ecrivain.writeheader()
-        ecrivain.writerow(ligne)
+    lignes = []
+    if Path(chemin_synthese).exists():
+        with open(chemin_synthese, newline="", encoding="utf-8") as f:
+            lignes = list(csv.DictReader(f))
+    lignes.append(ligne)
+
+    temporaire = str(chemin_synthese) + ".tmp"
+    with open(temporaire, "w", newline="", encoding="utf-8") as f:
+        ecrivain = csv.DictWriter(f, fieldnames=COLONNES, extrasaction="ignore")
+        ecrivain.writeheader()
+        for ancienne in lignes:
+            ecrivain.writerow(ancienne)
+    # os.replace remplace le fichier d'un coup : jamais de fichier à moitié écrit
+    os.replace(temporaire, chemin_synthese)
 
 
 def main():

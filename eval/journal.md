@@ -428,3 +428,55 @@ de passer WSL à 8 Go (`.wslconfig`).
   `donnees/urbansoccer/`.
 - Les JSON écrits finissent par un retour à la ligne (hook `end-of-file-fixer`).
 - `pre-commit run --all-files` et `pytest` (19 tests) passent.
+
+## 24/11 — SCRUM-122 : mesure en pixels (branche feature/SCRUM-122-mesure-pixels)
+
+**Décalage GSR / vidéo** (`eval/decalage_gsr.py`, 593 images du clip, GSR décalé de -25 à
++25 images, pieds MOT projetés appariés au GSR) : minimum à +1 image (1,331 m) contre 1,339 m
+à 0. Écart de 8 mm, courbe plate entre 0 et +1 : pas de décalage, on garde 0. Le plafond en
+mètres n'est pas à recalculer. L'erreur vient de la calibration, pas du temps.
+
+**Nouveau protocole** : détection et suivi en pixels (IoU ≥ 0,5 contre MOT), erreur de position
+en mètres sur toutes les paires (correspondance MOT -> GSR par vote, 22 -> 22 distincts).
+Réévaluation des result.json existants : YOLO n'est pas relancé.
+
+| Essai | Protocole | Rappel | Précision | IDF1 | ID switch / min | Erreur pos. méd. / p90 (m) | Accord équipes |
+|---|---|---|---|---|---|---|---|
+| Plafond V1 (vérité MOT) | mètres 2 m | 0,694 | 0,694 | 0,674 | 52 | 0,74 / 1,58 | – |
+| Plafond V1 (vérité MOT) | **pixels** | **1,000** | **1,000** | **1,000** | **0** | 1,09 / 6,68 | – |
+| V1 n 2560 ByteTrack arbitre noir | mètres 2 m | 0,651 | 0,660 | 0,552 | 186 | 0,75 / 1,56 | 0,966 |
+| V1 n 2560 ByteTrack arbitre noir | **pixels** | **0,923** | **0,935** | **0,716** | **182** | 1,06 / 6,36 | 0,915 |
+| Plafond V2 (vérité MOT) | mètres 2 m | 0,544 | 0,544 | 0,419 | 368 | 1,08 / 1,79 | – |
+| Plafond V2 (vérité MOT) | **pixels** | **1,000** | **1,000** | **1,000** | **0** | 2,49 / 4,27 | – |
+| V2 n 2560 ByteTrack arbitre noir | mètres 2 m | 0,389 | 0,529 | 0,287 | 452 | 1,11 / 1,79 | 0,697 |
+| V2 n 2560 ByteTrack arbitre noir | **pixels** | **0,587** | **0,799** | **0,416** | **448** | 2,00 / 4,73 | 0,761 |
+
+Lecture :
+- En pixels, le plafond vaut 1 : on mesure enfin la détection et le suivi seuls.
+- V1 atteint les objectifs de rappel (≥ 0,85), de précision (≥ 0,85) et d'IDF1 (≥ 0,60).
+  Il reste loin pour les changements d'identifiant (182/min contre ≤ 5) : 188 fragmentations,
+  les pistes se coupent et repartent avec un nouvel id. C'est l'objet de SCRUM-123.
+- V2 (phase groupée) : rappel 0,59, IDF1 0,42, 448 changements/min.
+- L'erreur de position porte maintenant sur toutes les paires (avant : seulement celles à
+  moins de 2 m, d'où des médianes plus basses). Son p90 (6,4 à 6,7 m sur V1) vient de la
+  calibration fournie aux bords du panoramique, pas de la correspondance : le joueur le plus
+  mal placé du plafond V1 est le gardien du but de droite (x ≈ +47 m, 8,7 m d'erreur), celui
+  de V2 le joueur au poteau de corner gauche (9,7 m). Vers le centre, ~1 m.
+- Accord des équipes V1 : 0,915 (0,966 avant). Les paires appariées en pixels incluent plus
+  de joueurs groupés que l'appariement à 2 m.
+- Vitesses > 10 m/s inchangées (8,8 % sur le plafond V1) : SCRUM-125.
+
+Incident : le `synthese.csv` de travail était vide au début de l'étape. Restauré depuis Git
+(16 lignes) avant d'ajouter les 4 lignes en pixels. Colonne `protocole` ajoutée (`metres_2m`
+pour les anciennes lignes). Recherche de la cause :
+- aucun code du dépôt n'ouvre `synthese.csv` en écriture `"w"` (`evaluer.py` ajoutait en `"a"`) ;
+- seuls mes scripts de maintenance ponctuels (ajout de colonnes) le relisaient puis le
+  réécrivaient en `"w"` : un plantage entre les deux l'aurait vidé. Celui du 24/11 a lu 0 ligne,
+  le fichier était donc déjà vide avant lui ;
+- cause probable, non prouvée : VS Code a `files.autoSave: afterDelay` et l'extension
+  Rainbow CSV ; un onglet ouvert sur le CSV peut réécrire le fichier avec son propre contenu.
+Correction : `ajouter_a_la_synthese` relit les lignes, ajoute la nouvelle, complète les colonnes
+manquantes et écrit dans `synthese.csv.tmp` puis renomme (`os.replace`). Plus besoin de script
+de maintenance en `"w"`, et un plantage laisse l'ancien fichier intact. Test ajouté. Conseil :
+ne pas garder `synthese.csv` ouvert dans l'éditeur pendant un essai.
+Temps : non concernés (pas de relance de YOLO).

@@ -71,3 +71,42 @@ def test_chargeurs(tmp_path):
     (tmp_path / "k.json").write_text(json.dumps({"(0,68)": [105.0, 599.0], "(5.5,0)": [1, 2]}))
     px, m = charger_points_calibration(str(tmp_path / "k.json"))
     assert m.tolist() == [[0, 68], [5.5, 0]] and px.tolist() == [[105, 599], [1, 2]]
+
+
+def test_pixels_iou_05():
+    from eval.mesures import mesures_suivi_pixels
+
+    vt = {0: (np.array([1, 2]), np.array([[0, 0, 10, 20], [100, 0, 10, 20]]))}
+    # 1re boîte décalée de 2 px (IoU 0,67 : correcte), 2e décalée de 6 px (IoU 0,25 : ratée)
+    pred = {0: (np.array([5, 6]), np.array([[2, 0, 10, 20], [106, 0, 10, 20]]))}
+    m, apparies = mesures_suivi_pixels(vt, pred, [0], fps=25)
+    assert m["rappel"] == 0.5 and m["precision"] == 0.5
+    assert len(apparies) == 1 and apparies.iloc[0]["OId"] == 1
+
+
+def test_correspondance_et_erreurs_position():
+    from eval.mesures import correspondance_identifiants, erreurs_position, mesures_suivi_pixels
+
+    # Joueurs MOT 1 et 2, joueurs GSR 7 et 8 (même ordre de position, à 0,5 m près)
+    mot = {f: (np.array([1, 2]), np.array([[0.0, 0.0], [10.0, 0.0]])) for f in range(3)}
+    gsr = {f: (np.array([8, 7]), np.array([[10.5, 0.0], [0.5, 0.0]])) for f in range(3)}
+    correspondance = correspondance_identifiants(mot, gsr, [0, 1, 2])
+    assert correspondance == {1: 7, 2: 8}
+
+    boites = {0: (np.array([1]), np.array([[0, 0, 10, 20]]))}
+    _, apparies = mesures_suivi_pixels(boites, boites, [0], fps=25)
+    erreurs = erreurs_position(apparies, {(0, 1): [0.0, 3.0]}, {(0, 7): [0.0, 0.0]}, correspondance)
+    np.testing.assert_allclose(erreurs, [3.0])
+
+
+def test_synthese_ajout_sans_perte(tmp_path):
+    from eval.evaluer import COLONNES, ajouter_a_la_synthese
+
+    chemin = tmp_path / "synthese.csv"
+    # Ancien fichier avec moins de colonnes : les lignes doivent être gardées
+    chemin.write_text("nom,rappel\nancien,0.5\n", encoding="utf-8")
+    ajouter_a_la_synthese({"nom": "nouveau", "rappel": 0.9}, str(chemin))
+    lignes = chemin.read_text(encoding="utf-8").splitlines()
+    assert lignes[0] == ",".join(COLONNES)
+    assert len(lignes) == 3
+    assert not (tmp_path / "synthese.csv.tmp").exists()
