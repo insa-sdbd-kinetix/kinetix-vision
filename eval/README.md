@@ -73,3 +73,8 @@ Pas encore étudié.
 - Lissage des trajectoires (depuis le 24/11, SCRUM-125) : Savitzky-Golay sur 0,5 s par piste
   (`trajectoires.lissage_s`). Colonne `lissage_s` de `synthese.csv` (vide = sans lissage).
   `eval/lisser_resultat.py` lisse un result.json existant pour mesurer sans relancer YOLO.
+- Cache des détections (depuis le 24/11, SCRUM-123) : `run.py --cache-detections` garde les
+  détections YOLO dans `donnees/cache/detections/` et les relit aux essais suivants (seuls le
+  suivi, les équipes et la projection tournent). Colonne `detections_en_cache` : le temps de
+  ces essais ne compte pas YOLO. Réglages du tracker : `suivi.reglages` dans la config, ou
+  `--reglage-suivi cle=valeur` (colonne `reglages_suivi`). Essais : `eval/essais_suivi.sh`.

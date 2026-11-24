@@ -58,6 +58,8 @@ COLONNES = [
     "imgsz",
     "tuiles",
     "tracker",
+    "reglages_suivi",
+    "detections_en_cache",
     "conf",
     "marge_filtre_m",
     "k_equipes",
@@ -84,6 +86,7 @@ COLONNES = [
     "ballon_taux_1m",
     "ballon_n_images",
     "equipes_accord",
+    "vote_equipes_s",
     "pistes_arbitres",
     "detections_brutes",
     "detections_apres_filtre",
@@ -115,6 +118,8 @@ COLONNES_ESSAI = [
     "imgsz",
     "tuiles",
     "tracker",
+    "reglages_suivi",
+    "detections_en_cache",
     "conf",
     "marge_filtre_m",
     "k_equipes",
@@ -367,6 +372,7 @@ def evaluer(chemin_resultat, chemin_videos):
     ligne["ballon_n_images"] = n_images_ballon
     ligne["equipes_accord"] = accord_equipes(apparies, vt["equipes"], pred["equipes"])
     ligne["pistes_arbitres"] = len(essai["equipes"]["pistes_arbitres"])
+    ligne["vote_equipes_s"] = essai["equipes"].get("vote_fenetre_s")
     ligne["filtre_ballon"] = essai.get("filtre_ballon", False)
     if essai["temps_total_s"] is None:
         ligne["temps_par_image_s"] = float("nan")

@@ -163,3 +163,45 @@ def attribuer_roles(ids, couleurs, etiquettes, couleur_arbitre=None):
         if distance_arbitre < distance_0 and distance_arbitre < distance_1:
             roles[piste] = ARBITRE
     return roles
+
+
+def vote_glissant(ids, images, etiquettes, demi_fenetre):
+    """Donne à chaque détection le groupe majoritaire de sa piste autour de cette image.
+
+    Le vote sur toute la piste se trompe quand une piste passe d'un joueur à un autre de
+    l'autre équipe (fréquent dans les regroupements) : toute la piste prend alors une seule
+    équipe. Ici, chaque détection ne vote qu'avec les détections de la même piste situées
+    à moins de `demi_fenetre` images d'elle. En cas d'égalité, la détection garde son groupe.
+
+    Parameters
+    ----------
+    ids : np.ndarray
+        Identifiant de piste de chaque détection (n,).
+    images : np.ndarray
+        Numéro d'image de chaque détection (n,).
+    etiquettes : np.ndarray
+        Groupe de chaque détection (n,), rendu par `separer_equipes`.
+    demi_fenetre : int
+        Demi-largeur de la fenêtre, en images (12 = fenêtre d'environ 1 s à 25 im/s).
+
+    Returns
+    -------
+    np.ndarray
+        Groupe de chaque détection (n,) après le vote.
+    """
+    ids = np.asarray(ids)
+    images = np.asarray(images)
+    etiquettes = np.asarray(etiquettes)
+    resultat = etiquettes.copy()
+
+    for piste in np.unique(ids):
+        indices = np.flatnonzero(ids == piste)
+        images_piste = images[indices]
+        groupes_piste = etiquettes[indices]
+        for k in range(len(indices)):
+            voisines = np.abs(images_piste - images_piste[k]) <= demi_fenetre
+            comptes = np.bincount(groupes_piste[voisines])
+            gagnants = np.flatnonzero(comptes == comptes.max())
+            if len(gagnants) == 1:
+                resultat[indices[k]] = gagnants[0]
+    return resultat
