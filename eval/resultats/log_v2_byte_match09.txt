@@ -1,0 +1,5 @@
+[codecarbon INFO @ 15:29:56] offline tracker init
+[codecarbon WARNING @ 15:29:56] Multiple instances of codecarbon are allowed to run at the same time.
+{"nom": "v2_yolo11n_2560_bytetrack_arb-noir_match09", "temps_total_s": 34.51, "temps_etapes_s": {"lecture": 6.13, "detection": 0.01, "projection_filtre": 0.28, "suivi": 2.83, "equipes": 24.5}, "energie_wh": 0.128, "ram_max_go": 0.78}
+-> eval/resultats/v2_yolo11n_2560_bytetrack_arb-noir_match09_20261124-1529.json
+{"nom": "v2_yolo11n_2560_bytetrack_arb-noir_match09", "rappel": 0.6103, "precision": 0.7983, "precision_avec_arbitres": 0.754, "idf1": 0.4462, "id_switch_par_min": 396.0, "fragmentations": 494, "erreur_pos_med_m": 2.0943, "erreur_pos_p90_m": 4.8539, "hors_terrain_pct": 0.0, "vitesses_sup_10ms_pct": 2.8327, "ballon_taux_1m": 0.0, "ballon_n_images": 2, "equipes_accord": 0.7392, "temps_total_s": 34.51, "energie_wh": 0.128, "ram_max_go": 0.78}

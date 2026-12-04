@@ -30,6 +30,7 @@ from vision.modules.equipes.equipes import (
     couleur_lab,
     couleurs_maillots,
     separer_equipes,
+    vote_glissant,
 )
 from vision.modules.joueurs.joueurs import detecter, detecter_tuiles
 from vision.modules.suivi.suivi import creer_tracker, suivre
@@ -136,7 +137,113 @@ def filtre_terrain(boites, table, cfg):
     )
 
 
-def une_passe(args, cfg, modele, table, images_a_capturer):
+def chemin_cache(args, cfg):
+    """Chemin du fichier de cache des détections pour cette vidéo, cet extrait et ce détecteur.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Arguments de la ligne de commande.
+    cfg : dict
+        Configuration du sport.
+
+    Returns
+    -------
+    Path
+        Par exemple donnees/cache/detections/128057_400-1150_yolo11n_2560.npz.
+    """
+    if args.tuiles:
+        taille = "tuiles" + str(cfg["detection"]["tuiles"]["taille"])
+    else:
+        taille = str(args.imgsz)
+    nom = f"{Path(args.video).stem}_{args.debut}-{args.fin}_{Path(args.modele).stem}_{taille}.npz"
+    return Path("donnees/cache/detections") / nom
+
+
+def charger_cache(chemin):
+    """Charge les détections gardées en cache.
+
+    Parameters
+    ----------
+    chemin : Path
+        Fichier écrit par `sauver_cache`.
+
+    Returns
+    -------
+    dict
+        {numéro d'image: {"personnes": (n, 5), "ballons": (m, 5)}}.
+    """
+    cache = {}
+    with np.load(chemin) as fichier:
+        for cle in fichier.files:
+            numero = int(cle[1:])
+            cache.setdefault(numero, {})
+            if cle[0] == "p":
+                cache[numero]["personnes"] = fichier[cle]
+            else:
+                cache[numero]["ballons"] = fichier[cle]
+    return cache
+
+
+def sauver_cache(cache, chemin):
+    """Enregistre les détections de chaque image (clés p<numéro> et b<numéro>).
+
+    Parameters
+    ----------
+    cache : dict
+        {numéro d'image: {"personnes": (n, 5), "ballons": (m, 5)}}.
+    chemin : Path
+        Fichier .npz à écrire.
+    """
+    tableaux = {}
+    for numero, detections in cache.items():
+        tableaux[f"p{numero}"] = detections["personnes"]
+        tableaux[f"b{numero}"] = detections["ballons"]
+    chemin.parent.mkdir(parents=True, exist_ok=True)
+    np.savez_compressed(chemin, **tableaux)
+
+
+def lire_reglages(textes):
+    """Convertit les réglages du suivi donnés en ligne de commande.
+
+    Parameters
+    ----------
+    textes : list of str
+        Par exemple ["track_buffer=90", "with_reid=True"].
+
+    Returns
+    -------
+    dict
+        Par exemple {"track_buffer": 90, "with_reid": True} (valeurs lues comme en YAML).
+    """
+    reglages = {}
+    for texte in textes:
+        cle, valeur = texte.split("=", 1)
+        reglages[cle] = yaml.safe_load(valeur)
+    return reglages
+
+
+def reglages_suivi(args, cfg):
+    """Réglages du tracker : ceux de la config, remplacés par ceux de la ligne de commande.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Arguments de la ligne de commande (`reglage_suivi`).
+    cfg : dict
+        Configuration du sport (`suivi.reglages`).
+
+    Returns
+    -------
+    dict
+        Par exemple {"new_track_thresh": 0.4}.
+    """
+    reglages = dict(cfg["suivi"].get("reglages") or {})
+    reglages.update(lire_reglages(args.reglage_suivi))
+    return reglages
+
+
+def une_passe(args, cfg, modele, table, images_a_capturer, cache=None):
     """Fait passer toute la vidéo dans le pipeline, une fois.
 
     Parameters
@@ -151,6 +258,9 @@ def une_passe(args, cfg, modele, table, images_a_capturer):
         Table pixel -> mètres.
     images_a_capturer : set of int
         Numéros des images à garder pour les captures.
+    cache : dict or None, optional
+        Détections déjà calculées, {numéro d'image: détections}. Une image absente du cache
+        passe dans YOLO, et ses détections y sont ajoutées. None = pas de cache.
 
     Returns
     -------
@@ -165,7 +275,7 @@ def une_passe(args, cfg, modele, table, images_a_capturer):
     captures : dict
         {numéro d'image: image BGR}.
     """
-    tracker = creer_tracker(args.tracker)
+    tracker = creer_tracker(args.tracker, **reglages_suivi(args, cfg))
     temps = {}
     for etape in ETAPES:
         temps[etape] = 0.0
@@ -173,6 +283,7 @@ def une_passe(args, cfg, modele, table, images_a_capturer):
     captures = {}
 
     video = cv2.VideoCapture(args.video)
+    fps = video.get(cv2.CAP_PROP_FPS) or 25.0
     video.set(cv2.CAP_PROP_POS_FRAMES, args.debut)
     for numero in range(args.debut, args.fin):
         t0 = time.perf_counter()
@@ -181,13 +292,17 @@ def une_passe(args, cfg, modele, table, images_a_capturer):
             break
 
         t1 = time.perf_counter()
-        if args.tuiles:
+        if cache is not None and numero in cache:
+            detections = cache[numero]
+        elif args.tuiles:
             tuiles = cfg["detection"]["tuiles"]
             detections = detecter_tuiles(
                 modele, image, tuiles["taille"], tuiles["recouvrement"], cfg["detection"]["conf"]
             )
         else:
             detections = detecter(modele, image, args.imgsz, cfg["detection"]["conf"])
+        if cache is not None:
+            cache[numero] = detections
 
         t2 = time.perf_counter()
         personnes = detections["personnes"]
@@ -236,6 +351,21 @@ def une_passe(args, cfg, modele, table, images_a_capturer):
     else:
         couleur_arbitre = None
     roles = attribuer_roles(ids, couleurs, etiquettes, couleur_arbitre)
+
+    # Équipe de chaque détection : vote sur une fenêtre glissante de la piste, ou vote sur
+    # toute la piste si la fenêtre vaut 0 (comportement d'avant le 24/11).
+    fenetre_s = cfg["equipes"].get("vote_fenetre_s", 0)
+    if fenetre_s > 0:
+        numeros = np.concatenate([np.full(len(im["pistes"]), im["numero"]) for im in images])
+        demi_fenetre = int(round(fenetre_s * fps / 2))
+        groupes = vote_glissant(ids, numeros, etiquettes, demi_fenetre)
+    else:
+        groupes = np.array([roles[int(piste)] for piste in ids], dtype=int)
+    debut = 0
+    for im in images:
+        fin = debut + len(im["pistes"])
+        im["groupes"] = groupes[debut:fin]
+        debut = fin
     temps["equipes"] += time.perf_counter() - t0
 
     pistes_arbitres = []
@@ -245,6 +375,7 @@ def une_passe(args, cfg, modele, table, images_a_capturer):
     infos_equipes = {
         "taille_groupes": np.bincount(etiquettes, minlength=2).tolist(),
         "arbitre": nom_couleur_arbitre,
+        "vote_fenetre_s": fenetre_s,
         "pistes_arbitres": sorted(pistes_arbitres),
     }
     return images, temps, roles, infos_equipes, captures
@@ -322,13 +453,15 @@ def construire_resultat(args, cfg, table, images, roles, fps, resolution):
             role = roles.get(int(piste))
             if role == ARBITRE:
                 type_objet = "referee"
+                equipe = None
             else:
                 type_objet = "player"
+                equipe = nom_equipe(im["groupes"][k])
             objets.append(
                 {
                     "id": f"{type_objet}_{int(piste)}",
                     "type": type_objet,
-                    "team": nom_equipe(role),
+                    "team": equipe,
                     "video_bbox_px": arrondir([x, y, w, h], 1),
                     "position_m": arrondir(positions[k], 3),
                     "confidence": round(float(confiance), 3),
@@ -446,8 +579,12 @@ def sauver_captures(captures, images, roles, nom, dossier):
 
     for numero, image in captures.items():
         im = par_numero[numero]
-        for x, y, w, h, piste, _, _ in im["pistes"]:
-            couleur = COULEURS_CAPTURE[nom_equipe(roles.get(int(piste)))]
+        for k in range(len(im["pistes"])):
+            x, y, w, h, piste, _, _ = im["pistes"][k]
+            if roles.get(int(piste)) == ARBITRE:
+                couleur = COULEURS_CAPTURE[None]
+            else:
+                couleur = COULEURS_CAPTURE[nom_equipe(im["groupes"][k])]
             cv2.rectangle(image, (int(x), int(y)), (int(x + w), int(y + h)), couleur, 3)
             cv2.putText(image, str(int(piste)), (int(x), int(y) - 4), 0, 0.8, couleur, 2)
         if im["ballon"] is not None:
@@ -526,6 +663,24 @@ def lire_arguments():
     parseur.add_argument("--tuiles", action="store_true", help="découpage en tuiles (SAHI)")
     parseur.add_argument("--repetitions", type=int, default=1)
     parseur.add_argument("--arbitre", default=None, help="couleur de l'arbitre, ou 'aucun'")
+    parseur.add_argument(
+        "--reglage-suivi",
+        action="append",
+        default=[],
+        help="réglage du tracker, par exemple track_buffer=90 (option répétable)",
+    )
+    parseur.add_argument(
+        "--cache-detections",
+        action="store_true",
+        help="réutilise les détections YOLO gardées dans donnees/cache/detections/",
+    )
+    parseur.add_argument("--etiquette", default="", help="ajoutée au nom de l'essai")
+    parseur.add_argument(
+        "--vote-fenetre",
+        type=float,
+        default=None,
+        help="fenêtre du vote d'équipe en secondes (0 = vote sur toute la piste)",
+    )
     parseur.add_argument("--sortie", default=None)
     parseur.add_argument("--captures", default="eval/captures")
     return parseur.parse_args()
@@ -540,6 +695,8 @@ def main():
         cfg["equipes"]["arbitre"] = None
     elif args.arbitre:
         cfg["equipes"]["arbitre"] = args.arbitre
+    if args.vote_fenetre is not None:
+        cfg["equipes"]["vote_fenetre_s"] = args.vote_fenetre
     if args.modele is None:
         args.modele = cfg["detection"]["modele"]
     if args.imgsz is None:
@@ -565,6 +722,8 @@ def main():
         taille = str(args.imgsz)
     arbitre = cfg["equipes"]["arbitre"] or "aucun"
     nom = f"{args.video_id}_{Path(args.modele).stem}_{taille}_{args.tracker}_arb-{arbitre}"
+    if args.etiquette:
+        nom += "_" + args.etiquette
     if args.sortie:
         sortie = Path(args.sortie)
     else:
@@ -579,6 +738,16 @@ def main():
     modele = YOLO(args.modele)
     table = charger_table(cfg)
     temps_chargement = time.perf_counter() - t0
+
+    # Cache des détections : YOLO ne tourne qu'une fois par extrait, les essais de suivi
+    # suivants relisent ses détections.
+    cache = None
+    detections_en_cache = False
+    if args.cache_detections:
+        cache = {}
+        if chemin_cache(args, cfg).exists():
+            cache = charger_cache(chemin_cache(args, cfg))
+            detections_en_cache = True
 
     # 3 captures : à 15 %, 50 % et 85 % de l'extrait
     n_images = args.fin - args.debut
@@ -595,7 +764,7 @@ def main():
             energie.start()
         t0 = time.perf_counter()
         images, temps, roles, infos_equipes, captures = une_passe(
-            args, cfg, modele, table, images_a_capturer
+            args, cfg, modele, table, images_a_capturer, cache
         )
         totaux.append(time.perf_counter() - t0)
         if energie is not None:
@@ -603,6 +772,9 @@ def main():
             kwh = float(energie.final_emissions_data.energy_consumed)
             energies.append(kwh * 1000)
         temps_par_repetition.append(temps)
+
+    if cache is not None and not detections_en_cache:
+        sauver_cache(cache, chemin_cache(args, cfg))
 
     resultat = construire_resultat(args, cfg, table, images, roles, fps, resolution)
     lisser_positions(resultat, cfg["trajectoires"]["lissage_s"])
@@ -643,6 +815,11 @@ def main():
         "arbitre": cfg["equipes"]["arbitre"],
         "filtre_ballon": True,  # ballons hors terrain retirés (depuis le 19/11 16 h)
         "lissage_s": cfg["trajectoires"]["lissage_s"],
+        "reglages_suivi": " ".join(
+            f"{cle}={valeur}" for cle, valeur in reglages_suivi(args, cfg).items()
+        ),
+        # Détections relues dans le cache : le temps de détection ne compte pas YOLO
+        "detections_en_cache": detections_en_cache,
         "repetitions": args.repetitions,
         "temps_chargement_s": round(temps_chargement, 2),
         "temps_total_s": round(statistics.median(totaux), 2),

@@ -46,3 +46,20 @@ def test_arbitre_trouve_par_sa_couleur():
 def test_vote_par_piste():
     vote = vote_par_piste(np.array([1, 1, 1, 2, 2]), np.array([0, 0, 1, 1, 1]))
     assert vote == {1: 0, 2: 1}
+
+
+def test_vote_glissant_suit_le_changement_de_joueur():
+    from vision.modules.equipes.equipes import vote_glissant
+
+    # Une piste qui suit un joueur de l'équipe 0 pendant 50 images, puis un joueur de
+    # l'équipe 1 pendant 30 images, avec une erreur isolée dans chaque partie
+    images = np.arange(80)
+    ids = np.full(80, 7)
+    etiquettes = np.array([0] * 50 + [1] * 30)
+    etiquettes[10] = 1
+    etiquettes[70] = 0
+    groupes = vote_glissant(ids, images, etiquettes, demi_fenetre=12)
+    assert list(groupes[:45]) == [0] * 45  # l'erreur isolée est corrigée
+    assert list(groupes[56:]) == [1] * 24  # la fin de piste garde l'équipe 1
+    # Le vote sur toute la piste aurait donné l'équipe 0 aux 80 images
+    assert vote_par_piste(ids, etiquettes) == {7: 0}

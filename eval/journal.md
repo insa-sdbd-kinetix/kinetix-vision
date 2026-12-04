@@ -514,3 +514,93 @@ Lecture :
 - Plafond V2, 4 % hors terrain : le joueur au poteau de corner (-50, +34), que la calibration
   fournie place à plus de 2 m dehors (déjà vu à l'étape 2). Le pipeline n'en a pas : ce joueur
   est retiré par le filtre hors terrain avant le suivi.
+
+## 24/11 — SCRUM-123 : suivi dans les phases groupées (branche feature/SCRUM-123-phases-groupees)
+
+Méthode : YOLO tourne une fois par extrait, ses détections sont gardées dans
+`donnees/cache/detections/` (`run.py --cache-detections`, 0,8 Mo par extrait). Rejoué depuis le
+cache, V2 redonne exactement les chiffres de référence. Réglages du tracker en ligne de commande
+(`--reglage-suivi cle=valeur`). Essais : `eval/essais_suivi.sh`. Mesures en pixels (IoU 0,5),
+lissage 0,5 s. Temps et énergie : **suivi seul** (sans YOLO, qui coûte en plus ~400 s et 3,1 Wh
+sur V2, ~620 s et 4,9 Wh sur V1), CPU seul, WSL à 3 Go : temps peu fiables.
+
+**V2 (phase groupée)**
+
+| Essai | Rappel | Précision | IDF1 | ID switch / min | Fragm. | Accord équipes | Temps / énergie |
+|---|---|---|---|---|---|---|---|
+| ByteTrack par défaut (référence) | 0,587 | 0,799 | 0,416 | 448 | 490 | 0,761 | – |
+| track_buffer=90 | 0,587 | 0,789 | 0,419 | 470 | 495 | – | 31 s / 0,12 Wh |
+| match_thresh=0.9 | 0,610 | 0,798 | 0,446 | 396 | 494 | 0,739 | 35 s / 0,13 Wh |
+| new_track_thresh=0.5 | 0,515 | 0,835 | 0,433 | 238 | 342 | 0,729 | 27 s / 0,10 Wh |
+| new_track_thresh=0.4 | 0,565 | 0,841 | 0,432 | 334 | 434 | 0,722 | 27 s / 0,10 Wh |
+| match 0.9 + new 0.5 | 0,527 | 0,836 | 0,442 | 218 | 339 | 0,722 | 38 s / 0,14 Wh |
+| **match 0.9 + new 0.4** | **0,587** | **0,843** | **0,453** | **326** | 456 | 0,730 | 27 s / 0,10 Wh |
+| BoT-SORT par défaut | 0,592 | 0,799 | 0,402 | 452 | 529 | – | 52 s / 0,19 Wh |
+| BoT-SORT + ré-identification (yolo11n) | 0,625 | 0,775 | 0,410 | 590 | 604 | 0,726 | 1 524 s / 12,4 Wh |
+
+**V1 (jeu ouvert), vérification**
+
+| Essai | Rappel | Précision | IDF1 | ID switch / min | Fragm. | Accord équipes | Vitesses > 10 m/s |
+|---|---|---|---|---|---|---|---|
+| ByteTrack par défaut (référence) | 0,923 | 0,935 | 0,716 | 182 | 188 | 0,915 | 1,31 % |
+| match_thresh=0.9 | 0,933 | 0,924 | 0,738 | 120 | 170 | 0,854 | 1,59 % |
+| new_track_thresh=0.5 | 0,916 | 0,942 | 0,730 | 142 | 170 | 0,914 | 1,10 % |
+| new_track_thresh=0.4 | 0,919 | 0,942 | 0,736 | 160 | 178 | 0,913 | 1,24 % |
+| match 0.9 + new 0.5 | 0,930 | 0,936 | 0,745 | 106 | 163 | 0,856 | 1,55 % |
+| **match 0.9 + new 0.4** | **0,931** | **0,935** | **0,744** | **108** | 167 | **0,854** | 1,56 % |
+
+Lecture :
+- Meilleur compromis : ByteTrack `match_thresh=0.9` + `new_track_thresh=0.4`. V2 : IDF1 +0,037,
+  précision +0,044, rappel inchangé, changements d'identifiant -27 %. V1 : IDF1 +0,028, rappel
+  +0,008, précision inchangée, changements d'identifiant -41 % (182 -> 108/min).
+- Contrepartie : accord des équipes en baisse sur V1 (0,915 -> 0,854) et V2 (0,761 -> 0,730),
+  à chaque fois que match_thresh=0.9 est utilisé. Association plus tolérante : une piste passe
+  plus souvent d'un joueur à un autre de l'autre équipe, et le vote d'équipe par piste se trompe
+  sur une partie de ses images. Vitesses > 10 m/s : 1,31 -> 1,56 % sur V1 (mêmes sauts).
+- new_track_thresh=0.4 seul garde l'accord des équipes (0,913) avec un gain plus faible
+  (IDF1 V1 +0,020, V2 +0,016).
+- Garder une piste perdue plus longtemps (track_buffer=90) n'aide pas ; BoT-SORT non plus.
+- Ré-identification : pire et très coûteuse (25 min et 12,4 Wh pour 30 s, 4 fois l'énergie de
+  YOLO). L'empreinte vient du YOLO COCO, pas d'un modèle de ré-identification de personnes, et
+  deux coéquipiers de 40 px de haut en maillot identique ne se distinguent pas par l'apparence.
+- On reste très loin de l'objectif de changements d'identifiant (≤ 5/min). Réglages de seuils
+  épuisés : la suite passerait par un autre tracker (Deep-EIoU), à décider (dépendance).
+
+**Vote d'équipe sur une fenêtre glissante (24/11).** Condition posée pour garder A
+(`match_thresh=0.9` + `new_track_thresh=0.4`) : retrouver l'accord des équipes de la
+référence à 1-2 points près. Essai : `equipes.vote_glissant`, chaque détection prend le groupe
+majoritaire de sa piste sur ±12 images (~1 s), au lieu du vote sur toute la piste. Pistes
+recalculées depuis le cache (mêmes pistes que les essais A).
+
+| Accord des équipes | Référence | A, vote sur la piste | A, vote glissant 1 s |
+|---|---|---|---|
+| V1 | 0,915 | 0,854 | 0,833 |
+| V2 | 0,761 | 0,730 | 0,800 |
+
+Sur V2 le vote glissant fait mieux que la référence (il suit les pistes qui passent d'un joueur
+à l'autre). Sur V1 il fait moins bien : les couleurs mesurées image par image sont bruitées,
+et le vote sur toute la piste les moyennait. Condition non remplie : **on prend B**.
+
+**Config retenue : ByteTrack + `new_track_thresh=0.4`** (`suivi.reglages` dans
+`configs/football.yaml`, vote d'équipe sur toute la piste, `equipes.vote_fenetre_s: 0`).
+Vérifié depuis la config (sans option en ligne de commande) : mêmes chiffres que l'essai.
+
+| | Rappel | Précision | IDF1 | ID switch / min | Accord équipes | Vitesses > 10 m/s |
+|---|---|---|---|---|---|---|
+| V1 référence -> B | 0,923 -> 0,919 | 0,935 -> 0,942 | 0,716 -> 0,736 | 182 -> 160 | 0,915 -> 0,913 | 1,31 -> 1,24 % |
+| V2 référence -> B | 0,587 -> 0,565 | 0,799 -> 0,841 | 0,416 -> 0,432 | 448 -> 334 | 0,761 -> 0,722 | 2,62 -> 2,41 % |
+
+À noter : B fait aussi perdre 4 points d'accord des équipes sur V2 (V1 inchangé). L'accord sur
+V2 reste peu fiable (appariement dans la foule, voir 23/11). Le rappel V2 baisse de 2 points.
+Coût du suivi inchangé (~30 s, ~0,1 Wh par extrait, sans YOLO).
+
+**Deep-EIoU : non ajouté.** Piste pour un poste avec GPU. Raisons : la ré-identification
+essayée ici a dégradé le suivi (coéquipiers de 40 px en maillot identique indiscernables par
+l'apparence) et coûte trop cher sur CPU (25 min et 12,4 Wh pour 30 s, avec yolo11n comme
+extracteur). Deep-EIoU repose lui aussi sur un modèle de ré-identification.
+
+**Objectif de 5 changements d'identifiant par minute : à recaler.** Au mieux 106-108/min sur V1
+(A), 160/min avec B, et les réglages de seuils sont épuisés. Pour 22 joueurs suivis 30 s,
+5/min revient à moins de 3 changements sur tout l'extrait : hors d'atteinte avec une détection
+COCO sur des joueurs de 40 px. À rediscuter avec l'équipe, par exemple en suivant IDF1 (V1 :
+0,736, objectif ≥ 0,60 atteint) plutôt que le nombre brut de changements.

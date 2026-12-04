@@ -20,13 +20,21 @@ trajectoires:
   lissage_s: 0.5      # Savitzky-Golay par piste (13 images à 25 im/s), 0 = sans lissage
 
 suivi:
-  tracker: bytetrack  # bytetrack ou botsort (config Ultralytics par défaut)
+  tracker: bytetrack  # bytetrack ou botsort (config Ultralytics, sauf les réglages ci-dessous)
+  reglages:
+    # SCRUM-123 (24/11) : moins de pistes parasites dans les regroupements. IDF1 +0,02 sur V1,
+    # +0,016 sur V2, accord des équipes inchangé. match_thresh=0.9 gagnait plus en IDF1 mais
+    # faisait perdre 6 points d'accord des équipes sur V1 (voir journal).
+    new_track_thresh: 0.4
 
 equipes:
   # k-means à 2 groupes pour les équipes. Arbitre : couleur de sa tenue, à donner pour chaque
   # match (noir, gris, blanc, jaune, orange, rouge, rose, vert, bleu_clair, bleu, violet), ou
   # null s'il n'y en a pas. Le k=3 du 19/11 ne trouvait pas les arbitres (voir journal du 23/11).
   arbitre: noir       # match 128057 de SoccerTrack v2
+  # Vote de l'équipe : 0 = sur toute la piste. Une fenêtre glissante (en secondes) a été
+  # essayée le 24/11 : meilleure sur V2, moins bonne sur V1 (voir journal). Non retenue.
+  vote_fenetre_s: 0
 
 # Calibration fournie par SoccerTrack v2 (décision 1) : correction de distorsion + homographie.
 # La table pixel -> mètres est calculée une fois puis gardée dans donnees/cache/.
