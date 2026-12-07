@@ -1,0 +1,15 @@
+# Match 132831 de SoccerTrack v2 (M9 dans l'article du dataset, match de test du benchmark).
+# Autre stade et autre caméra que 128057 : image en 3840 x 1504, maillots jaunes et bleus.
+
+# Couleur de la tenue de l'arbitre telle que la caméra la voit (voir equipes.COULEURS_ARBITRE).
+# La tenue est sombre (marine ou noire), mais en plein soleil, sur des silhouettes de 40 px, elle
+# est mesurée en gris moyen : avec "noir", aucun arbitre trouvé ; avec "gris", précision V4
+# 0,883 -> 0,977 sans perte de rappel (journal du 04/12).
+arbitre: gris
+
+calibration:
+  type: soccertrack_v2
+  carte_distorsion: donnees/soccertrack_v2/raw/132831/132831_mapx.npy
+  homographie_terrain_vers_image: donnees/soccertrack_v2/raw/132831/132831_homography.npy
+  points: donnees/soccertrack_v2/raw/132831/132831_keypoints.json
+  table: donnees/cache/table_132831.npy

@@ -85,6 +85,30 @@ def ecrire_json(donnees, chemin, indent=None):
         f.write("\n")  # fin de fichier propre (hook pre-commit)
 
 
+def charger_config(chemin, match=None):
+    """Lit la config du sport, puis celle du match (calibration, couleur de l'arbitre).
+
+    Parameters
+    ----------
+    chemin : str or Path
+        Config du sport, par exemple configs/football.yaml.
+    match : str or None, optional
+        Identifiant du match. None = le match par défaut de la config (`match`).
+
+    Returns
+    -------
+    dict
+        Config complète. La config du match est lue dans <dossier de la config>/matchs/<match>.yaml.
+    """
+    cfg = lire_yaml(chemin)
+    if match is not None:
+        cfg["match"] = str(match)
+    cfg_match = lire_yaml(Path(chemin).parent / "matchs" / f"{cfg['match']}.yaml")
+    cfg["calibration"] = cfg_match["calibration"]
+    cfg["equipes"]["arbitre"] = cfg_match["arbitre"]
+    return cfg
+
+
 def charger_table(cfg):
     """Charge la table pixel -> mètres, ou la calcule et la garde en cache la première fois.
 
@@ -654,6 +678,7 @@ def lire_arguments():
     parseur.add_argument("video")
     parseur.add_argument("--sport", default="football")
     parseur.add_argument("--config", default="configs/football.yaml")
+    parseur.add_argument("--match", default=None, help="match (configs/matchs/<match>.yaml)")
     parseur.add_argument("--video-id", default=None)
     parseur.add_argument("--debut", type=int, default=0)
     parseur.add_argument("--fin", type=int, default=None)
@@ -688,7 +713,7 @@ def lire_arguments():
 
 def main():
     args = lire_arguments()
-    cfg = lire_yaml(args.config)
+    cfg = charger_config(args.config, args.match)
 
     # Les arguments de la ligne de commande remplacent la config
     if args.arbitre == "aucun":
@@ -800,6 +825,7 @@ def main():
         "date": datetime.now().isoformat(timespec="seconds"),
         "resultat": str(sortie),
         "video": args.video,
+        "match": cfg["match"],
         "video_id": args.video_id,
         "debut": args.debut,
         "fin": args.fin,

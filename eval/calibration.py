@@ -24,6 +24,7 @@ from eval.chargeurs import (  # noqa: E402
     charger_points_calibration,
     lire_json,
 )
+from run import charger_config  # noqa: E402
 from vision.modules.terrain.terrain import (  # noqa: E402
     appliquer_homographie,
     homographie_4_points,
@@ -57,7 +58,6 @@ CLIQUABLES = [
 COINS = ["(0,0)", "(105,0)", "(0,68)", "(105,68)"]
 # Point central, plus deux points du rond central sur la ligne médiane
 CENTRE = ["(52.5,34)", "(52.5,43.15)", "(52.5,24.85)"]
-N_IMAGES_CLIP = 5976
 
 
 def resume(erreurs):
@@ -134,10 +134,10 @@ def main():
     parseur = argparse.ArgumentParser()
     parseur.add_argument("--config", default=str(RACINE / "configs/football.yaml"))
     parseur.add_argument("--videos", default=str(RACINE / "eval/videos.yaml"))
+    parseur.add_argument("--match", default="128057", help="match de eval/videos.yaml")
     args = parseur.parse_args()
 
-    with open(args.config, encoding="utf-8") as f:
-        cfg = yaml.safe_load(f)["calibration"]
+    cfg = charger_config(args.config, args.match)["calibration"]
     with open(args.videos, encoding="utf-8") as f:
         videos = yaml.safe_load(f)
     px, m = charger_points_calibration(str(RACINE / cfg["points"]))
@@ -196,9 +196,11 @@ def main():
         )
 
     print("\n## 2. Pieds des joueurs (boîtes de la vérité MOT -> positions GSR)")
-    mot = charger_mot(str(RACINE / "donnees/soccertrack_v2/mot/128057.txt"))
-    gsr = charger_gsr(str(RACINE / videos["verite"]["gsr_compact"]), 0, N_IMAGES_CLIP)
-    images = list(range(0, N_IMAGES_CLIP, 50))
+    verite = videos["matchs"][args.match]
+    mot = charger_mot(str(RACINE / verite["mot"]))
+    n_images_clip = int(mot[:, 0].max()) + 1
+    gsr = charger_gsr(str(RACINE / verite["gsr_compact"]), 0, n_images_clip)
+    images = list(range(0, n_images_clip, 50))
     print(f"({len(images)} images du clip, une toutes les 2 s)")
     methodes = [
         ("calibration fournie", fournie),

@@ -1,0 +1,71 @@
+{
+  "nom": "v4_yolo11n_2560_bytetrack_arb-gris_gris",
+  "date": "2026-12-04T13:37:05",
+  "resultat": "eval/resultats/v4_yolo11n_2560_bytetrack_arb-gris_gris_20261204-1336.json",
+  "video": "donnees/soccertrack_v2/mot/clips/132831.mp4",
+  "match": "132831",
+  "video_id": "v4",
+  "debut": 1750,
+  "fin": 2500,
+  "n_images": 750,
+  "resolution": [
+    3840,
+    1504
+  ],
+  "modele": "donnees/modeles/yolo11n.pt",
+  "imgsz": 2560,
+  "tuiles": false,
+  "tracker": "bytetrack",
+  "conf": 0.1,
+  "marge_filtre_m": 2.0,
+  "k_equipes": 2,
+  "arbitre": "gris",
+  "filtre_ballon": true,
+  "lissage_s": 0.5,
+  "reglages_suivi": "new_track_thresh=0.4",
+  "detections_en_cache": true,
+  "repetitions": 1,
+  "temps_chargement_s": 0.81,
+  "temps_total_s": 45.63,
+  "temps_total_s_reps": [
+    45.63
+  ],
+  "temps_etapes_s": {
+    "lecture": 8.21,
+    "detection": 0.01,
+    "projection_filtre": 0.3,
+    "suivi": 3.04,
+    "equipes": 32.41
+  },
+  "energie_wh": 0.169,
+  "energie_wh_reps": [
+    0.169
+  ],
+  "ram_max_go": 0.81,
+  "detections_brutes": 28589,
+  "detections_apres_filtre": 19736,
+  "equipes": {
+    "taille_groupes": [
+      4838,
+      10956
+    ],
+    "arbitre": "gris",
+    "vote_fenetre_s": 0,
+    "pistes_arbitres": [
+      2,
+      3,
+      24,
+      86
+    ]
+  },
+  "machine": {
+    "cpu": "11th Gen Intel(R) Core(TM) i7-1165G7 @ 2.80GHz",
+    "threads": 8,
+    "ram_totale_go": 3.9,
+    "gpu": "aucun",
+    "systeme": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+    "python": "3.12.3",
+    "torch": "2.15.0+cpu",
+    "ultralytics": "8.4.215"
+  }
+}

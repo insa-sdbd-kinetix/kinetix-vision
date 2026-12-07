@@ -191,3 +191,24 @@ def charger_points_calibration(chemin_json):
         points_m.append([float(x), float(y)])
         points_px.append(pixel)
     return np.array(points_px, dtype=float), np.array(points_m, dtype=float)
+
+
+def infos_extrait(videos, video_id):
+    """Rassemble ce qu'il faut savoir d'un extrait : sa plage d'images et la vérité de son match.
+
+    Parameters
+    ----------
+    videos : dict
+        Contenu de eval/videos.yaml.
+    video_id : str
+        Identifiant de l'extrait, par exemple "v1".
+
+    Returns
+    -------
+    dict
+        Clés de l'extrait (match, debut, fin, role) et de son match (source, mot, gsr_compact,
+        ballon, evenements).
+    """
+    extrait = dict(videos["videos"][video_id])
+    extrait.update(videos["matchs"][extrait["match"]])
+    return extrait

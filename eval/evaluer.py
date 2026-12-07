@@ -25,6 +25,7 @@ from chargeurs import (  # noqa: E402
     charger_evenements,
     charger_gsr,
     charger_mot,
+    infos_extrait,
     lire_json,
 )
 from mesures import (  # noqa: E402
@@ -38,6 +39,7 @@ from mesures import (  # noqa: E402
     taux_ballon,
 )
 
+from run import charger_config  # noqa: E402
 from vision.modules.trajectoires.trajectoires import pieds, projeter  # noqa: E402
 
 SYNTHESE = Path(__file__).resolve().parent / "resultats" / "synthese.csv"
@@ -49,6 +51,7 @@ PROTOCOLE = "pixels_iou05"
 COLONNES = [
     "date",
     "nom",
+    "match",
     "video_id",
     "debut",
     "fin",
@@ -110,6 +113,7 @@ COLONNES = [
 COLONNES_ESSAI = [
     "date",
     "nom",
+    "match",
     "video_id",
     "debut",
     "fin",
@@ -220,7 +224,7 @@ def lire_predictions(resultat, centre):
     }
 
 
-def lire_verite(videos, table, images, centre):
+def lire_verite(extrait, table, images, centre):
     """Charge la vérité terrain d'un extrait : boîtes MOT et positions GSR.
 
     Les identifiants MOT et GSR ne sont pas les mêmes : on les relie par
@@ -228,10 +232,10 @@ def lire_verite(videos, table, images, centre):
 
     Parameters
     ----------
-    videos : dict
-        Contenu de eval/videos.yaml.
+    extrait : dict
+        Extrait et vérité de son match, voir `chargeurs.infos_extrait`.
     table : np.ndarray
-        Table pixel -> mètres.
+        Table pixel -> mètres du match.
     images : list of int
         Images de l'extrait.
     centre : np.ndarray
@@ -246,8 +250,8 @@ def lire_verite(videos, table, images, centre):
         - "equipes" : {(image, id MOT): 0 ou 1} ;
         - "correspondance" : {id MOT: id GSR}.
     """
-    mot = charger_mot(videos["verite"]["mot"])
-    gsr = charger_gsr(videos["verite"]["gsr_compact"], min(images), max(images) + 1)
+    mot = charger_mot(extrait["mot"])
+    gsr = charger_gsr(extrait["gsr_compact"], min(images), max(images) + 1)
 
     boites = {}
     pieds_mot = {}
@@ -291,7 +295,7 @@ def ballon_aux_evenements(verite):
     Parameters
     ----------
     verite : dict
-        Section `verite` de eval/videos.yaml.
+        Vérité du match (clés `ballon` et `evenements`), voir `chargeurs.infos_extrait`.
 
     Returns
     -------
@@ -306,8 +310,11 @@ def ballon_aux_evenements(verite):
     positions = {}
     for k in range(len(ballon["image"])):
         image = int(ballon["image"][k])
-        if image in images_evenements and ballon["status"][k] != -1:
-            positions[image] = (float(ballon["x_m"][k]), float(ballon["y_m"][k]))
+        x = float(ballon["x_m"][k])
+        y = float(ballon["y_m"][k])
+        # status -1 = pas de donnée ; sur 132831, certaines positions sont aussi vides (NaN)
+        if image in images_evenements and ballon["status"][k] != -1 and np.isfinite([x, y]).all():
+            positions[image] = (x, y)
     return positions
 
 
@@ -339,10 +346,11 @@ def evaluer(chemin_resultat, chemin_videos):
     centre = np.array([longueur / 2, largeur / 2])
     images = [frame["frame_index"] for frame in resultat["frames"]]
 
-    with open(RACINE / "configs/football.yaml", encoding="utf-8") as f:
-        cfg = yaml.safe_load(f)
+    # Vérité terrain et calibration du match de l'extrait
+    extrait = infos_extrait(videos, metadata["video_id"])
+    cfg = charger_config(RACINE / "configs/football.yaml", extrait["match"])
     table = np.load(RACINE / cfg["calibration"]["table"])
-    vt = lire_verite(videos, table, images, centre)
+    vt = lire_verite(extrait, table, images, centre)
     pred = lire_predictions(resultat, centre)
 
     # Détection et suivi : en pixels, contre les boîtes MOT
@@ -351,9 +359,7 @@ def evaluer(chemin_resultat, chemin_videos):
     # Projection : en mètres, sur toutes les paires appariées
     erreurs = erreurs_position(apparies, pred["positions"], vt["positions"], vt["correspondance"])
     mesures["erreur_pos_med_m"], mesures["erreur_pos_p90_m"] = mediane_et_p90(erreurs)
-    taux, n_images_ballon = taux_ballon(
-        pred["ballon"], ballon_aux_evenements(videos["verite"]), images
-    )
+    taux, n_images_ballon = taux_ballon(pred["ballon"], ballon_aux_evenements(extrait), images)
 
     ligne = {}
     for cle in COLONNES_ESSAI:
