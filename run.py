@@ -34,7 +34,11 @@ from vision.modules.equipes.equipes import (
 )
 from vision.modules.joueurs.joueurs import detecter, detecter_tuiles
 from vision.modules.suivi.suivi import creer_tracker, suivre
-from vision.modules.terrain.terrain import table_projection
+from vision.modules.terrain.terrain import (
+    table_projection,
+    table_projection_manuelle,
+    homographie_4_points,
+)
 from vision.modules.trajectoires.trajectoires import dans_terrain, lisser_piste, pieds, projeter
 
 ETAPES = ["lecture", "detection", "projection_filtre", "suivi", "equipes"]
@@ -126,10 +130,26 @@ def charger_table(cfg):
     if Path(calibration["table"]).exists():
         return np.load(calibration["table"])
 
-    terrain_vers_image = np.load(calibration["homographie_terrain_vers_image"])
-    image_vers_terrain = np.linalg.inv(terrain_vers_image)
-    carte = np.load(calibration["carte_distorsion"])
-    table = table_projection(carte, image_vers_terrain)
+    if calibration["type"] == "manual_4_points":
+        homographie = homographie_4_points(
+            calibration["points_video_px"],
+            calibration["points_terrain_m"],
+        )
+        largeur, hauteur = calibration["resolution"]
+        table = table_projection_manuelle(
+            homographie, largeur, hauteur
+        )
+    elif calibration["type"] == "soccertrack_v2":
+        terrain_vers_image = np.load(
+            calibration["homographie_terrain_vers_image"]
+        )
+        image_vers_terrain = np.linalg.inv(terrain_vers_image)
+        carte = np.load(calibration["carte_distorsion"])
+        table = table_projection(carte, image_vers_terrain)
+    else:
+        raise ValueError(
+            f"Type de calibration inconnu : {calibration['type']}"
+        )
     Path(calibration["table"]).parent.mkdir(parents=True, exist_ok=True)
     np.save(calibration["table"], table)
     return table
@@ -517,15 +537,50 @@ def construire_resultat(args, cfg, table, images, roles, fps, resolution):
         )
 
     calibration = cfg["calibration"]
-    terrain_vers_image = np.load(calibration["homographie_terrain_vers_image"])
-    with open(calibration["points"], encoding="utf-8") as f:
-        points = json.load(f)
-    reperes = []
-    for cle, nom in COINS.items():
-        x, y = cle.strip("()").split(",")
-        reperes.append(
-            {"name": nom, "video_point_px": points[cle], "pitch_point_m": [float(x), float(y)]}
+
+    if calibration["type"] == "manual_4_points":
+        image_vers_terrain = homographie_4_points(
+            calibration["points_video_px"],
+            calibration["points_terrain_m"],
         )
+
+        noms = [
+            "top_left_corner",
+            "top_right_corner",
+            "bottom_left_corner",
+            "bottom_right_corner",
+        ]
+
+        reperes = [
+            {
+                "name": nom,
+                "video_point_px": point_video,
+                "pitch_point_m": point_terrain,
+            }
+            for nom, point_video, point_terrain in zip(
+                noms,
+                calibration["points_video_px"],
+                calibration["points_terrain_m"],
+                strict=True,
+            )
+        ]
+    else:
+        terrain_vers_image = np.load(
+            calibration["homographie_terrain_vers_image"]
+        )
+        image_vers_terrain = np.linalg.inv(terrain_vers_image)
+
+        with open(calibration["points"], encoding="utf-8") as f:
+            points = json.load(f)
+
+        reperes = []
+        for cle, nom in COINS.items():
+            x, y = cle.strip("()").split(",")
+            reperes.append({
+                "name": nom,
+                "video_point_px": points[cle],
+                "pitch_point_m": [float(x), float(y)],
+            })
 
     return {
         "metadata": {
@@ -541,7 +596,7 @@ def construire_resultat(args, cfg, table, images, roles, fps, resolution):
         "calibration": {
             # Homographie de l'image *corrigée de la distorsion* vers le terrain (repère coin).
             # La projection utilise en plus la carte de distorsion de SoccerTrack v2.
-            "homography_matrix": np.linalg.inv(terrain_vers_image).tolist(),
+            "homography_matrix": image_vers_terrain.tolist(),
             "pitch_landmarks": reperes,
         },
         "frames": frames,

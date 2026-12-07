@@ -1,0 +1,18 @@
+arbitre: gris
+
+calibration:
+  type: manual_4_points
+  resolution: [3840, 2160]
+  table: donnees/cache/table_basket_q4.npy
+
+  points_video_px:
+    - [1015.0, 946.0]
+    - [2865.0, 950.0]
+    - [484.0, 1308.0]
+    - [3405.0, 1316.0]
+
+  points_terrain_m:
+    - [0.0, 0.0]
+    - [28.0, 0.0]
+    - [0.0, 15.0]
+    - [28.0, 15.0]

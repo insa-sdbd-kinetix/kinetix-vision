@@ -1,0 +1,28 @@
+sport: basketball
+match: "basket_q4"
+
+terrain:
+  longueur_m: 28.0
+  largeur_m: 15.0
+
+detection:
+  modele: donnees/modeles/yolo11n.pt
+  imgsz: 2560
+  conf: 0.1
+  tuiles:
+    taille: 1280
+    recouvrement: 0.2
+
+filtre_hors_terrain:
+  marge_m: 0.3
+
+trajectoires:
+  lissage_s: 0.5
+
+suivi:
+  tracker: bytetrack
+  reglages:
+    new_track_thresh: 0.4
+
+equipes:
+  vote_fenetre_s: 0

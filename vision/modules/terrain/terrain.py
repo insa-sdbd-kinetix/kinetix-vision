@@ -125,3 +125,31 @@ def plaque_mince(points_video_px, points_terrain_m):
         np.asarray(points_terrain_m, dtype=float),
         kernel="thin_plate_spline",
     )
+
+
+def table_projection_manuelle(homographie, largeur, hauteur):
+    """Construit une table pixel -> mètres sans correction de distorsion.
+
+    Parameters
+    ----------
+    homographie : np.ndarray
+        Matrice 3 x 3, image -> terrain.
+    largeur : int
+        Largeur de l'image en pixels.
+    hauteur : int
+        Hauteur de l'image en pixels.
+
+    Returns
+    -------
+    np.ndarray
+        Table (h, w, 2) des positions en mètres.
+    """
+    table = np.empty((hauteur * largeur, 2), dtype=np.float32)
+
+    for debut in range(0, hauteur * largeur, TAILLE_MORCEAU):
+        fin = min(debut + TAILLE_MORCEAU, hauteur * largeur)
+        lignes, colonnes = np.divmod(np.arange(debut, fin), largeur)
+        pixels = np.column_stack([colonnes, lignes])
+        table[debut:fin] = appliquer_homographie(pixels, homographie)
+
+    return table.reshape(hauteur, largeur, 2)
