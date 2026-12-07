@@ -604,3 +604,57 @@ extracteur). Deep-EIoU repose lui aussi sur un modèle de ré-identification.
 5/min revient à moins de 3 changements sur tout l'extrait : hors d'atteinte avec une détection
 COCO sur des joueurs de 40 px. À rediscuter avec l'équipe, par exemple en suivant IDF1 (V1 :
 0,736, objectif ≥ 0,60 atteint) plutôt que le nombre brut de changements.
+
+## 04/12 — SCRUM-124 : 2e match, 132831 (branche feature/SCRUM-124-deuxieme-match)
+
+**Choix du match.** 132831 (M9) : l'autre match de test officiel du benchmark, avec un autre
+stade (Chuogakuin) et une autre caméra (3840 × 1504 contre 4096 × 1080). 128058 (316 Mo) était
+plus léger mais probablement la même caméra que 128057. Téléchargement validé : 634 Mo plus le
+GSR (2,76 Go), compacté en 65 Mo (2 min 36 s, 0,57 Go de RAM) puis supprimé.
+
+**Config par match.** `configs/matchs/<match>.yaml` (calibration, couleur de l'arbitre),
+`run.py --match`, vérité rangée par match dans `eval/videos.yaml`. V1 et V2 inchangés :
+l'évaluation de V1 et le plafond de V1 redonnent les mêmes chiffres. Formats de 132831
+vérifiés et notés dans `eval/README.md` (ballon `status` 4 et positions NaN, GSR ramené dans
+le terrain). Pas de décalage temporel GSR / vidéo (minimum à 0 image, 1,52 m).
+
+**Extraits.** Densité mesurée sur les boîtes MOT (paires de boîtes qui se chevauchent, par image) :
+V1 3,5, V2 18,8 ; 132831 au plus 4,3 sur tout le clip. Ce clip n'a pas de vraie phase groupée.
+- V4 = images 1750-2500 : jeu ouvert, 19 actions, aucun arrêt, 2,3 chevauchements par image.
+- V5 = images 125-875 : le passage le plus dense du clip (touche, centre, sortie de but),
+  4,3 chevauchements par image, bien moins dense que V2.
+
+**Arbitre.** Avec `noir` : aucun arbitre trouvé sur 132831. La tenue est sombre mais mesurée
+en gris moyen (L ≈ 100-120 : soleil, silhouettes de 40 px), plus proche de l'équipe bleue,
+elle-même délavée (L 155), que du noir. Avec `gris` : 4 pistes d'arbitre sur V4, 14 sur V5,
+précision V4 0,883 -> 0,977 et V5 0,850 -> 0,921, rappel inchangé (V5 -0,004). Config 132831
+en `gris`. À retenir pour le produit : la couleur à saisir est celle que montre la caméra.
+
+**Résultats, config retenue** (YOLO11n 2560, ByteTrack new_track_thresh=0.4, lissage 0,5 s,
+mesure en pixels IoU 0,5 ; plafond = vérité MOT, qui vaut 1 en rappel, précision et IDF1) :
+
+| Extrait | Rappel | Précision | IDF1 | ID switch / min | Erreur pos. méd. / p90 (m) | Vitesses > 10 m/s (plafond) | Accord équipes | Ballon (< 1 m) |
+|---|---|---|---|---|---|---|---|---|
+| V1, 128057, jeu ouvert | 0,919 | 0,942 | 0,736 | 160 | 1,04 / 6,27 | 1,24 % (0,32 %) | 0,913 | 0 / 13 |
+| V2, 128057, phase dense | 0,565 | 0,841 | 0,432 | 334 | 1,99 / 4,64 | 2,41 % (0,98 %) | 0,722 | 0 / 2 |
+| V4, 132831, jeu ouvert | 0,845 | 0,977 | 0,694 | 130 | 1,54 / 3,96 | 7,78 % (8,67 %) | 0,841 | 0 / 19 |
+| V5, 132831, passage dense | 0,634 | 0,921 | 0,447 | 204 | 1,80 / 3,83 | 9,79 % (11,15 %) | 0,899 | 0 / 9 |
+
+Coût d'un essai complet (YOLO + suivi, 1 répétition, CPU seul, WSL à 3 Go : temps peu fiables) :
+V1 623 s / 4,9 Wh, V2 400 s / 3,1 Wh, V4 499 s / 3,9 Wh, V5 662 s / 5,2 Wh ; RAM max 1,06 à
+1,26 Go. Le suivi seul depuis le cache : 30 à 46 s, 0,12 à 0,17 Wh.
+
+Lecture :
+- Ça généralise en partie. Sur l'autre stade, en jeu ouvert : rappel 0,845 (objectif 0,85,
+  juste en dessous), précision 0,977 et IDF1 0,694 (objectifs atteints).
+- V5 est moins bon que V4 alors qu'il est peu dense : rappel 0,634. À regarder (joueurs du
+  côté opposé, plus petits sur cette caméra ?).
+- Ballon : toujours 0 % (19 et 9 images d'événements).
+- **Vitesses aberrantes sur 132831 : défaut de la table de projection**, pas des données.
+  `terrain.table_projection` inverse la carte `mapx` (coordonnées entières) au plus proche voisin.
+  Sur 132831, des pixels voisins reçoivent la même position puis la position saute (écart
+  médian 0,000 m par pixel, contre 0,027 sur 128057) : un pas de 2 px peut faire un saut d'un
+  mètre. Même le plafond lissé reste à 8,7 % sur V4. Essai hors code, table lissée par un flou
+  gaussien de 3 px : plafond lissé V4 8,7 % -> 1,5 %, V1 inchangé (0,3 %), erreur de position
+  inchangée sur les deux matchs (V4 1,79 -> 1,81 m, V1 1,08 -> 1,10 m). Correctif à décider
+  (il touche le module terrain et change un peu tous les résultats en mètres).

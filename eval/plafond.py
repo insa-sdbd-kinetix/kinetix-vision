@@ -11,15 +11,15 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-import numpy as np
+import cv2
 import yaml
 
 RACINE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RACINE))
-from eval.chargeurs import charger_mot  # noqa: E402
+from eval.chargeurs import charger_mot, infos_extrait  # noqa: E402
+from run import charger_config, charger_table  # noqa: E402
 from vision.modules.trajectoires.trajectoires import pieds, projeter  # noqa: E402
 
-CHEMIN_MOT = RACINE / "donnees/soccertrack_v2/mot/128057.txt"
 FPS = 25.0
 
 
@@ -63,23 +63,29 @@ def resultat_verite(mot, table, debut, fin):
 
 def main():
     parseur = argparse.ArgumentParser()
-    parseur.add_argument("video_id", help="v1, v2 ou v3 (voir eval/videos.yaml)")
+    parseur.add_argument("video_id", help="extrait de eval/videos.yaml, par exemple v1")
     args = parseur.parse_args()
 
     with open(RACINE / "eval/videos.yaml", encoding="utf-8") as f:
         videos = yaml.safe_load(f)
-    with open(RACINE / "configs/football.yaml", encoding="utf-8") as f:
-        cfg = yaml.safe_load(f)
-    debut = videos["videos"][args.video_id]["debut"]
-    fin = videos["videos"][args.video_id]["fin"]
-    table = np.load(RACINE / cfg["calibration"]["table"])
-    mot = charger_mot(str(CHEMIN_MOT))
+    extrait = infos_extrait(videos, args.video_id)
+    cfg = charger_config(RACINE / "configs/football.yaml", extrait["match"])
+    debut = extrait["debut"]
+    fin = extrait["fin"]
+    table = charger_table(cfg)
+    mot = charger_mot(str(RACINE / extrait["mot"]))
+    video = cv2.VideoCapture(str(RACINE / extrait["source"]))
+    resolution = [
+        int(video.get(cv2.CAP_PROP_FRAME_WIDTH)),
+        int(video.get(cv2.CAP_PROP_FRAME_HEIGHT)),
+    ]
+    video.release()
 
     resultat = {
         "metadata": {
             "video_id": args.video_id,
             "sport": "football",
-            "resolution": [4096, 1080],
+            "resolution": resolution,
             "fps": FPS,
             "pitch_dimensions_m": {"length": 105.0, "width": 68.0},
         },
@@ -96,11 +102,12 @@ def main():
         "nom": f"plafond_{args.video_id}_verite_mot",
         "date": datetime.now().isoformat(timespec="seconds"),
         "resultat": str(sortie.relative_to(RACINE)),
+        "match": extrait["match"],
         "video_id": args.video_id,
         "debut": debut,
         "fin": fin,
         "n_images": fin - debut,
-        "resolution": [4096, 1080],
+        "resolution": resolution,
         "modele": "verite MOT",
         "imgsz": None,
         "tuiles": False,

@@ -110,3 +110,14 @@ def test_synthese_ajout_sans_perte(tmp_path):
     assert lignes[0] == ",".join(COLONNES)
     assert len(lignes) == 3
     assert not (tmp_path / "synthese.csv.tmp").exists()
+
+
+def test_infos_extrait():
+    from eval.chargeurs import infos_extrait
+
+    videos = {
+        "matchs": {"7": {"source": "clip7.mp4", "mot": "7.txt"}},
+        "videos": {"v9": {"match": "7", "debut": 10, "fin": 20}},
+    }
+    extrait = infos_extrait(videos, "v9")
+    assert extrait["source"] == "clip7.mp4" and extrait["debut"] == 10 and extrait["match"] == "7"

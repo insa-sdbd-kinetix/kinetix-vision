@@ -9,7 +9,8 @@
 set -u
 cd "$(dirname "$0")/.."
 
-CLIP=donnees/soccertrack_v2/mot/clips/128057.mp4
+# Clip du match : 128057 par défaut, autre match avec CLIP=... bash eval/essai.sh ... --match <id>
+CLIP=${CLIP:-donnees/soccertrack_v2/mot/clips/128057.mp4}
 nom=$1
 shift
 log=eval/resultats/log_$nom.txt

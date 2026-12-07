@@ -78,3 +78,28 @@ Pas encore étudié.
   suivi, les équipes et la projection tournent). Colonne `detections_en_cache` : le temps de
   ces essais ne compte pas YOLO. Réglages du tracker : `suivi.reglages` dans la config, ou
   `--reglage-suivi cle=valeur` (colonne `reglages_suivi`). Essais : `eval/essais_suivi.sh`.
+
+## Plusieurs matchs (depuis le 04/12, SCRUM-124)
+
+- `configs/matchs/<match>.yaml` : ce qui change d'un match à l'autre (chemins de calibration,
+  couleur de l'arbitre telle que la caméra la voit). `configs/football.yaml` garde les réglages
+  communs et le match par défaut (`match: "128057"`). Autre match : `run.py --match 132831`.
+- `eval/videos.yaml` : vérité terrain rangée par match (`matchs`), et chaque extrait (`videos`)
+  indique son match. `chargeurs.infos_extrait` rassemble les deux.
+- `eval/essai.sh` : clip de 128057 par défaut, autre clip avec `CLIP=... bash eval/essai.sh`.
+
+### Match 132831 (M9)
+
+Fichiers téléchargés (634 Mo, plus le GSR de 2,76 Go compacté en 65 Mo puis supprimé) :
+`mot/132831.txt`, `mot/clips/132831.mp4`, `raw/132831/132831_{mapx.npy,homography.npy,keypoints.json}`,
+`ball/132831_1st_ball.npz`, `bas/132831/132831_12_class_events.json`. Formats vérifiés :
+
+- clip **3840 × 1504** (autre caméra que 128057), 25 im/s, 5 976 images ; `mapx` (1504, 3840, 2) int16 ;
+- MOT : même format, images numérotées à partir de 0, 22 joueurs, arbitres non annotés ;
+- GSR : `image_id` = `"3917"` + image sur 6 chiffres ; 67 774 images, 22 objets par image
+  (20 joueurs, 2 gardiens). Positions exactement dans [-52,5 ; 52,5] × [-34 ; 34] : ramenées
+  dans le terrain, comme le ballon (fiche) ;
+- ballon : `status` vaut -1 ou **4** (0 à 3 sur 128057, sens toujours non documenté), et des
+  positions vides (NaN) : `evaluer.ballon_aux_evenements` les exclut ;
+- 1 249 événements en 1re mi-temps ;
+- décalage temporel GSR / vidéo : aucun (`decalage_gsr_132831_20261204.txt`, 1,517 m à 0).

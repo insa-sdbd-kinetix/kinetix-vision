@@ -1,27 +1,46 @@
-# Extraits de mesure : plages d'images (0-indexées, fin exclue) dans le clip MOT
-# donnees/soccertrack_v2/mot/clips/128057.mp4, qui couvre les images 0-5975 de la
-# 1re mi-temps du match 128057 (image k du clip = image k de la mi-temps).
-# On lit directement le clip : pas de réencodage.
-source: donnees/soccertrack_v2/mot/clips/128057.mp4
-match: "128057"
-mi_temps: 1st
+# Extraits de mesure et vérité terrain, par match de SoccerTrack v2.
+# Plages d'images 0-indexées, fin exclue, dans le clip MOT du match (4 min). On lit
+# directement le clip : pas de réencodage. Image k du clip = image k de la 1re mi-temps.
+
+matchs:
+  "128057":    # M7, match de test du benchmark
+    source: donnees/soccertrack_v2/mot/clips/128057.mp4
+    mot: donnees/soccertrack_v2/mot/128057.txt       # boîtes en pixels (détection et suivi)
+    gsr_compact: donnees/cache/gsr_128057_1st.npy   # produit par eval/compacter_gsr.py
+    ballon: donnees/soccertrack_v2/ball/128057_1st_ball.npz
+    evenements: donnees/soccertrack_v2/bas/128057/128057_12_class_events.json
+  "132831":    # M9, match de test du benchmark : autre stade, autre caméra (3840 x 1504)
+    source: donnees/soccertrack_v2/mot/clips/132831.mp4
+    mot: donnees/soccertrack_v2/mot/132831.txt
+    gsr_compact: donnees/cache/gsr_132831_1st.npy
+    ballon: donnees/soccertrack_v2/ball/132831_1st_ball.npz   # status -1 ou 4, positions ramenées dans le terrain
+    evenements: donnees/soccertrack_v2/bas/132831/132831_12_class_events.json
+
 videos:
   v1:
+    match: "128057"
     debut: 400     # 16,0 s
     fin: 1150      # 46,0 s
     role: jeu ouvert (13 passes ou conduites, aucun arrêt de jeu dans la fenêtre)
   v2:
+    match: "128057"
     debut: 3450    # 138,0 s
     fin: 4200      # 168,0 s
     role: phase dense (mise en place d'un coup de pied arrêté, centre en 4029, tête en 4078)
   v3:
+    match: "128057"
     debut: 0
     fin: 250       # 10,0 s
     role: tests rapides
-
-# Vérité terrain (1re mi-temps du match 128057)
-verite:
-  mot: donnees/soccertrack_v2/mot/128057.txt       # boîtes en pixels (détection et suivi)
-  gsr_compact: donnees/cache/gsr_128057_1st.npy   # produit par eval/compacter_gsr.py
-  ballon: donnees/soccertrack_v2/ball/128057_1st_ball.npz
-  evenements: donnees/soccertrack_v2/bas/128057/128057_12_class_events.json
+  v4:
+    match: "132831"
+    debut: 1750    # 70,0 s
+    fin: 2500      # 100,0 s
+    role: jeu ouvert (19 actions, aucun arrêt de jeu, 2,3 paires de boîtes MOT qui se chevauchent par image)
+  v5:
+    match: "132831"
+    debut: 125     # 5,0 s
+    fin: 875       # 35,0 s
+    role: >-
+      passage le plus dense du clip (touche en 303, centre en 514, sortie en 700) ; 4,3 paires de
+      boîtes qui se chevauchent par image, contre 18,8 sur V2 : le clip n'a pas de vraie phase groupée

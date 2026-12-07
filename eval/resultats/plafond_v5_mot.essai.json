@@ -1,0 +1,38 @@
+{
+  "nom": "plafond_v5_verite_mot",
+  "date": "2026-12-04T13:12:46",
+  "resultat": "eval/resultats/plafond_v5_mot.json",
+  "match": "132831",
+  "video_id": "v5",
+  "debut": 125,
+  "fin": 875,
+  "n_images": 750,
+  "resolution": [
+    3840,
+    1504
+  ],
+  "modele": "verite MOT",
+  "imgsz": null,
+  "tuiles": false,
+  "tracker": "verite MOT",
+  "conf": null,
+  "marge_filtre_m": null,
+  "k_equipes": null,
+  "arbitre": null,
+  "repetitions": 0,
+  "temps_total_s": null,
+  "temps_etapes_s": {},
+  "energie_wh": null,
+  "ram_max_go": null,
+  "detections_brutes": null,
+  "detections_apres_filtre": null,
+  "equipes": {
+    "pistes_arbitres": []
+  },
+  "machine": {
+    "cpu": null,
+    "gpu": null,
+    "torch": null,
+    "ultralytics": null
+  }
+}

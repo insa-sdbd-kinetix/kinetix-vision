@@ -1,5 +1,7 @@
-# Configuration du pipeline football.
+# Configuration du pipeline football : réglages communs à tous les matchs.
+# Ce qui dépend du match (calibration, couleur de l'arbitre) est dans configs/matchs/<match>.yaml.
 sport: football
+match: "128057"       # match par défaut ; run.py --match pour un autre
 
 terrain:
   longueur_m: 105.0   # SoccerTrack v2 : 105 x 68 m (fiche Hugging Face)
@@ -28,19 +30,8 @@ suivi:
     new_track_thresh: 0.4
 
 equipes:
-  # k-means à 2 groupes pour les équipes. Arbitre : couleur de sa tenue, à donner pour chaque
-  # match (noir, gris, blanc, jaune, orange, rouge, rose, vert, bleu_clair, bleu, violet), ou
-  # null s'il n'y en a pas. Le k=3 du 19/11 ne trouvait pas les arbitres (voir journal du 23/11).
-  arbitre: noir       # match 128057 de SoccerTrack v2
+  # k-means à 2 groupes pour les équipes. La couleur de l'arbitre est donnée par match
+  # (configs/matchs/<match>.yaml). Le k=3 du 19/11 ne trouvait pas les arbitres (journal du 23/11).
   # Vote de l'équipe : 0 = sur toute la piste. Une fenêtre glissante (en secondes) a été
   # essayée le 24/11 : meilleure sur V2, moins bonne sur V1 (voir journal). Non retenue.
   vote_fenetre_s: 0
-
-# Calibration fournie par SoccerTrack v2 (décision 1) : correction de distorsion + homographie.
-# La table pixel -> mètres est calculée une fois puis gardée dans donnees/cache/.
-calibration:
-  type: soccertrack_v2
-  carte_distorsion: donnees/soccertrack_v2/raw/128057/128057_mapx.npy
-  homographie_terrain_vers_image: donnees/soccertrack_v2/raw/128057/128057_homography.npy
-  points: donnees/soccertrack_v2/raw/128057/128057_keypoints.json
-  table: donnees/cache/table_128057.npy

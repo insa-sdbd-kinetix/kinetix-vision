@@ -19,6 +19,7 @@ from scipy.optimize import linear_sum_assignment
 RACINE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RACINE))
 from eval.chargeurs import charger_gsr, charger_mot  # noqa: E402
+from run import charger_config, charger_table  # noqa: E402
 from vision.modules.trajectoires.trajectoires import pieds, projeter  # noqa: E402
 
 
@@ -47,16 +48,17 @@ def main():
     parseur = argparse.ArgumentParser()
     parseur.add_argument("--pas", type=int, default=10, help="une image sur `pas`")
     parseur.add_argument("--max", type=int, default=25, help="décalage maximal, en images")
+    parseur.add_argument("--match", default="128057", help="match de eval/videos.yaml")
     args = parseur.parse_args()
 
     with open(RACINE / "eval/videos.yaml", encoding="utf-8") as f:
         videos = yaml.safe_load(f)
-    with open(RACINE / "configs/football.yaml", encoding="utf-8") as f:
-        cfg = yaml.safe_load(f)
-    table = np.load(RACINE / cfg["calibration"]["table"])
-    mot = charger_mot(str(RACINE / videos["verite"]["mot"]))
+    verite = videos["matchs"][args.match]
+    cfg = charger_config(RACINE / "configs/football.yaml", args.match)
+    table = charger_table(cfg)
+    mot = charger_mot(str(RACINE / verite["mot"]))
     n_images = int(mot[:, 0].max()) + 1
-    gsr = charger_gsr(str(RACINE / videos["verite"]["gsr_compact"]), 0, n_images + args.max)
+    gsr = charger_gsr(str(RACINE / verite["gsr_compact"]), 0, n_images + args.max)
 
     # Pieds MOT projetés (repère centre, comme le GSR), une image sur `pas`
     images = list(range(args.max, n_images - args.max, args.pas))

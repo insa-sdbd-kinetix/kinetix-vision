@@ -19,7 +19,7 @@ import yaml
 
 RACINE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RACINE))
-from eval.chargeurs import charger_gsr, lire_json  # noqa: E402
+from eval.chargeurs import charger_gsr, infos_extrait, lire_json  # noqa: E402
 
 # Couleurs (BGR)
 COULEURS_EQUIPES = {"home": (60, 60, 230), "away": (230, 200, 40), None: (200, 200, 200)}
@@ -117,7 +117,8 @@ def main():
     largeur = metadata["pitch_dimensions_m"]["width"]
     with open(RACINE / "eval/videos.yaml", encoding="utf-8") as f:
         videos = yaml.safe_load(f)
-    chemin_video = args.video or str(RACINE / videos["source"])
+    extrait = infos_extrait(videos, metadata["video_id"])
+    chemin_video = args.video or str(RACINE / extrait["source"])
     if args.sortie:
         sortie = Path(args.sortie)
     else:
@@ -129,7 +130,7 @@ def main():
     fin = frames[-1]["frame_index"] + 1
     gsr = {}
     if args.verite:
-        gsr = charger_gsr(str(RACINE / videos["verite"]["gsr_compact"]), debut, fin)
+        gsr = charger_gsr(str(RACINE / extrait["gsr_compact"]), debut, fin)
 
     fond = dessiner_terrain(longueur, largeur)
     video = cv2.VideoCapture(chemin_video)
