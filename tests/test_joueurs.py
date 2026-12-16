@@ -2,7 +2,13 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from vision.modules.joueurs.joueurs import BALLON, PERSONNE, detecter, detecter_tuiles
+from vision.modules.joueurs.joueurs import (
+    BALLON,
+    PERSONNE,
+    detecter,
+    detecter_tuiles,
+    ids_par_nom,
+)
 
 
 class FauxModele:
@@ -35,3 +41,24 @@ def test_tuiles_couvrent_l_image_et_decalent_les_boites():
     )
     assert modele.appels == 3
     np.testing.assert_allclose(sorted(det["personnes"][:, 0]), [40, 140, 240])
+
+
+def test_autre_modele_classes_par_nom():
+    """Modèle dédié (soccana : 0 Player, 1 Ball, 2 Referee) : on ne garde que ses ballons."""
+    noms = {0: "Player", 1: "Ball", 2: "Referee"}
+    ids = ids_par_nom(noms, "ball")
+    assert ids == [1]
+
+    class FauxSoccana:
+        def predict(self, image, classes=None, **_):
+            assert classes == [1]
+            b = np.array([[10, 10, 16, 16, 0.4, 1]], np.float32)
+            return [
+                SimpleNamespace(boxes=SimpleNamespace(xyxy=b[:, :4], conf=b[:, 4], cls=b[:, 5]))
+            ]
+
+    det = detecter(
+        FauxSoccana(), np.zeros((50, 50, 3), np.uint8), 640, 0.03, classes={"ballons": ids}
+    )
+    assert det["personnes"].shape == (0, 5)
+    np.testing.assert_allclose(det["ballons"], [[10, 10, 6, 6, 0.4]])

@@ -29,6 +29,42 @@ suivi:
     # faisait perdre 6 points d'accord des équipes sur V1 (voir journal).
     new_track_thresh: 0.4
 
+ballon:
+  # coco = baseline (ballon COCO le plus confiant de chaque image, 0 % aux événements au 04/12).
+  # soccana = détecteur dédié + trajectoire sur l'extrait (essais du 06/12, pas encore mesuré
+  # avec le protocole). Se choisit aussi en ligne de commande : run.py --ballon soccana.
+  methode: coco
+  soccana:
+    # YOLO11n entraîné en 1280 px sur Soccana_player_ball_detection_v1 (classes Player, Ball,
+    # Referee). Aucune licence indiquée sur la fiche Hugging Face. Poids téléchargés la
+    # première fois dans `dossier` (sous donnees/, jamais dans Git).
+    depot: Adit-jain/soccana
+    revision: 305936007fe7d19ea528d73d08ccd7e70d088adf
+    fichier: Model/weights/best.pt
+    dossier: donnees/modeles/soccana
+    conf: 0.03          # très bas exprès : la trajectoire trie ensuite les candidats
+    imgsz: 1280         # utilisé seulement sans tuiles
+    tuiles:             # tuiles à la résolution du modèle : le ballon garde sa taille réelle
+      taille: 1280
+      recouvrement: 0.1
+  filtre_joueur:        # retire les candidats sur le haut d'un joueur (pieds autorisés)
+    part_haute: 0.7
+    conf_min: 0.3
+  immobiles:            # retire les candidats fixes (ballon posé hors jeu, point de penalty)
+    fenetre: 15
+    rayon_px: 4.0
+    part: 0.5
+  trajectoire:
+    # À régler sur nos vidéos : l'essai du 06/12 était en 1280 x 720 à 60 im/s (25 px).
+    # SoccerTrack : 4096 px pour ~110 m à 25 im/s ; tir à ~30 m/s = ~1,2 m soit 40-60 px.
+    v_max_px: 60.0
+    trou_max: 6         # images sans candidat tolérées dans une trajectoire (0,24 s)
+    poids_distance: 0.3
+    penalite_trou: 0.1
+    score_min: 1.2
+    chaines_max: 20
+    interpoler: true    # images comblées notées state: interpolated dans le result.json
+
 equipes:
   # k-means à 2 groupes pour les équipes. La couleur de l'arbitre est donnée par match
   # (configs/matchs/<match>.yaml). Le k=3 du 19/11 ne trouvait pas les arbitres (journal du 23/11).
