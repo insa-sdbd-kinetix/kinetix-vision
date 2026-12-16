@@ -69,10 +69,10 @@ def centres(boites):
     np.ndarray
         Points (n, 2) en pixels.
     """
-    boites = np.asarray(boites, dtype=np.float64).reshape(len(boites), -1)
     points = np.zeros((len(boites), 2))
     if len(boites) == 0:
         return points
+    boites = np.asarray(boites, dtype=np.float64).reshape(len(boites), -1)
     points[:, 0] = boites[:, 0] + boites[:, 2] / 2
     points[:, 1] = boites[:, 1] + boites[:, 3] / 2
     return points
@@ -268,7 +268,12 @@ def trajectoire_ballon(images, candidats, reglages=None):
     if reglages:
         tout.update(reglages)
     points = [centres(c) for c in candidats]
-    confiances = [np.asarray(c, dtype=np.float64).reshape(len(c), -1)[:, 4] for c in candidats]
+    confiances = []
+    for c in candidats:
+        if len(c) == 0:
+            confiances.append(np.zeros(0))
+        else:
+            confiances.append(np.asarray(c, dtype=np.float64)[:, 4])
 
     actif = np.ones(len(candidats), dtype=bool)
     resultat = {}

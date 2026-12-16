@@ -62,3 +62,13 @@ def test_trajectoire_vide_sans_candidat_assez_sur():
     candidats = [np.array([boite(100, 100, 0.05)]) for _ in range(5)]
     assert trajectoire_ballon(list(range(5)), candidats) == {}
     assert trajectoire_ballon([], []) == {}
+
+
+def test_images_sans_candidat():
+    """Cas réel : beaucoup d'images n'ont aucun candidat, tableau (0, 5)."""
+    vide = np.zeros((0, 5))
+    candidats = [vide, np.array([boite(100, 100, 0.9)]), vide, np.array([boite(110, 100, 0.9)])]
+    gardes, immobiles = retirer_immobiles(candidats)
+    assert len(gardes[0]) == 0 and len(immobiles[0]) == 0
+    resultat = trajectoire_ballon([0, 1, 2, 3], gardes, {"v_max_px": 40.0})
+    assert sorted(resultat) == [1, 2, 3] and resultat[2][1]
