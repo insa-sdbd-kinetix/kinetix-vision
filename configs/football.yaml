@@ -47,6 +47,19 @@ ballon:
     tuiles:             # tuiles à la résolution du modèle : le ballon garde sa taille réelle
       taille: 1280
       recouvrement: 0.1
+      imgsz: 1280       # taille passée au modèle ; > taille = tuile agrandie (run.py --ballon-tuile)
+  kinetix:
+    # Détecteur de ballon affiné par l'équipe (SCRUM-203, entrainement/), une seule classe.
+    # Entraîné sur des tuiles de 320 px agrandies x2 : le ballon (~10 px) en fait ~20 au modèle.
+    # Poids sous donnees/ (jamais dans Git), à copier à la main sur chaque poste.
+    dossier: donnees/modeles/ballon_kinetix
+    fichier: best.pt
+    conf: 0.05
+    imgsz: 1280         # utilisé seulement sans tuiles
+    tuiles:
+      taille: 320
+      recouvrement: 0.15
+      imgsz: 640
   filtre_joueur:        # retire les candidats sur le haut d'un joueur (pieds autorisés)
     part_haute: 0.7
     conf_min: 0.3
@@ -64,6 +77,11 @@ ballon:
     score_min: 1.2
     chaines_max: 20
     interpoler: true    # images comblées notées state: interpolated dans le result.json
+  # chaines_max vaut par fenêtre de 250 images (10 s) : un clip de 4 min en a 24.
+  fenetre_images: 250
+  repli_joueur:         # trous plus longs comblés ; ballon caché = au pied du joueur proche
+    trou_max: 25        # 1 s au plus (à 2 s, l'audit à l'œil trouve trop de ballons inventés)
+    rayon_px: 40.0      # pieds d'un joueur à moins de 40 px du point interpolé
 
 equipes:
   # k-means à 2 groupes pour les équipes. La couleur de l'arbitre est donnée par match

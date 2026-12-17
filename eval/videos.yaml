@@ -44,3 +44,13 @@ videos:
     role: >-
       passage le plus dense du clip (touche en 303, centre en 514, sortie en 700) ; 4,3 paires de
       boîtes qui se chevauchent par image, contre 18,8 sur V2 : le clip n'a pas de vraie phase groupée
+  c1:
+    match: "128057"
+    debut: 0
+    fin: 5976      # clip MOT entier (4 min, contient V1, V2 et V3) : plus d'événements ballon
+    role: clip entier, pour mesurer le ballon sur ~80 événements au lieu de 13 (V1) et 2 (V2)
+  c2:
+    match: "132831"
+    debut: 0
+    fin: 5976      # clip MOT entier (4 min, contient V4 et V5)
+    role: clip entier du 2e match, mesure du ballon

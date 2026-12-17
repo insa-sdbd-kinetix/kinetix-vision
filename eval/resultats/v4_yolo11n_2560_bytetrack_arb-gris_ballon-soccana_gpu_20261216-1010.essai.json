@@ -1,0 +1,87 @@
+{
+  "nom": "v4_yolo11n_2560_bytetrack_arb-gris_ballon-soccana_gpu",
+  "date": "2026-12-16T10:15:15",
+  "resultat": "eval/resultats/v4_yolo11n_2560_bytetrack_arb-gris_ballon-soccana_gpu_20261216-1010.json",
+  "video": "donnees/soccertrack_v2/mot/clips/132831.mp4",
+  "match": "132831",
+  "video_id": "v4",
+  "debut": 1750,
+  "fin": 2500,
+  "n_images": 750,
+  "resolution": [
+    3840,
+    1504
+  ],
+  "modele": "donnees/modeles/yolo11n.pt",
+  "imgsz": 2560,
+  "tuiles": false,
+  "tracker": "bytetrack",
+  "conf": 0.1,
+  "marge_filtre_m": 2.0,
+  "k_equipes": 2,
+  "arbitre": "gris",
+  "filtre_ballon": true,
+  "methode_ballon": "soccana",
+  "reglages_ballon": {
+    "depot": "Adit-jain/soccana",
+    "revision": "305936007fe7d19ea528d73d08ccd7e70d088adf",
+    "fichier": "Model/weights/best.pt",
+    "dossier": "donnees/modeles/soccana",
+    "conf": 0.03,
+    "imgsz": 1280,
+    "tuiles": {
+      "taille": 1280,
+      "recouvrement": 0.1
+    }
+  },
+  "ballon_images": 105,
+  "ballon_images_interpolees": 8,
+  "lissage_s": 0.5,
+  "reglages_suivi": "new_track_thresh=0.4",
+  "detections_en_cache": false,
+  "repetitions": 1,
+  "temps_chargement_s": 0.23,
+  "temps_total_s": 269.98,
+  "temps_total_s_reps": [
+    269.98
+  ],
+  "temps_etapes_s": {
+    "lecture": 3.84,
+    "detection": 228.72,
+    "projection_filtre": 0.14,
+    "suivi": 2.13,
+    "equipes": 33.92,
+    "ballon": 0.33
+  },
+  "energie_wh": 13.294,
+  "energie_wh_reps": [
+    13.294
+  ],
+  "ram_max_go": 1.95,
+  "detections_brutes": 28589,
+  "detections_apres_filtre": 19736,
+  "equipes": {
+    "taille_groupes": [
+      4838,
+      10956
+    ],
+    "arbitre": "gris",
+    "vote_fenetre_s": 0,
+    "pistes_arbitres": [
+      2,
+      3,
+      24,
+      86
+    ]
+  },
+  "machine": {
+    "cpu": "Intel(R) Xeon(R) Silver 4216 CPU @ 2.10GHz",
+    "threads": 64,
+    "ram_totale_go": 262.7,
+    "gpu": "Quadro P4000",
+    "systeme": "Linux-7.0.0-44-generic-x86_64-with-glibc2.39",
+    "python": "3.13.9",
+    "torch": "2.14.1+cu126",
+    "ultralytics": "8.4.215"
+  }
+}

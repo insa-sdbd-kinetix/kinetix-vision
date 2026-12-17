@@ -25,9 +25,11 @@ import yaml
 
 from vision.modules.ballon.ballon import (
     choisir_ballon,
+    combler_avec_joueurs,
     retirer_immobiles,
     sur_un_joueur,
     trajectoire_ballon,
+    trajectoire_par_fenetres,
 )
 from vision.modules.equipes.equipes import (
     ARBITRE,
@@ -37,7 +39,7 @@ from vision.modules.equipes.equipes import (
     separer_equipes,
     vote_glissant,
 )
-from vision.modules.joueurs.joueurs import detecter, detecter_tuiles, ids_par_nom
+from vision.modules.joueurs.joueurs import detecter, detecter_tuiles, ids_ballon
 from vision.modules.suivi.suivi import creer_tracker, suivre
 from vision.modules.terrain.terrain import table_projection
 from vision.modules.trajectoires.trajectoires import dans_terrain, lisser_piste, pieds, projeter
@@ -45,7 +47,7 @@ from vision.modules.trajectoires.trajectoires import dans_terrain, lisser_piste,
 ETAPES = ["lecture", "detection", "projection_filtre", "suivi", "equipes", "ballon"]
 
 # Méthodes de détection du ballon (`ballon.methode` dans la config, ou --ballon)
-METHODES_BALLON = ["coco", "soccana"]
+METHODES_BALLON = ["coco", "soccana", "kinetix"]
 
 # Nom des 4 coins du terrain dans le JSON de sortie (clés du fichier de points de calibration)
 COINS = {
@@ -192,6 +194,12 @@ def chemin_cache(args, cfg):
     # Avec un détecteur de ballon dédié, les ballons du cache ne viennent plus du même modèle
     if methode_ballon(cfg) != "coco":
         nom += f"_ballon-{methode_ballon(cfg)}"
+        tuiles = cfg["ballon"][methode_ballon(cfg)].get("tuiles") or {}
+        if tuiles.get("imgsz", tuiles.get("taille")) != tuiles.get("taille"):
+            nom += f"-t{tuiles['taille']}x{tuiles['imgsz']}"
+        # Détecteur de l'équipe : plusieurs versions de poids coexistent
+        if not cfg["ballon"][methode_ballon(cfg)].get("depot"):
+            nom += "-" + Path(cfg["ballon"][methode_ballon(cfg)]["fichier"]).stem
     return Path("donnees/cache/detections") / f"{nom}.npz"
 
 
@@ -317,6 +325,8 @@ def charger_detecteur_ballon(cfg):
 
     reglages = cfg["ballon"][methode_ballon(cfg)]
     chemin = Path(reglages["dossier"]) / reglages["fichier"]
+    if not chemin.exists() and not reglages.get("depot"):
+        raise FileNotFoundError(f"Poids du détecteur de ballon introuvables : {chemin}")
     if not chemin.exists():
         from huggingface_hub import hf_hub_download
 
@@ -327,7 +337,7 @@ def charger_detecteur_ballon(cfg):
             local_dir=reglages["dossier"],
         )
     modele = YOLO(str(chemin))
-    ids = ids_par_nom(modele.names, "ball")
+    ids = ids_ballon(modele.names)
     if not ids:
         raise ValueError(f"Aucune classe de ballon dans {chemin} : {modele.names}")
     return modele, {"ballons": ids}
@@ -362,6 +372,8 @@ def detecter_ballons(modele, classes, image, cfg):
             tuiles["recouvrement"],
             reglages["conf"],
             classes=classes,
+            # imgsz > taille : la tuile est agrandie, le ballon paraît plus gros au modèle
+            imgsz=tuiles.get("imgsz"),
         )
     else:
         detections = detecter(modele, image, reglages["imgsz"], reglages["conf"], classes=classes)
@@ -386,7 +398,17 @@ def choisir_ballons_extrait(images, cfg):
     candidats = [im["candidats_ballon"] for im in images]
     gardes, _ = retirer_immobiles(candidats, **reglages.get("immobiles", {}))
     numeros = [im["numero"] for im in images]
-    trajectoire = trajectoire_ballon(numeros, gardes, reglages.get("trajectoire"))
+    fenetre = reglages.get("fenetre_images")
+    if fenetre:
+        trajectoire = trajectoire_par_fenetres(
+            numeros, gardes, reglages.get("trajectoire"), fenetre
+        )
+    else:
+        trajectoire = trajectoire_ballon(numeros, gardes, reglages.get("trajectoire"))
+    repli = reglages.get("repli_joueur")
+    if repli:
+        joueurs = [im["pistes"] for im in images]
+        trajectoire = combler_avec_joueurs(numeros, trajectoire, joueurs, **repli)
     for im in images:
         if im["numero"] in trajectoire:
             im["ballon"], im["ballon_interpole"] = trajectoire[im["numero"]]
@@ -804,7 +826,7 @@ def decrire_machine():
         "cpu": modele_cpu,
         "threads": os.cpu_count(),
         "ram_totale_go": round(ram_ko / 1e6, 1),
-        "gpu": "aucun",
+        "gpu": torch.cuda.get_device_name(0) if torch.cuda.is_available() else "aucun",
         "systeme": platform.platform(),
         "python": platform.python_version(),
         "torch": torch.__version__,
@@ -838,6 +860,31 @@ def lire_arguments():
         default=None,
         choices=METHODES_BALLON,
         help="détection du ballon (remplace ballon.methode de la config)",
+    )
+    parseur.add_argument(
+        "--ballon-tuile",
+        type=int,
+        default=None,
+        help="côté des tuiles du détecteur de ballon, agrandies à ballon.<methode>.tuiles.imgsz",
+    )
+    parseur.add_argument(
+        "--ballon-poids",
+        default=None,
+        help="poids du détecteur de ballon (remplace ballon.<methode>.dossier/fichier)",
+    )
+    parseur.add_argument(
+        "--ballon-conf", type=float, default=None, help="seuil des candidats ballon"
+    )
+    parseur.add_argument(
+        "--reglage-ballon",
+        action="append",
+        default=[],
+        help="réglage de la section ballon, par exemple repli_joueur.rayon_px=60 (répétable)",
+    )
+    parseur.add_argument(
+        "--ballon-simple",
+        action="store_true",
+        help="trajectoire sur tout l'extrait, sans fenêtres ni repli sur les joueurs",
     )
     parseur.add_argument(
         "--reglage-suivi",
@@ -875,6 +922,22 @@ def main():
         cfg["equipes"]["vote_fenetre_s"] = args.vote_fenetre
     if args.ballon is not None:
         cfg.setdefault("ballon", {})["methode"] = args.ballon
+    if args.ballon_tuile is not None:
+        cfg["ballon"][methode_ballon(cfg)]["tuiles"]["taille"] = args.ballon_tuile
+    if args.ballon_poids is not None:
+        cfg["ballon"][methode_ballon(cfg)]["dossier"] = str(Path(args.ballon_poids).parent)
+        cfg["ballon"][methode_ballon(cfg)]["fichier"] = Path(args.ballon_poids).name
+    if args.ballon_conf is not None:
+        cfg["ballon"][methode_ballon(cfg)]["conf"] = args.ballon_conf
+    for cle, valeur in lire_reglages(args.reglage_ballon).items():
+        *chemin, dernier = cle.split(".")
+        section = cfg["ballon"]
+        for nom in chemin:
+            section = section.setdefault(nom, {})
+        section[dernier] = valeur
+    if args.ballon_simple:
+        cfg["ballon"]["fenetre_images"] = None
+        cfg["ballon"]["repli_joueur"] = None
     if args.modele is None:
         args.modele = cfg["detection"]["modele"]
     if args.imgsz is None:

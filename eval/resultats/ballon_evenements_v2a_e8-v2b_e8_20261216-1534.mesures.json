@@ -1,0 +1,61 @@
+{
+  "date": "2026-12-16T15:30:59",
+  "gpu": "Quadro P4000",
+  "conf": 0.05,
+  "128057": {
+    "v2a_e8": {
+      "n_images": 77,
+      "taux_1m": 0.0909,
+      "taux_2m": 0.2468,
+      "rappel_1m": 0.1299,
+      "rappel_2m": 0.3636,
+      "rappel_3m": 0.4416,
+      "candidats_median": 5.0,
+      "temps_par_image_s": 0.391,
+      "chemin": "donnees/modeles/essais/v2a_e8.pt",
+      "tuile": 320,
+      "imgsz": 640
+    },
+    "v2b_e8": {
+      "n_images": 77,
+      "taux_1m": 0.0909,
+      "taux_2m": 0.2338,
+      "rappel_1m": 0.1429,
+      "rappel_2m": 0.3377,
+      "rappel_3m": 0.4286,
+      "candidats_median": 4.0,
+      "temps_par_image_s": 0.373,
+      "chemin": "donnees/modeles/essais/v2b_e8.pt",
+      "tuile": 320,
+      "imgsz": 640
+    }
+  },
+  "132831": {
+    "v2a_e8": {
+      "n_images": 106,
+      "taux_1m": 0.0189,
+      "taux_2m": 0.1132,
+      "rappel_1m": 0.0377,
+      "rappel_2m": 0.1415,
+      "rappel_3m": 0.3019,
+      "candidats_median": 3.0,
+      "temps_par_image_s": 0.522,
+      "chemin": "donnees/modeles/essais/v2a_e8.pt",
+      "tuile": 320,
+      "imgsz": 640
+    },
+    "v2b_e8": {
+      "n_images": 106,
+      "taux_1m": 0.0094,
+      "taux_2m": 0.0943,
+      "rappel_1m": 0.0472,
+      "rappel_2m": 0.1792,
+      "rappel_3m": 0.3396,
+      "candidats_median": 8.0,
+      "temps_par_image_s": 0.52,
+      "chemin": "donnees/modeles/essais/v2b_e8.pt",
+      "tuile": 320,
+      "imgsz": 640
+    }
+  }
+}

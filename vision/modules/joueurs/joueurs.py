@@ -29,6 +29,10 @@ def boites_vers_tableau(boites):
     np.ndarray
         Tableau (n, 6) : x, y, largeur, hauteur, confiance, classe. Coin haut gauche, pixels.
     """
+    # Sur GPU, Ultralytics rend les boîtes dans la mémoire de la carte : numpy ne lit que la
+    # mémoire du CPU, donc on les y copie d'abord.
+    if hasattr(boites, "cpu"):
+        boites = boites.cpu()
     xyxy = np.asarray(boites.xyxy, dtype=np.float32).reshape(-1, 4)
     confiance = np.asarray(boites.conf, dtype=np.float32).reshape(-1)
     classe = np.asarray(boites.cls, dtype=np.float32).reshape(-1)
@@ -65,6 +69,18 @@ def ids_par_nom(noms, *mots):
                 ids.append(int(numero))
                 break
     return ids
+
+
+def ids_ballon(noms):
+    """Classes « ballon » d'un modèle ; un modèle à une seule classe est un détecteur de ballon.
+
+    Ultralytics renomme en « item » la classe d'un modèle entraîné avec `single_cls`.
+
+    Returns
+    -------
+    list of int
+    """
+    return ids_par_nom(noms, "ball") or ([int(next(iter(noms)))] if len(noms) == 1 else [])
 
 
 def liste_classes(classes):
@@ -165,7 +181,9 @@ def positions_tuiles(longueur_image, taille, pas):
     return positions
 
 
-def detecter_tuiles(modele, image, taille, recouvrement, conf, iou_nms=0.5, classes=None):
+def detecter_tuiles(
+    modele, image, taille, recouvrement, conf, iou_nms=0.5, classes=None, imgsz=None, lot=16
+):
     """Détecte sur des tuiles carrées à la résolution d'origine (principe de SAHI).
 
     Les tuiles se recouvrent un peu. Un joueur coupé entre deux tuiles est donc détecté deux
@@ -187,6 +205,12 @@ def detecter_tuiles(modele, image, taille, recouvrement, conf, iou_nms=0.5, clas
         Recouvrement au-delà duquel deux boîtes sont des doublons.
     classes : dict or None, optional
         {nom du groupe: numéros de classe}. None = `CLASSES_COCO`.
+    imgsz : int or None, optional
+        Taille de la tuile passée au modèle. None = `taille`. Plus grande que `taille`, la
+        tuile est agrandie : un petit objet (le ballon) paraît plus gros au modèle. Les boîtes
+        rendues restent en pixels de l'image d'origine.
+    lot : int, optional
+        Nombre de tuiles passées au modèle en un seul appel.
 
     Returns
     -------
@@ -195,17 +219,26 @@ def detecter_tuiles(modele, image, taille, recouvrement, conf, iou_nms=0.5, clas
     """
     if classes is None:
         classes = CLASSES_COCO
+    imgsz = imgsz or taille
     hauteur, largeur = image.shape[:2]
     pas = max(int(taille * (1 - recouvrement)), 1)
 
-    morceaux = []
-    for y0 in positions_tuiles(hauteur, taille, pas):
-        for x0 in positions_tuiles(largeur, taille, pas):
-            tuile = image[y0 : y0 + taille, x0 : x0 + taille]
-            resultats = modele.predict(
-                tuile, imgsz=taille, conf=conf, classes=liste_classes(classes), verbose=False
-            )
-            tableau = boites_vers_tableau(resultats[0].boxes)
+    coins = [
+        (x0, y0)
+        for y0 in positions_tuiles(hauteur, taille, pas)
+        for x0 in positions_tuiles(largeur, taille, pas)
+    ]
+    morceaux = [np.zeros((0, 6), np.float32)]
+    # Les tuiles passent par lots : un appel au modèle pour plusieurs tuiles (bien plus rapide
+    # sur GPU quand les tuiles sont petites et nombreuses).
+    for debut in range(0, len(coins), lot):
+        paquet = coins[debut : debut + lot]
+        tuiles = [image[y0 : y0 + taille, x0 : x0 + taille] for x0, y0 in paquet]
+        resultats = modele.predict(
+            tuiles, imgsz=imgsz, conf=conf, classes=liste_classes(classes), verbose=False
+        )
+        for (x0, y0), resultat in zip(paquet, resultats, strict=True):
+            tableau = boites_vers_tableau(resultat.boxes)
             # Coordonnées de la tuile -> coordonnées de l'image entière
             tableau[:, 0] += x0
             tableau[:, 1] += y0
