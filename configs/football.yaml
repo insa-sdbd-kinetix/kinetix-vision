@@ -67,7 +67,10 @@ ballon:
     # Poids sous donnees/ (jamais dans Git), à copier à la main sur chaque poste.
     dossier: donnees/modeles/ballon_kinetix
     fichier: best.pt
-    conf: 0.05
+    # Seuil bas (17/12 après-midi) : les candidats faibles (ballon en l'air, flou de bougé)
+    # ne servent qu'aux ponts entre deux détections sûres (`ponts`), la trajectoire ne prend
+    # que ceux au-dessus de `conf_trajectoire`.
+    conf: 0.01
     imgsz: 1280         # utilisé seulement sans tuiles
     # Demi-précision sur GPU (17/12) : 224 -> 133 ms par image sur RTX A4500, mêmes candidats
     # sur 100 images de C1. Ignoré sur CPU.
@@ -88,27 +91,37 @@ ballon:
     part_haute: 0.7
     conf_min: 0.3
   immobiles:            # retire les candidats fixes (ballon posé hors jeu, point de penalty)
-    # ±50 images (2 s de chaque côté), immobile sur 80 % d'entre elles. Avec ±15 images et
+    # ±50 images (2 s de chaque côté), immobile sur 90 % d'entre elles. Avec ±15 images et
     # 50 %, un ballon au pied d'un joueur arrêté ou tenu pour une touche était retiré : sur la
     # vérité au pixel, v3 passe de 83 à 89 % juste (C1) et de 88 à 94 % (C2) (journal 17/12).
+    # 80 -> 90 % (17/12 après-midi) : le ballon posé pour un coup franc reste plus souvent.
     fenetre: 50
     rayon_px: 4.0
-    part: 0.8
+    part: 0.9
+  conf_trajectoire: 0.05  # candidats pris par la trajectoire ; les plus faibles : ponts seuls
   trajectoire:
-    # À régler sur nos vidéos : l'essai du 06/12 était en 1280 x 720 à 60 im/s (25 px).
-    # SoccerTrack : 4096 px pour ~110 m à 25 im/s ; tir à ~30 m/s = ~1,2 m soit 40-60 px.
-    v_max_px: 60.0
+    # SoccerTrack : 4096 px pour ~110 m à 25 im/s ; tir à ~30 m/s = ~1,2 m soit 40-60 px,
+    # bien plus près de la caméra ou en l'air. Avec 60 px et un coût de 0,3, la trajectoire
+    # contournait le ballon d'un tir ou d'une passe en l'air (17/12 après-midi) : 150 px et 0,05.
+    v_max_px: 150.0
     trou_max: 6         # images sans candidat tolérées dans une trajectoire (0,24 s)
-    poids_distance: 0.3
+    poids_distance: 0.05
     penalite_trou: 0.1
     score_min: 1.2
     chaines_max: 20
     interpoler: true    # images comblées notées state: interpolated dans le result.json
   # chaines_max vaut par fenêtre de 250 images (10 s) : un clip de 4 min en a 24.
   fenetre_images: 250
-  repli_joueur:         # trous plus longs comblés ; ballon caché = au pied du joueur proche
+  ponts:                # trous entre deux détections comblés (vision/modules/ballon, relier_trous)
+    # Chemin le plus cohérent parmi les candidats faibles, puis ligne droite ; aucun pont
+    # entre deux positions incompatibles. Le ballon lent (conduite) est collé au pied proche.
     trou_max: 25        # 1 s au plus (à 2 s, l'audit à l'œil trouve trop de ballons inventés)
-    rayon_px: 40.0      # pieds d'un joueur à moins de 40 px du point interpolé
+    v_max_px: 80.0      # plus lent que la trajectoire : un pont rapide relie souvent deux faux
+    poids_distance: 0.3
+    penalite_trou: 0.1
+    bonus: 0.05         # gain d'un candidat faible pris dans le pont, en plus de sa confiance
+    v_lente_px: 8.0     # en dessous, ballon au pied d'un joueur (pieds à moins de rayon_px)
+    rayon_px: 40.0
 
 equipes:
   # SCRUM-203 (17/12) : équipe de chaque détection (k-means à 2 groupes sur la couleur du torse

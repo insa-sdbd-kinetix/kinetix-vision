@@ -25,12 +25,9 @@ import yaml
 
 from vision.modules.ballon.ballon import (
     choisir_ballon,
-    combler_avec_joueurs,
+    choisir_ballons,
     empiler_temps,
-    retirer_immobiles,
     sur_un_joueur,
-    trajectoire_ballon,
-    trajectoire_par_fenetres,
 )
 from vision.modules.equipes.equipes import (
     ARBITRE,
@@ -206,6 +203,8 @@ def chemin_cache(args, cfg):
         # Détecteur de l'équipe : plusieurs versions de poids coexistent
         if not cfg["ballon"][methode_ballon(cfg)].get("depot"):
             nom += "-" + Path(cfg["ballon"][methode_ballon(cfg)]["fichier"]).stem
+        # Le seuil change les candidats gardés : un cache à 0.05 ne sert pas pour 0.01
+        nom += f"-c{cfg['ballon'][methode_ballon(cfg)]['conf']:g}"
     return Path("donnees/cache/detections") / f"{nom}.npz"
 
 
@@ -472,8 +471,8 @@ def detecter_ballons(modele, classes, image, cfg, voisins=None, masque=None):
 def choisir_ballons_extrait(images, cfg):
     """Choisit le ballon de chaque image à partir des candidats de tout l'extrait.
 
-    Méthode "soccana" : retrait des candidats immobiles, puis trajectoire la plus cohérente,
-    trous comblés (voir `ballon.trajectoire_ballon`). Modifie `images` sur place : clés
+    Voir `ballon.choisir_ballons` (candidats immobiles retirés, trajectoire la plus
+    cohérente, trous comblés par des ponts). Modifie `images` sur place : clés
     `ballon` et `ballon_interpole`.
 
     Parameters
@@ -483,21 +482,10 @@ def choisir_ballons_extrait(images, cfg):
     cfg : dict
         Configuration du sport (section `ballon`).
     """
-    reglages = cfg["ballon"]
     candidats = [im["candidats_ballon"] for im in images]
-    gardes, _ = retirer_immobiles(candidats, **reglages.get("immobiles", {}))
     numeros = [im["numero"] for im in images]
-    fenetre = reglages.get("fenetre_images")
-    if fenetre:
-        trajectoire = trajectoire_par_fenetres(
-            numeros, gardes, reglages.get("trajectoire"), fenetre
-        )
-    else:
-        trajectoire = trajectoire_ballon(numeros, gardes, reglages.get("trajectoire"))
-    repli = reglages.get("repli_joueur")
-    if repli:
-        joueurs = [im["pistes"] for im in images]
-        trajectoire = combler_avec_joueurs(numeros, trajectoire, joueurs, **repli)
+    joueurs = [im["pistes"] for im in images]
+    trajectoire = choisir_ballons(numeros, candidats, joueurs, cfg["ballon"])
     for im in images:
         if im["numero"] in trajectoire:
             im["ballon"], im["ballon_interpole"] = trajectoire[im["numero"]]
@@ -999,12 +987,12 @@ def lire_arguments():
         "--reglage-ballon",
         action="append",
         default=[],
-        help="réglage de la section ballon, par exemple repli_joueur.rayon_px=60 (répétable)",
+        help="réglage de la section ballon, par exemple ponts.rayon_px=60 (répétable)",
     )
     parseur.add_argument(
         "--ballon-simple",
         action="store_true",
-        help="trajectoire sur tout l'extrait, sans fenêtres ni repli sur les joueurs",
+        help="trajectoire sur tout l'extrait, sans fenêtres ni ponts entre détections",
     )
     parseur.add_argument(
         "--reglage-suivi",
@@ -1046,6 +1034,7 @@ def main():
     if args.ballon_simple:
         cfg["ballon"]["fenetre_images"] = None
         cfg["ballon"]["repli_joueur"] = None
+        cfg["ballon"]["ponts"] = None
     if args.modele is None:
         args.modele = cfg["detection"]["modele"]
     if args.imgsz is None:

@@ -1,15 +1,16 @@
 """Ballon : choix du ballon parmi les détections, image par image ou sur tout l'extrait.
 
-Deux méthodes (`ballon.methode` dans la config) :
+Méthodes (`ballon.methode` dans la config) :
 
 - "coco" (baseline) : la détection COCO `sports ball` la plus confiante de chaque image,
   voir `choisir_ballon` ;
-- "soccana" : un détecteur dédié au foot (YOLO11n entraîné en 1280 px, classe Ball) donne
-  des candidats avec un seuil très bas. On retire les candidats sur le haut d'un joueur et les
-  candidats immobiles (ballon posé hors jeu, point de penalty), puis on garde la trajectoire la
-  plus cohérente sur tout l'extrait, et on comble ses trous. Voir `trajectoire_ballon`.
-  Repris des essais du 06/12 (`soccana_detection_trajectoire_v2.py`), sans la compensation
-  du mouvement de caméra : la caméra est fixe (règle de tournage du projet).
+- "soccana" et "kinetix" (retenue) : un détecteur dédié au foot donne des candidats avec un
+  seuil très bas, puis `choisir_ballons` décide sur tout l'extrait : candidats immobiles
+  retirés (ballon posé hors jeu, point de penalty), trajectoire la plus cohérente sur les
+  candidats assez confiants (`trajectoire_ballon`), puis ponts entre deux détections parmi
+  les candidats faibles, ballon en l'air ou flou (`relier_trous`). Repris des essais du 06/12
+  (`soccana_detection_trajectoire_v2.py`), sans la compensation du mouvement de caméra : la
+  caméra est fixe (règle de tournage du projet).
 
 Toutes les boîtes sont au format du pipeline : x, y (coin haut gauche), largeur, hauteur,
 confiance, en pixels.
@@ -366,6 +367,190 @@ def combler_avec_joueurs(images, trajectoire, joueurs, trou_max=50, rayon_px=40.
                     boite[1] = pieds_y[j] - boite[3]
             resultat[images[k]] = (boite, True)
     return resultat
+
+
+def pont(depart, arrivee, points, confiances, reglages):
+    """Meilleur chemin du ballon entre deux positions sûres, parmi des candidats faibles.
+
+    Programmation dynamique ancrée : le chemin part de `depart`, finit à `arrivee` et ne
+    dépasse jamais `v_max_px` par image. Chaque candidat pris rapporte sa confiance plus
+    `bonus` ; chaque transition coûte son déplacement (rapporté au maximum) et ses images
+    manquantes. Le lien direct (aucun candidat pris) est aussi un chemin possible.
+
+    Parameters
+    ----------
+    depart, arrivee : tuple
+        (indice de l'image, x, y) des deux positions sûres ; indices = position dans le trou.
+    points : list of np.ndarray
+        Centres (m_k, 2) des candidats des images du trou, `points[k]` pour l'indice k.
+    confiances : list of np.ndarray
+    reglages : dict
+        v_max_px, poids_distance, penalite_trou, bonus.
+
+    Returns
+    -------
+    list of tuple or None
+        [(indice, j), ...] candidats retenus dans l'ordre ([] = lien direct), ou None si
+        aucun chemin n'est physiquement possible (les deux positions sont incompatibles).
+    """
+    v_max = reglages["v_max_px"]
+
+    def cout(dt, d):
+        return reglages["poids_distance"] * d / (v_max * dt) + reglages["penalite_trou"] * (dt - 1)
+
+    # États : candidats déjà atteignables (le départ compris), en tableaux pour numpy.
+    temps = [depart[0]]
+    positions = [np.array(depart[1:], dtype=np.float64)]
+    valeurs = [0.0]
+    origines = [-1]
+    cles = [None]
+    for k in range(depart[0] + 1, arrivee[0]):
+        if len(points[k]) == 0:
+            continue
+        t = np.asarray(temps, dtype=np.float64)
+        q = np.asarray(positions)
+        d = np.hypot(points[k][:, None, 0] - q[None, :, 0], points[k][:, None, 1] - q[None, :, 1])
+        dt = k - t
+        v = np.where(d <= v_max * dt, np.asarray(valeurs) - cout(dt, d), -np.inf)
+        meilleurs = np.argmax(v, axis=1)
+        for j, i in enumerate(meilleurs):
+            if np.isfinite(v[j, i]):
+                temps.append(k)
+                positions.append(points[k][j].astype(np.float64))
+                valeurs.append(v[j, i] + confiances[k][j] + reglages["bonus"])
+                origines.append(int(i))
+                cles.append((k, j))
+    q = np.asarray(positions)
+    dt = arrivee[0] - np.asarray(temps, dtype=np.float64)
+    d = np.hypot(arrivee[1] - q[:, 0], arrivee[2] - q[:, 1])
+    v = np.where(d <= v_max * dt, np.asarray(valeurs) - cout(dt, d), -np.inf)
+    i = int(np.argmax(v))
+    if not np.isfinite(v[i]):
+        return None
+    chemin = []
+    while i > 0:
+        chemin.append(cles[i])
+        i = origines[i]
+    return chemin[::-1]
+
+
+def boite_centree(x, y, taille, confiance=0.0):
+    """Boîte (5,) float32 de côté `taille` centrée sur (x, y)."""
+    return np.array([x - taille / 2, y - taille / 2, taille, taille, confiance], dtype=np.float32)
+
+
+def relier_trous(images, trajectoire, candidats, joueurs, reglages):
+    """Comble les trous entre deux positions détectées du ballon.
+
+    Pour chaque trou d'au plus `trou_max` images entre deux détections retenues :
+
+    1. on cherche parmi les candidats faibles (ballon en l'air, flou de bougé, en partie
+       caché) le chemin le plus cohérent entre les deux positions, voir `pont` ;
+    2. les images restantes sont interpolées en ligne droite entre les points du chemin
+       (le ballon d'une passe ou d'un tir va droit en l'absence de rebond) ;
+    3. si le ballon va lentement (moins de `v_lente_px` par image), un point interpolé à
+       moins de `rayon_px` des pieds d'un joueur est placé à ses pieds (conduite de balle).
+
+    Si les deux positions sont incompatibles (trop loin pour le temps écoulé), le trou reste
+    vide : l'une des deux est fausse, et une ligne entre elles traverserait le terrain.
+
+    Parameters
+    ----------
+    images : list of int
+        Numéro de chaque image, dans l'ordre.
+    trajectoire : dict
+        {numéro: (boîte (5,), interpolé)} : seules les images détectées servent d'ancres.
+    candidats : list of np.ndarray
+        Candidats (m_t, 5) de chaque image, seuil bas compris.
+    joueurs : list of np.ndarray
+        Boîtes (n_t, ≥4) des joueurs de chaque image.
+    reglages : dict
+        trou_max, v_max_px, poids_distance, penalite_trou, bonus, v_lente_px, rayon_px.
+
+    Returns
+    -------
+    dict
+        Nouvelle trajectoire : ancres, candidats du pont (détectés) et images interpolées.
+    """
+    ancres = [k for k, n in enumerate(images) if n in trajectoire and not trajectoire[n][1]]
+    resultat = {images[k]: trajectoire[images[k]] for k in ancres}
+    for a, b in zip(ancres[:-1], ancres[1:], strict=True):
+        if b - a < 2 or images[b] - images[a] > reglages["trou_max"]:
+            continue
+        boite_a = np.asarray(trajectoire[images[a]][0], dtype=np.float32)
+        boite_b = np.asarray(trajectoire[images[b]][0], dtype=np.float32)
+        ca, cb = centres(boite_a[None, :])[0], centres(boite_b[None, :])[0]
+        points = {k - a: centres(candidats[k]) for k in range(a + 1, b)}
+        confiances = {k - a: np.asarray(candidats[k], np.float64)[:, 4] for k in range(a + 1, b)}
+        chemin = pont((0, *ca), (b - a, *cb), points, confiances, reglages)
+        if chemin is None:
+            continue
+        jalons = [(a, ca, boite_a)]
+        for i, j in chemin:
+            boite = np.asarray(candidats[a + i][j], dtype=np.float32)
+            resultat[images[a + i]] = (boite, False)
+            jalons.append((a + i, points[i][j], boite))
+        jalons.append((b, cb, boite_b))
+        for (k0, p0, b0), (k1, p1, b1) in zip(jalons[:-1], jalons[1:], strict=True):
+            vitesse = float(np.hypot(*(p1 - p0))) / max(1, images[k1] - images[k0])
+            taille = float((b0[2] + b1[2] + b0[3] + b1[3]) / 4)
+            for k in range(k0 + 1, k1):
+                alpha = (images[k] - images[k0]) / (images[k1] - images[k0])
+                x, y = p0 + alpha * (p1 - p0)
+                pieds = np.asarray(joueurs[k], dtype=np.float32)
+                if vitesse < reglages["v_lente_px"] and len(pieds):
+                    px = pieds[:, 0] + pieds[:, 2] / 2
+                    py = pieds[:, 1] + pieds[:, 3] - taille / 2
+                    ecarts = np.hypot(px - x, py - y)
+                    j = int(np.argmin(ecarts))
+                    if ecarts[j] < reglages["rayon_px"]:
+                        x, y = px[j], py[j]
+                resultat[images[k]] = (boite_centree(x, y, taille), True)
+    return resultat
+
+
+def choisir_ballons(images, candidats, joueurs, reglages):
+    """Ballon de chaque image de l'extrait, à partir des candidats de toutes les images.
+
+    Étapes, chacune réglée par sa clé de `reglages` (section `ballon` de la config) :
+    candidats immobiles retirés (`immobiles`), trajectoire la plus cohérente sur les
+    candidats assez confiants (`trajectoire`, `conf_trajectoire`, `fenetre_images`), puis
+    trous comblés : par des ponts entre
+    détections (`ponts`) ou, à défaut, en ligne droite avec repli au pied d'un joueur
+    (`repli_joueur`).
+
+    Parameters
+    ----------
+    images : list of int
+        Numéro de chaque image, dans l'ordre.
+    candidats : list of np.ndarray
+        Candidats (m_t, 5) de chaque image, déjà filtrés hors terrain.
+    joueurs : list of np.ndarray
+        Boîtes (n_t, ≥4) des joueurs de chaque image.
+    reglages : dict
+
+    Returns
+    -------
+    dict
+        {numéro: (boîte (5,), interpolé)}.
+    """
+    gardes, _ = retirer_immobiles(candidats, **reglages.get("immobiles", {}))
+    conf = reglages.get("conf_trajectoire", 0.0)
+    surs = [c[np.asarray(c)[:, 4] >= conf] if len(c) else c for c in gardes]
+    trajet = dict(reglages.get("trajectoire") or {})
+    ponts = reglages.get("ponts")
+    if ponts:
+        trajet["interpoler"] = False
+    fenetre = reglages.get("fenetre_images")
+    if fenetre:
+        trajectoire = trajectoire_par_fenetres(images, surs, trajet, fenetre)
+    else:
+        trajectoire = trajectoire_ballon(images, surs, trajet)
+    if ponts:
+        return relier_trous(images, trajectoire, gardes, joueurs, ponts)
+    if reglages.get("repli_joueur"):
+        trajectoire = combler_avec_joueurs(images, trajectoire, joueurs, **reglages["repli_joueur"])
+    return trajectoire
 
 
 def pretraiter(image, methode=None):

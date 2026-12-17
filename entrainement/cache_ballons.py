@@ -27,7 +27,7 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 
-def nom_cache(source, poids_ballon=None, joueurs=None, tuiles=None):
+def nom_cache(source, poids_ballon=None, joueurs=None, tuiles=None, conf=0.05):
     """Nom du cache que `run.chemin_cache` donnerait avec les nouveaux détecteurs.
 
     Parameters
@@ -39,6 +39,8 @@ def nom_cache(source, poids_ballon=None, joueurs=None, tuiles=None):
         Nouveaux poids du ballon (détecteur kinetix) et des joueurs.
     tuiles : dict, optional
         Tuiles du détecteur kinetix (`taille`, `imgsz`), obligatoire avec `poids_ballon`.
+    conf : float, optional
+        Seuil des candidats ballon, qui entre dans le nom avec `poids_ballon`.
     """
     debut, ballon = Path(source).stem.split("_ballon-", 1)
     morceaux = debut.split("_")
@@ -46,6 +48,7 @@ def nom_cache(source, poids_ballon=None, joueurs=None, tuiles=None):
         morceaux = [morceaux[0], morceaux[1], Path(joueurs).stem, morceaux[-1]]
     if poids_ballon:
         ballon = f"kinetix-t{tuiles['taille']}x{tuiles['imgsz']}-{Path(poids_ballon).stem}"
+        ballon += f"-c{conf:g}"
     return "_".join(morceaux) + f"_ballon-{ballon}.npz"
 
 
@@ -55,6 +58,7 @@ def main():
     parseur.add_argument("--source", required=True, help="cache existant")
     parseur.add_argument("--poids", default=None, help="nouveau détecteur de ballon (kinetix)")
     parseur.add_argument("--temporel", type=int, default=0)
+    parseur.add_argument("--conf", type=float, default=None, help="seuil des candidats ballon")
     parseur.add_argument("--joueurs", default=None, help="nouveau détecteur de joueurs")
     parseur.add_argument("--config", default="configs/football.yaml")
     parseur.add_argument("--videos", default="eval/videos.yaml")
@@ -73,6 +77,8 @@ def main():
     cfg = charger_config(args.config, match)
     cfg["ballon"]["methode"] = "kinetix"
     cfg["ballon"]["kinetix"]["temporel"] = args.temporel
+    if args.conf is not None:
+        cfg["ballon"]["kinetix"]["conf"] = args.conf
     ballon = YOLO(args.poids) if args.poids else None
     joueurs = YOLO(args.joueurs) if args.joueurs else None
     detection = cfg["detection"]
@@ -98,7 +104,8 @@ def main():
             print(numero, len(fiche["personnes"]), len(fiche["ballons"]), flush=True)
     video.release()
 
-    nom = nom_cache(args.source, args.poids, args.joueurs, cfg["ballon"]["kinetix"]["tuiles"])
+    kinetix = cfg["ballon"]["kinetix"]
+    nom = nom_cache(args.source, args.poids, args.joueurs, kinetix["tuiles"], kinetix["conf"])
     sortie = Path(args.source).parent / nom
     sauver_cache(cache, sortie)
     print("->", sortie)
