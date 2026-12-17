@@ -1,39 +1,67 @@
-"""Séparation des équipes par la couleur du maillot, et repérage de l'arbitre.
+"""Équipes et rôles : couleur du maillot de chaque détection, puis lissage le long des pistes.
 
-Les équipes sont trouvées par un k-means à 2 groupes. L'arbitre, lui, n'est pas trouvé par le
-k-means : il est trop peu représenté, et un k-means à 3 groupes coupe plutôt une équipe en deux
-(essai du 19/11). On donne donc la couleur de sa tenue dans la config du match.
+1. `descripteurs_maillots` : pour chaque boîte, couleur du torse et du short (moyenne et
+   médiane Lab, histogramme teinte x saturation), sans les pixels d'herbe.
+2. `etiqueter_equipes` : k-means à 2 groupes sur ces descripteurs normalisés, avec une marge
+   de confiance par détection. Sur C1 et C2 (journal du 17/12), 94 et 97 % des détections ont
+   la bonne équipe, contre 86 et 89 % avec la seule médiane Lab du torse.
+3. Le suivi (`suivi.creer_tracker(..., penalite_equipe=...)`) se sert des étiquettes sûres
+   pour ne pas relier deux joueurs d'équipes différentes.
+4. `roles_et_equipes` : gardiens (la personne la plus proche de sa ligne de but), personnes
+   hors des lignes (arbitres de touche, staff), puis équipe de chaque piste lissée par
+   `lisser_equipe` ; une piste est coupée là où son équipe change (changement de joueur).
 """
 
 import cv2
 import numpy as np
 from sklearn.cluster import KMeans
 
-# Numéro de groupe rendu par `attribuer_roles` pour les arbitres (les équipes sont 0 et 1)
+# Rôle rendu par `roles_et_equipes` pour les arbitres (les équipes sont 0 et 1)
 ARBITRE = 2
 
-# Couleurs de tenue d'arbitre qu'on peut choisir dans la config (BGR, valeurs typiques)
-COULEURS_ARBITRE = {
-    "noir": (20, 20, 20),
-    "gris": (128, 128, 128),
-    "blanc": (235, 235, 235),
-    "jaune": (0, 220, 230),
-    "orange": (0, 140, 255),
-    "rouge": (40, 40, 200),
-    "rose": (180, 105, 255),
-    "vert": (60, 170, 60),
-    "bleu_clair": (230, 180, 90),
-    "bleu": (160, 60, 20),
-    "violet": (140, 40, 120),
-}
+# Bandes de la boîte (part de la hauteur) : torse et short ; part de la largeur gardée
+TORSE = (0.12, 0.50)
+SHORT = (0.50, 0.75)
+LARGEUR = (0.2, 0.8)
+# Teinte OpenCV (0-180) et saturation minimale des pixels d'herbe
+HERBE_TEINTE = (30, 90)
+HERBE_SATURATION = 50
+N_TEINTES = 12
 
 
-def couleurs_maillots(image, boites):
-    """Mesure la couleur du maillot de chaque joueur.
+def descripteur_zone(hsv, lab):
+    """Descripteur de couleur d'une zone : médiane et moyenne Lab, histogramme teinte x saturation.
 
-    On prend la médiane des pixels du torse, en Lab. Le torse est la bande de 15 % à 50 %
-    de la hauteur de la boîte, au centre de la largeur : on évite la tête, le short et
-    l'herbe autour du joueur.
+    Parameters
+    ----------
+    hsv, lab : np.ndarray
+        Pixels (k, 3) de la zone, en HSV et en Lab (OpenCV, 8 bits).
+
+    Returns
+    -------
+    np.ndarray
+        (30,) : médiane Lab (3), moyenne Lab (3), histogramme 12 teintes x 2 saturations (24).
+    """
+    if len(hsv) == 0:
+        return np.zeros(6 + 2 * N_TEINTES, dtype=np.float32)
+    herbe = (
+        (hsv[:, 0] > HERBE_TEINTE[0])
+        & (hsv[:, 0] < HERBE_TEINTE[1])
+        & (hsv[:, 1] > HERBE_SATURATION)
+    )
+    garde = ~herbe if (~herbe).sum() >= 3 else np.ones(len(hsv), dtype=bool)
+    pixels_lab = lab[garde].astype(np.float32)
+    teintes = (hsv[garde, 0].astype(int) * N_TEINTES // 180).clip(0, N_TEINTES - 1)
+    saturees = (hsv[garde, 1] > 80).astype(int)
+    histogramme = np.bincount(teintes * 2 + saturees, minlength=2 * N_TEINTES)
+    histogramme = histogramme.astype(np.float32) / max(garde.sum(), 1)
+    return np.concatenate(
+        [np.median(pixels_lab, axis=0), pixels_lab.mean(axis=0), histogramme]
+    ).astype(np.float32)
+
+
+def descripteurs_maillots(image, boites):
+    """Décrit la couleur du torse et du short de chaque joueur.
 
     Parameters
     ----------
@@ -45,163 +73,271 @@ def couleurs_maillots(image, boites):
     Returns
     -------
     np.ndarray
-        Couleurs (n, 3) en Lab. Une boîte hors de l'image donne (0, 0, 0).
+        Descripteurs (n, 60) : torse puis short, voir `descripteur_zone`.
     """
-    lab = cv2.cvtColor(image, cv2.COLOR_BGR2LAB)
-    hauteur_image, largeur_image = lab.shape[:2]
-    couleurs = np.zeros((len(boites), 3), dtype=np.float32)
+    boites = np.asarray(boites, dtype=np.float32).reshape(-1, 4)
+    if len(boites) == 0:
+        return np.zeros((0, 12 + 4 * N_TEINTES), dtype=np.float32)
+    hauteur, largeur = image.shape[:2]
+    resultat = []
+    for x, y, w, h in boites:
+        x0 = max(int(x + LARGEUR[0] * w), 0)
+        x1 = min(int(np.ceil(x + LARGEUR[1] * w)), largeur)
+        # Couleurs converties sur la seule boîte : 6 fois plus rapide que l'image 4K entière
+        haut = max(int(y + TORSE[0] * h), 0)
+        bas = min(int(np.ceil(y + SHORT[1] * h)), hauteur)
+        morceau = image[haut : max(bas, haut), x0 : max(x1, x0)]
+        if morceau.size == 0:
+            resultat.append(np.zeros(12 + 4 * N_TEINTES, dtype=np.float32))
+            continue
+        hsv = cv2.cvtColor(morceau, cv2.COLOR_BGR2HSV)
+        lab = cv2.cvtColor(morceau, cv2.COLOR_BGR2LAB)
+        parties = []
+        for debut, fin in (TORSE, SHORT):
+            y0 = max(int(y + debut * h), 0) - haut
+            y1 = min(int(np.ceil(y + fin * h)), hauteur) - haut
+            zone = (slice(max(y0, 0), max(y1, y0, 0)), slice(None))
+            parties.append(descripteur_zone(hsv[zone].reshape(-1, 3), lab[zone].reshape(-1, 3)))
+        resultat.append(np.concatenate(parties))
+    return np.array(resultat, dtype=np.float32)
 
-    for k in range(len(boites)):
-        x, y, w, h = boites[k]
-        x0 = max(int(x + 0.25 * w), 0)
-        x1 = min(int(np.ceil(x + 0.75 * w)), largeur_image)
-        y0 = max(int(y + 0.15 * h), 0)
-        y1 = min(int(np.ceil(y + 0.50 * h)), hauteur_image)
-        if x1 > x0 and y1 > y0:
-            torse = lab[y0:y1, x0:x1].reshape(-1, 3)
-            couleurs[k] = np.median(torse, axis=0)
-    return couleurs
 
+def etiqueter_equipes(descripteurs, ajuster=None, graine=0):
+    """Range chaque détection dans l'une des 2 équipes, avec une confiance.
 
-def separer_equipes(couleurs, k=2, graine=0):
-    """Range les couleurs en k groupes par k-means.
+    Les descripteurs sont normalisés (moyenne 0, écart-type 1 par colonne), puis un k-means à
+    2 groupes les sépare.
 
     Parameters
     ----------
-    couleurs : np.ndarray
-        Couleurs (n, 3).
-    k : int, optional
-        Nombre de groupes.
+    descripteurs : np.ndarray
+        Descripteurs (n, d) de `descripteurs_maillots`, sur tout l'extrait.
+    ajuster : np.ndarray or None, optional
+        Booléens (n,) : détections qui servent à placer les 2 groupes (les joueurs, sans les
+        arbitres ni le staff). None = toutes.
     graine : int, optional
-        Graine du k-means, pour avoir toujours le même résultat.
+        Graine du k-means.
+
+    Returns
+    -------
+    etiquettes : np.ndarray
+        Équipe (n,) : 0 ou 1.
+    marges : np.ndarray
+        Confiance (n,) entre 0 et 1 : écart relatif des distances aux deux centres.
+    ecarts : np.ndarray
+        Distance (n,) au centre le plus proche, divisée par sa médiane sur les joueurs : vers 1
+        pour un maillot d'équipe, plus pour une autre tenue (arbitre, chasuble, gardien).
+    """
+    n = len(descripteurs)
+    if ajuster is None:
+        ajuster = np.ones(n, dtype=bool)
+    if ajuster.sum() < 2:
+        return np.zeros(n, dtype=int), np.zeros(n, dtype=np.float32), np.ones(n, np.float32)
+    x = np.asarray(descripteurs, dtype=np.float64)
+    x = (x - x[ajuster].mean(axis=0)) / (x[ajuster].std(axis=0) + 1e-6)
+    kmeans = KMeans(n_clusters=2, n_init=10, random_state=graine).fit(x[ajuster])
+    distances = np.linalg.norm(x[:, None, :] - kmeans.cluster_centers_[None], axis=2)
+    marges = np.abs(distances[:, 0] - distances[:, 1]) / (distances.sum(axis=1) + 1e-9)
+    proche = distances.min(axis=1)
+    ecarts = proche / max(float(np.median(proche[ajuster])), 1e-9)
+    return (
+        distances.argmin(axis=1).astype(int),
+        marges.astype(np.float32),
+        ecarts.astype(np.float32),
+    )
+
+
+def lisser_equipe(etiquettes, poids, penalite):
+    """Équipe la plus probable à chaque instant d'une piste (Viterbi à 2 états).
+
+    Chaque détection coûte `poids` si l'équipe choisie n'est pas son étiquette ; changer
+    d'équipe coûte `penalite`. Un changement n'est donc gardé que si assez de détections sûres
+    le confirment : c'est le cas quand la piste passe d'un joueur à un joueur de l'autre équipe.
+
+    Parameters
+    ----------
+    etiquettes : np.ndarray
+        Équipe (n,) de chaque détection de la piste, dans l'ordre du temps.
+    poids : np.ndarray
+        Confiance (n,) de chaque étiquette.
+    penalite : float
+        Coût d'un changement d'équipe.
 
     Returns
     -------
     np.ndarray
-        Numéro de groupe (n,), de 0 à k - 1.
+        Équipe (n,) lissée.
     """
-    if len(couleurs) < k:
-        return np.zeros(len(couleurs), dtype=int)
-    kmeans = KMeans(n_clusters=k, n_init=10, random_state=graine)
-    return kmeans.fit_predict(couleurs)
+    n = len(etiquettes)
+    if n == 0:
+        return np.zeros(0, dtype=int)
+    cout = np.array([poids[0] * (etiquettes[0] != 0), poids[0] * (etiquettes[0] != 1)], float)
+    retour = np.zeros((n, 2), dtype=int)
+    for t in range(1, n):
+        nouveau = np.empty(2)
+        for etat in (0, 1):
+            rester, changer = cout[etat], cout[1 - etat] + penalite
+            retour[t, etat] = etat if rester <= changer else 1 - etat
+            nouveau[etat] = min(rester, changer) + poids[t] * (etiquettes[t] != etat)
+        cout = nouveau
+    etats = np.empty(n, dtype=int)
+    etats[-1] = int(np.argmin(cout))
+    for t in range(n - 1, 0, -1):
+        etats[t - 1] = retour[t, etats[t]]
+    return etats
 
 
-def vote_par_piste(ids, etiquettes):
-    """Donne à chaque piste le groupe le plus fréquent parmi ses détections.
+def groupes_par_image(images):
+    """Indices des détections de chaque image (liste de tableaux)."""
+    ordre = np.argsort(images, kind="stable")
+    return np.split(ordre, np.flatnonzero(np.diff(images[ordre])) + 1)
+
+
+def gardiens(images, ids, positions, dimensions, bande_m=22.0, part_min=0.5, longueur_min=25):
+    """Pistes de gardiens : le plus souvent la personne la plus proche de sa ligne de but.
+
+    On ne regarde que la bande centrale du terrain (à moins de `bande_m` de l'axe), pour ne
+    pas prendre un arbitre de touche ou un joueur au poteau de corner.
 
     Parameters
     ----------
-    ids : np.ndarray
-        Identifiant de piste de chaque détection (n,).
-    etiquettes : np.ndarray
-        Groupe de chaque détection (n,).
+    images, ids : np.ndarray
+        Image et piste (n,) de chaque détection.
+    positions : np.ndarray
+        Positions (n, 2) en mètres, origine au coin du terrain.
+    dimensions : tuple of float
+        (longueur, largeur) du terrain en mètres.
 
     Returns
     -------
-    dict
-        {id de piste: groupe}.
+    set of int
     """
-    vote = {}
+    longueur, largeur = dimensions
+    x, y = positions[:, 0], positions[:, 1]
+    centrale = np.abs(y - largeur / 2) < bande_m
+    profond = np.zeros(len(images), dtype=bool)
+    for groupe in groupes_par_image(images):
+        groupe = groupe[centrale[groupe]]
+        if len(groupe):
+            profond[groupe[np.argmin(x[groupe])]] = True
+            profond[groupe[np.argmax(x[groupe])]] = True
+    resultat = set()
     for piste in np.unique(ids):
-        groupes_de_la_piste = etiquettes[ids == piste]
-        vote[int(piste)] = int(np.bincount(groupes_de_la_piste).argmax())
-    return vote
+        dans_piste = ids == piste
+        if dans_piste.sum() >= longueur_min and profond[dans_piste].mean() > part_min:
+            resultat.add(int(piste))
+    return resultat
 
 
-def couleur_lab(nom):
-    """Convertit une couleur de la palette `COULEURS_ARBITRE` en Lab.
+def equipe_cote_gauche(images, positions, etiquettes, exclus, dimensions):
+    """Équipe qui défend le but de gauche (x = 0).
 
-    Parameters
-    ----------
-    nom : str
-        Nom de la couleur, par exemple "noir".
-
-    Returns
-    -------
-    np.ndarray
-        Couleur (3,) en Lab, dans le même espace que `couleurs_maillots`.
-    """
-    bgr = np.array([[COULEURS_ARBITRE[nom]]], dtype=np.uint8)
-    lab = cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB)
-    return lab[0, 0].astype(np.float32)
-
-
-def attribuer_roles(ids, couleurs, etiquettes, couleur_arbitre=None):
-    """Donne à chaque piste son équipe (0 ou 1) ou le rôle d'arbitre.
-
-    Chaque piste prend d'abord le groupe majoritaire de ses détections. Si on connaît la
-    couleur de l'arbitre, une piste dont la couleur médiane est plus proche de celle de
-    l'arbitre que des deux équipes devient un arbitre.
-
-    Parameters
-    ----------
-    ids : np.ndarray
-        Identifiant de piste de chaque détection (n,).
-    couleurs : np.ndarray
-        Couleur Lab de chaque détection (n, 3).
-    etiquettes : np.ndarray
-        Groupe de chaque détection (n,), rendu par `separer_equipes` avec k=2.
-    couleur_arbitre : np.ndarray or None, optional
-        Couleur Lab (3,) de la tenue de l'arbitre, ou None s'il n'y a pas d'arbitre.
+    À chaque image, la personne la plus à gauche (gardiens exclus) est presque toujours un
+    défenseur de l'équipe de gauche (règle du hors-jeu) ; de même à droite.
 
     Returns
     -------
-    dict
-        {id de piste: 0, 1 ou ARBITRE}.
+    int
+        0 ou 1.
     """
-    roles = vote_par_piste(ids, etiquettes)
-    if couleur_arbitre is None:
-        return roles
-
-    centre_equipe_0 = couleurs[etiquettes == 0].mean(axis=0)
-    centre_equipe_1 = couleurs[etiquettes == 1].mean(axis=0)
-    for piste in roles:
-        couleur_piste = np.median(couleurs[ids == piste], axis=0)
-        distance_0 = np.linalg.norm(couleur_piste - centre_equipe_0)
-        distance_1 = np.linalg.norm(couleur_piste - centre_equipe_1)
-        distance_arbitre = np.linalg.norm(couleur_piste - couleur_arbitre)
-        if distance_arbitre < distance_0 and distance_arbitre < distance_1:
-            roles[piste] = ARBITRE
-    return roles
+    longueur, largeur = dimensions
+    x, y = positions[:, 0], positions[:, 1]
+    dedans = (y > 0) & (y < largeur) & (x > 0) & (x < longueur) & ~exclus
+    votes = np.zeros(2)
+    for groupe in groupes_par_image(images):
+        groupe = groupe[dedans[groupe]]
+        if len(groupe) < 3:
+            continue
+        tri = groupe[np.argsort(x[groupe])]
+        votes[etiquettes[tri[0]]] += 1
+        votes[1 - etiquettes[tri[-1]]] += 1
+    return int(np.argmax(votes))
 
 
-def vote_glissant(ids, images, etiquettes, demi_fenetre):
-    """Donne à chaque détection le groupe majoritaire de sa piste autour de cette image.
-
-    Le vote sur toute la piste se trompe quand une piste passe d'un joueur à un autre de
-    l'autre équipe (fréquent dans les regroupements) : toute la piste prend alors une seule
-    équipe. Ici, chaque détection ne vote qu'avec les détections de la même piste situées
-    à moins de `demi_fenetre` images d'elle. En cas d'égalité, la détection garde son groupe.
+def roles_et_equipes(
+    images, ids, positions, etiquettes, marges, dimensions, reglages, autres=None, ecarts=None
+):
+    """Rôle et équipe de chaque détection suivie ; pistes coupées aux changements d'équipe.
 
     Parameters
     ----------
-    ids : np.ndarray
-        Identifiant de piste de chaque détection (n,).
-    images : np.ndarray
-        Numéro d'image de chaque détection (n,).
-    etiquettes : np.ndarray
-        Groupe de chaque détection (n,), rendu par `separer_equipes`.
-    demi_fenetre : int
-        Demi-largeur de la fenêtre, en images (12 = fenêtre d'environ 1 s à 25 im/s).
+    images, ids : np.ndarray
+        Image et piste (n,) de chaque détection suivie.
+    positions : np.ndarray
+        Positions (n, 2) en mètres, origine au coin du terrain.
+    etiquettes, marges : np.ndarray
+        Équipe (n,) et confiance (n,) de chaque détection, voir `etiqueter_equipes`.
+    dimensions : tuple of float
+        (longueur, largeur) du terrain.
+    reglages : dict
+        `penalite_changement` (coût d'un changement d'équipe dans `lisser_equipe`, en
+        détections sûres), `part_hors_lignes` (au-delà, la piste est un arbitre de touche ou
+        du staff), `marge_lignes_m`, `part_autre`.
+    autres : np.ndarray or None, optional
+        Booléens (n,) : détection de la classe « autre » du détecteur (arbitres, staff). Une
+        piste dont plus de `part_autre` des détections sont « autre » est un arbitre, sauf si
+        c'est un gardien (le détecteur les confond parfois, journal du 17/12).
+    ecarts : np.ndarray or None, optional
+        Écart de couleur (n,) aux équipes, voir `etiqueter_equipes`. Une piste dont l'écart
+        médian dépasse `ecart_couleur_max` ne porte pas un maillot d'équipe : arbitre,
+        remplaçant en chasuble, staff (sauf gardien).
 
     Returns
     -------
-    np.ndarray
-        Groupe de chaque détection (n,) après le vote.
+    nouveaux_ids : np.ndarray
+        Piste (n,) après coupure, numérotée dans l'ordre d'apparition.
+    roles : np.ndarray
+        Rôle (n,) : 0, 1 ou ARBITRE.
     """
-    ids = np.asarray(ids)
+    longueur, largeur = dimensions
     images = np.asarray(images)
-    etiquettes = np.asarray(etiquettes)
-    resultat = etiquettes.copy()
+    ids = np.asarray(ids)
+    n = len(ids)
+    nouveaux_ids = np.zeros(n, dtype=int)
+    roles = np.full(n, ARBITRE, dtype=int)
+    if n == 0:
+        return nouveaux_ids, roles
+    poids = np.clip(marges / max(float(np.median(marges)), 1e-9), 0, 3)
+    if autres is None:
+        autres = np.zeros(n, dtype=bool)
+    # Gardiens cherchés parmi toutes les pistes : le détecteur prend parfois un gardien pour
+    # un « autre », et l'arbitre est rarement la personne la plus proche d'un but.
+    pistes_gardiens = gardiens(images, ids, positions, dimensions)
+    est_gardien = np.isin(ids, list(pistes_gardiens))
+    # Les arbitres et le staff ne votent pas pour le côté des équipes
+    pistes_autres = [p for p in np.unique(ids) if autres[ids == p].mean() > 0.5]
+    joueurs = ~np.isin(ids, pistes_autres)
+    gauche = equipe_cote_gauche(images, positions, etiquettes, est_gardien | ~joueurs, dimensions)
+    marge_m = reglages.get("marge_lignes_m", 0.3)
+    x, y = positions[:, 0], positions[:, 1]
+    dehors = (y < -marge_m) | (y > largeur + marge_m) | (x < -marge_m) | (x > longueur + marge_m)
 
+    morceaux = []  # (première image, indices, rôle)
     for piste in np.unique(ids):
         indices = np.flatnonzero(ids == piste)
-        images_piste = images[indices]
-        groupes_piste = etiquettes[indices]
-        for k in range(len(indices)):
-            voisines = np.abs(images_piste - images_piste[k]) <= demi_fenetre
-            comptes = np.bincount(groupes_piste[voisines])
-            gagnants = np.flatnonzero(comptes == comptes.max())
-            if len(gagnants) == 1:
-                resultat[indices[k]] = gagnants[0]
-    return resultat
+        indices = indices[np.argsort(images[indices], kind="stable")]
+        if piste in pistes_gardiens:
+            cote = gauche if np.median(x[indices]) < longueur / 2 else 1 - gauche
+            morceaux.append((images[indices[0]], indices, cote))
+            continue
+        hors_lignes = dehors[indices].mean() > reglages.get("part_hors_lignes", 0.5)
+        autre = autres is not None and autres[indices].mean() > reglages.get("part_autre", 0.5)
+        ecart_max = reglages.get("ecart_couleur_max")
+        couleur = ecarts is not None and ecart_max and np.median(ecarts[indices]) > ecart_max
+        if hors_lignes or autre or couleur:
+            morceaux.append((images[indices[0]], indices, ARBITRE))
+            continue
+        etats = lisser_equipe(
+            etiquettes[indices], poids[indices], reglages.get("penalite_changement", 25.0)
+        )
+        debut = 0
+        for k in range(1, len(indices) + 1):
+            if k == len(indices) or etats[k] != etats[debut]:
+                morceaux.append((images[indices[debut]], indices[debut:k], etats[debut]))
+                debut = k
+
+    morceaux.sort(key=lambda m: m[0])
+    for numero, (_, indices, role) in enumerate(morceaux, start=1):
+        nouveaux_ids[indices] = numero
+        roles[indices] = role
+    return nouveaux_ids, roles

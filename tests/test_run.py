@@ -27,19 +27,13 @@ def test_config_du_match(tmp_path):
     from run import charger_config
 
     (tmp_path / "matchs").mkdir()
-    (tmp_path / "foot.yaml").write_text(
-        'match: "1"\nequipes:\n  vote_fenetre_s: 0\n', encoding="utf-8"
-    )
-    (tmp_path / "matchs" / "1.yaml").write_text(
-        "arbitre: noir\ncalibration:\n  table: t1.npy\n", encoding="utf-8"
-    )
-    (tmp_path / "matchs" / "2.yaml").write_text(
-        "arbitre: null\ncalibration:\n  table: t2.npy\n", encoding="utf-8"
-    )
+    (tmp_path / "foot.yaml").write_text('match: "1"\nequipes: {}\n', encoding="utf-8")
+    (tmp_path / "matchs" / "1.yaml").write_text("calibration:\n  table: t1.npy\n", encoding="utf-8")
+    (tmp_path / "matchs" / "2.yaml").write_text("calibration:\n  table: t2.npy\n", encoding="utf-8")
     defaut = charger_config(tmp_path / "foot.yaml")
-    assert defaut["equipes"]["arbitre"] == "noir" and defaut["calibration"]["table"] == "t1.npy"
+    assert defaut["calibration"]["table"] == "t1.npy"
     autre = charger_config(tmp_path / "foot.yaml", "2")
-    assert autre["match"] == "2" and autre["equipes"]["arbitre"] is None
+    assert autre["match"] == "2" and autre["calibration"]["table"] == "t2.npy"
 
 
 class FausseVideo:

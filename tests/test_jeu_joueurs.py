@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from entrainement.jeu_joueurs import boites_tuile, lignes_yolo, lire_mot
+from entrainement.jeu_joueurs import autres_personnes, boites_tuile, lignes_yolo, lire_mot
 
 
 def test_boites_coupees_au_bord_de_la_tuile():
@@ -29,3 +29,17 @@ def test_lire_mot(tmp_path):
     assert sorted(boites) == [0, 3]
     assert boites[0].shape == (2, 4)
     assert np.allclose(boites[3][0], [11, 21, 5, 8])
+
+
+def test_autres_personnes_hors_des_joueurs_annotes():
+    joueurs = np.array([[0, 0, 10, 20], [100, 0, 10, 20]])
+    personnes = np.array(
+        [
+            [1, 1, 10, 20],  # un joueur annoté
+            [50, 0, 10, 20],  # personne d'autre : arbitre
+            [100, 5, 10, 20],  # sur un joueur, IoU 0,6 : joueur
+            [104, 0, 12, 20],  # à moitié sur un joueur : incertain, oublié
+        ]
+    )
+    np.testing.assert_array_equal(autres_personnes(personnes, joueurs), [[50, 0, 10, 20]])
+    assert autres_personnes(personnes, np.zeros((0, 4))).shape == (4, 4)

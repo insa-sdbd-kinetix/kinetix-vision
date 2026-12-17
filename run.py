@@ -2,7 +2,7 @@
 
 Exemple :
     python run.py donnees/soccertrack_v2/mot/clips/128057.mp4 --video-id v1 \
-        --debut 400 --fin 1150 [--tracker botsort] [--modele ...] [--tuiles] [--arbitre noir]
+        --debut 400 --fin 1150 [--tracker botsort] [--modele ...] [--tuiles]
 
 Écrit aussi <sortie>.essai.json (temps par étape, RAM, énergie, machine, paramètres) et
 3 captures annotées dans eval/captures/. C'est le seul fichier qui lit et écrit sur le disque :
@@ -34,13 +34,17 @@ from vision.modules.ballon.ballon import (
 )
 from vision.modules.equipes.equipes import (
     ARBITRE,
-    attribuer_roles,
-    couleur_lab,
-    couleurs_maillots,
-    separer_equipes,
-    vote_glissant,
+    descripteurs_maillots,
+    etiqueter_equipes,
+    roles_et_equipes,
 )
-from vision.modules.joueurs.joueurs import detecter, detecter_tuiles, ids_ballon
+from vision.modules.joueurs.joueurs import (
+    classes_du_modele,
+    detecter,
+    detecter_tuiles,
+    fusionner_classes,
+    ids_ballon,
+)
 from vision.modules.suivi.suivi import creer_tracker, suivre
 from vision.modules.terrain.terrain import table_projection
 from vision.modules.trajectoires.trajectoires import dans_terrain, lisser_piste, pieds, projeter
@@ -97,7 +101,7 @@ def ecrire_json(donnees, chemin, indent=None):
 
 
 def charger_config(chemin, match=None):
-    """Lit la config du sport, puis celle du match (calibration, couleur de l'arbitre).
+    """Lit la config du sport, puis celle du match (calibration).
 
     Parameters
     ----------
@@ -116,7 +120,6 @@ def charger_config(chemin, match=None):
         cfg["match"] = str(match)
     cfg_match = lire_yaml(Path(chemin).parent / "matchs" / f"{cfg['match']}.yaml")
     cfg["calibration"] = cfg_match["calibration"]
-    cfg["equipes"]["arbitre"] = cfg_match["arbitre"]
     return cfg
 
 
@@ -217,22 +220,21 @@ def charger_cache(chemin):
     Returns
     -------
     dict
-        {numéro d'image: {"personnes": (n, 5), "ballons": (m, 5)}}.
+        {numéro d'image: {"personnes": (n, 5), "ballons": (m, 5), "autres": (k, 5)}}.
+        "autres" (arbitres, staff) est vide pour un cache d'un détecteur sans cette classe.
     """
+    groupes = {"p": "personnes", "b": "ballons", "a": "autres"}
     cache = {}
     with np.load(chemin) as fichier:
         for cle in fichier.files:
             numero = int(cle[1:])
-            cache.setdefault(numero, {})
-            if cle[0] == "p":
-                cache[numero]["personnes"] = fichier[cle]
-            else:
-                cache[numero]["ballons"] = fichier[cle]
+            cache.setdefault(numero, {"autres": np.zeros((0, 5), dtype=np.float32)})
+            cache[numero][groupes[cle[0]]] = fichier[cle]
     return cache
 
 
 def sauver_cache(cache, chemin):
-    """Enregistre les détections de chaque image (clés p<numéro> et b<numéro>).
+    """Enregistre les détections de chaque image (clés p<numéro>, b<numéro>, a<numéro>).
 
     Parameters
     ----------
@@ -245,6 +247,8 @@ def sauver_cache(cache, chemin):
     for numero, detections in cache.items():
         tableaux[f"p{numero}"] = detections["personnes"]
         tableaux[f"b{numero}"] = detections["ballons"]
+        if len(detections.get("autres", [])):
+            tableaux[f"a{numero}"] = detections["autres"]
     chemin.parent.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(chemin, **tableaux)
 
@@ -502,6 +506,12 @@ def choisir_ballons_extrait(images, cfg):
 def une_passe(args, cfg, modele, table, images_a_capturer, cache=None, detecteur_ballon=None):
     """Fait passer toute la vidéo dans le pipeline, une fois.
 
+    Trois temps : (1) lecture de la vidéo, détection, filtre hors terrain et couleur des
+    maillots, image par image ; (2) équipe de chaque détection, par un k-means sur tout
+    l'extrait ; (3) suivi avec l'équipe, rôles (gardiens, arbitres) et équipe lissée par piste.
+    Le suivi vient après le k-means pour que le tracker évite de relier deux joueurs
+    d'équipes différentes (journal du 17/12).
+
     Parameters
     ----------
     args : argparse.Namespace
@@ -524,25 +534,22 @@ def une_passe(args, cfg, modele, table, images_a_capturer, cache=None, detecteur
     Returns
     -------
     images : list of dict
-        Une entrée par image : pistes, couleurs, ballon, nombre de détections.
+        Une entrée par image : pistes, rôles, ballon, nombre de détections.
     temps : dict
         Temps total de chaque étape, en secondes.
-    roles : dict
-        {id de piste: 0, 1 ou ARBITRE}.
     infos_equipes : dict
-        Taille des groupes, couleur de l'arbitre, pistes d'arbitres.
+        Taille des groupes, réglages, pistes d'arbitres.
     captures : dict
         {numéro d'image: image BGR}.
     """
-    tracker = creer_tracker(args.tracker, **reglages_suivi(args, cfg))
     temps = {}
     for etape in ETAPES:
         temps[etape] = 0.0
     images = []
     captures = {}
+    classes = classes_du_modele(modele.names)
 
     video = cv2.VideoCapture(args.video)
-    fps = video.get(cv2.CAP_PROP_FPS) or 25.0
     video.set(cv2.CAP_PROP_POS_FRAMES, args.debut)
     lecteur = lire_images(video, args.debut, args.fin, ecart_temporel(cfg))
     masque = None
@@ -563,10 +570,17 @@ def une_passe(args, cfg, modele, table, images_a_capturer, cache=None, detecteur
         elif args.tuiles:
             tuiles = cfg["detection"]["tuiles"]
             detections = detecter_tuiles(
-                modele, image, tuiles["taille"], tuiles["recouvrement"], cfg["detection"]["conf"]
+                modele,
+                image,
+                tuiles["taille"],
+                tuiles["recouvrement"],
+                cfg["detection"]["conf"],
+                classes=classes,
             )
         else:
-            detections = detecter(modele, image, args.imgsz, cfg["detection"]["conf"])
+            detections = detecter(
+                modele, image, args.imgsz, cfg["detection"]["conf"], classes=classes
+            )
         if detecteur_ballon is not None and not (cache is not None and numero in cache):
             detections["ballons"] = detecter_ballons(
                 *detecteur_ballon, image, cfg, voisins=(avant, apres), masque=masque
@@ -575,16 +589,18 @@ def une_passe(args, cfg, modele, table, images_a_capturer, cache=None, detecteur
             cache[numero] = detections
 
         t2 = time.perf_counter()
-        personnes = detections["personnes"]
+        # Joueurs et, avec le détecteur à 2 classes, arbitres et staff (« autres ») : suivis
+        # ensemble, la classe sert ensuite de vote par piste (rôles_et_equipes)
+        personnes, est_autre = fusionner_classes(
+            detections["personnes"], detections.get("autres", np.zeros((0, 5)))
+        )
         garde = filtre_terrain(personnes, table, cfg)
+        personnes, est_autre = personnes[garde], est_autre[garde]
 
         t3 = time.perf_counter()
-        pistes = suivre(tracker, personnes[garde], image)
+        descripteurs = descripteurs_maillots(image, personnes[:, :4])
 
         t4 = time.perf_counter()
-        couleurs = couleurs_maillots(image, pistes[:, :4])
-
-        t5 = time.perf_counter()
         # Même filtre hors terrain pour le ballon : sinon un ballon posé au bord de la touche,
         # immobile et bien visible, gagne sur toutes les images (vu sur V1 le 19/11).
         ballons = detections["ballons"]
@@ -596,19 +612,20 @@ def une_passe(args, cfg, modele, table, images_a_capturer, cache=None, detecteur
             # Ici on retire seulement les candidats posés sur le haut d'un joueur (réglage du
             # détecteur s'il en a un, sinon le réglage commun).
             filtre_joueur = filtre_joueur_ballon(cfg)
-            ballons = ballons[~sur_un_joueur(ballons, personnes[garde], **filtre_joueur)]
+            ballons = ballons[~sur_un_joueur(ballons, personnes, **filtre_joueur)]
             ballon = None
 
         images.append(
             {
                 "numero": numero,
-                "pistes": pistes,
-                "couleurs": couleurs,
+                "personnes": personnes,
+                "est_autre": est_autre,
+                "descripteurs": descripteurs,
                 "ballon": ballon,
                 "ballon_interpole": False,
                 "candidats_ballon": ballons,
-                "n_brut": len(personnes),
-                "n_filtre": int(garde.sum()),
+                "n_brut": len(detections["personnes"]),
+                "n_filtre": len(personnes),
             }
         )
         if numero in images_a_capturer:
@@ -616,57 +633,75 @@ def une_passe(args, cfg, modele, table, images_a_capturer, cache=None, detecteur
         temps["lecture"] += t1 - t0
         temps["detection"] += t2 - t1
         temps["projection_filtre"] += t3 - t2
-        temps["suivi"] += t4 - t3
-        temps["equipes"] += t5 - t4
+        temps["equipes"] += t4 - t3
     video.release()
 
+    t0 = time.perf_counter()
+    reglages_equipes = cfg["equipes"]
+    est_autre = np.concatenate([im["est_autre"] for im in images])
+    etiquettes, marges, ecarts = etiqueter_equipes(
+        np.concatenate([im["descripteurs"] for im in images]), ajuster=~est_autre
+    )
+    # Étiquette passée au tracker : 0,5 (inconnue) pour les détections les moins sûres
+    equipes_tracker = etiquettes.astype(np.float32)
+    if len(marges):
+        incertaines = marges < np.quantile(marges, reglages_equipes["part_incertaine"])
+        equipes_tracker[incertaines] = 0.5
+    temps["equipes"] += time.perf_counter() - t0
+
+    t0 = time.perf_counter()
+    tracker = creer_tracker(
+        args.tracker, reglages_equipes["penalite_suivi"], **reglages_suivi(args, cfg)
+    )
+    debut = 0
+    indices = []
+    for im in images:
+        fin = debut + len(im["personnes"])
+        im["pistes"] = suivre(tracker, im["personnes"], equipes=equipes_tracker[debut:fin])
+        indices.append(debut + im["pistes"][:, 6].astype(int))
+        debut = fin
+    temps["suivi"] += time.perf_counter() - t0
+
+    t0 = time.perf_counter()
+    indices = np.concatenate(indices)
+    numeros = np.concatenate([np.full(len(im["pistes"]), im["numero"]) for im in images])
+    pistes = np.concatenate([im["pistes"] for im in images])
+    dimensions = (cfg["terrain"]["longueur_m"], cfg["terrain"]["largeur_m"])
+    nouveaux_ids, roles = roles_et_equipes(
+        numeros,
+        pistes[:, 4].astype(int),
+        projeter(pieds(pistes[:, :4]), table),
+        etiquettes[indices],
+        marges[indices],
+        dimensions,
+        reglages_equipes,
+        autres=est_autre[indices],
+        ecarts=ecarts[indices],
+    )
+    debut = 0
+    for im in images:
+        fin = debut + len(im["pistes"])
+        im["pistes"][:, 4] = nouveaux_ids[debut:fin]
+        im["roles"] = roles[debut:fin]
+        debut = fin
+    temps["equipes"] += time.perf_counter() - t0
+
+    # Ballon choisi sur la trajectoire de tout l'extrait, avec les pistes (repli sur le joueur)
     if methode_ballon(cfg) != "coco":
         t0 = time.perf_counter()
         choisir_ballons_extrait(images, cfg)
         temps["ballon"] += time.perf_counter() - t0
 
-    # Équipes : k-means à 2 groupes sur toute la vidéo, vote par piste, puis arbitres
-    # repérés par la couleur de leur tenue si le match en a (equipes.arbitre dans la config).
-    t0 = time.perf_counter()
-    nom_couleur_arbitre = cfg["equipes"].get("arbitre")
-    ids = np.concatenate([im["pistes"][:, 4] for im in images]).astype(int)
-    couleurs = np.concatenate([im["couleurs"] for im in images])
-    # Poids de la luminance (L) dans le k-means : < 1 = moins sensible à l'ombre.
-    poids_l = cfg["equipes"].get("poids_luminance", 1.0)
-    etiquettes = separer_equipes(couleurs * np.array([poids_l, 1.0, 1.0], np.float32), k=2)
-    if nom_couleur_arbitre:
-        couleur_arbitre = couleur_lab(nom_couleur_arbitre)
-    else:
-        couleur_arbitre = None
-    roles = attribuer_roles(ids, couleurs, etiquettes, couleur_arbitre)
-
-    # Équipe de chaque détection : vote sur une fenêtre glissante de la piste, ou vote sur
-    # toute la piste si la fenêtre vaut 0 (comportement d'avant le 24/11).
-    fenetre_s = cfg["equipes"].get("vote_fenetre_s", 0)
-    if fenetre_s > 0:
-        numeros = np.concatenate([np.full(len(im["pistes"]), im["numero"]) for im in images])
-        demi_fenetre = int(round(fenetre_s * fps / 2))
-        groupes = vote_glissant(ids, numeros, etiquettes, demi_fenetre)
-    else:
-        groupes = np.array([roles[int(piste)] for piste in ids], dtype=int)
-    debut = 0
+    pistes_arbitres = set()
     for im in images:
-        fin = debut + len(im["pistes"])
-        im["groupes"] = groupes[debut:fin]
-        debut = fin
-    temps["equipes"] += time.perf_counter() - t0
-
-    pistes_arbitres = []
-    for piste, role in roles.items():
-        if role == ARBITRE:
-            pistes_arbitres.append(piste)
+        pistes_arbitres.update(im["pistes"][im["roles"] == ARBITRE, 4].astype(int).tolist())
     infos_equipes = {
         "taille_groupes": np.bincount(etiquettes, minlength=2).tolist(),
-        "arbitre": nom_couleur_arbitre,
-        "vote_fenetre_s": fenetre_s,
+        "reglages": dict(reglages_equipes),
+        "classes_detecteur": classes,
         "pistes_arbitres": sorted(pistes_arbitres),
     }
-    return images, temps, roles, infos_equipes, captures
+    return images, temps, infos_equipes, captures
 
 
 def arrondir(valeurs, decimales):
@@ -706,7 +741,7 @@ def nom_equipe(role):
     return None
 
 
-def construire_resultat(args, cfg, table, images, roles, fps, resolution):
+def construire_resultat(args, cfg, table, images, fps, resolution):
     """Construit le JSON de sortie au format de l'équipe.
 
     Parameters
@@ -718,9 +753,7 @@ def construire_resultat(args, cfg, table, images, roles, fps, resolution):
     table : np.ndarray
         Table pixel -> mètres.
     images : list of dict
-        Sortie de `une_passe`.
-    roles : dict
-        {id de piste: 0, 1 ou ARBITRE}.
+        Sortie de `une_passe` (pistes et rôle de chaque piste).
     fps : float
         Images par seconde de la vidéo.
     resolution : tuple of int
@@ -738,13 +771,9 @@ def construire_resultat(args, cfg, table, images, roles, fps, resolution):
         positions = projeter(pieds(pistes[:, :4]), table)
         for k in range(len(pistes)):
             x, y, w, h, piste, confiance, _ = pistes[k]
-            role = roles.get(int(piste))
-            if role == ARBITRE:
-                type_objet = "referee"
-                equipe = None
-            else:
-                type_objet = "player"
-                equipe = nom_equipe(im["groupes"][k])
+            role = int(im["roles"][k])
+            type_objet = "referee" if role == ARBITRE else "player"
+            equipe = nom_equipe(role)
             objets.append(
                 {
                     "id": f"{type_objet}_{int(piste)}",
@@ -845,7 +874,7 @@ def lisser_positions(resultat, duree_s):
             objets[k][1]["position_m"] = arrondir(lissees[k], 3)
 
 
-def sauver_captures(captures, images, roles, nom, dossier):
+def sauver_captures(captures, images, nom, dossier):
     """Dessine les pistes sur quelques images et les enregistre en JPEG.
 
     Parameters
@@ -854,8 +883,6 @@ def sauver_captures(captures, images, roles, nom, dossier):
         {numéro d'image: image BGR}.
     images : list of dict
         Sortie de `une_passe`.
-    roles : dict
-        {id de piste: 0, 1 ou ARBITRE}.
     nom : str
         Nom de l'essai (début du nom des fichiers).
     dossier : str
@@ -869,10 +896,7 @@ def sauver_captures(captures, images, roles, nom, dossier):
         im = par_numero[numero]
         for k in range(len(im["pistes"])):
             x, y, w, h, piste, _, _ = im["pistes"][k]
-            if roles.get(int(piste)) == ARBITRE:
-                couleur = COULEURS_CAPTURE[None]
-            else:
-                couleur = COULEURS_CAPTURE[nom_equipe(im["groupes"][k])]
+            couleur = COULEURS_CAPTURE[nom_equipe(int(im["roles"][k]))]
             cv2.rectangle(image, (int(x), int(y)), (int(x + w), int(y + h)), couleur, 3)
             cv2.putText(image, str(int(piste)), (int(x), int(y) - 4), 0, 0.8, couleur, 2)
         if im["ballon"] is not None:
@@ -951,7 +975,6 @@ def lire_arguments():
     parseur.add_argument("--tracker", default=None)
     parseur.add_argument("--tuiles", action="store_true", help="découpage en tuiles (SAHI)")
     parseur.add_argument("--repetitions", type=int, default=1)
-    parseur.add_argument("--arbitre", default=None, help="couleur de l'arbitre, ou 'aucun'")
     parseur.add_argument(
         "--ballon",
         default=None,
@@ -995,12 +1018,6 @@ def lire_arguments():
         help="réutilise les détections YOLO gardées dans donnees/cache/detections/",
     )
     parseur.add_argument("--etiquette", default="", help="ajoutée au nom de l'essai")
-    parseur.add_argument(
-        "--vote-fenetre",
-        type=float,
-        default=None,
-        help="fenêtre du vote d'équipe en secondes (0 = vote sur toute la piste)",
-    )
     parseur.add_argument("--sortie", default=None)
     parseur.add_argument("--captures", default="eval/captures")
     return parseur.parse_args()
@@ -1011,12 +1028,6 @@ def main():
     cfg = charger_config(args.config, args.match)
 
     # Les arguments de la ligne de commande remplacent la config
-    if args.arbitre == "aucun":
-        cfg["equipes"]["arbitre"] = None
-    elif args.arbitre:
-        cfg["equipes"]["arbitre"] = args.arbitre
-    if args.vote_fenetre is not None:
-        cfg["equipes"]["vote_fenetre_s"] = args.vote_fenetre
     if args.ballon is not None:
         cfg.setdefault("ballon", {})["methode"] = args.ballon
     if args.ballon_tuile is not None:
@@ -1053,13 +1064,12 @@ def main():
     video.release()
     resolution = (largeur, hauteur)
 
-    # Nom de l'essai : vidéo, modèle, résolution, tracker, arbitre
+    # Nom de l'essai : vidéo, modèle, résolution, tracker, ballon
     if args.tuiles:
         taille = "tuiles" + str(cfg["detection"]["tuiles"]["taille"])
     else:
         taille = str(args.imgsz)
-    arbitre = cfg["equipes"]["arbitre"] or "aucun"
-    nom = f"{args.video_id}_{Path(args.modele).stem}_{taille}_{args.tracker}_arb-{arbitre}"
+    nom = f"{args.video_id}_{Path(args.modele).stem}_{taille}_{args.tracker}"
     if methode_ballon(cfg) != "coco":
         nom += "_ballon-" + methode_ballon(cfg)
     if args.etiquette:
@@ -1106,7 +1116,7 @@ def main():
         if energie is not None:
             energie.start()
         t0 = time.perf_counter()
-        images, temps, roles, infos_equipes, captures = une_passe(
+        images, temps, infos_equipes, captures = une_passe(
             args, cfg, modele, table, images_a_capturer, cache, detecteur_ballon
         )
         totaux.append(time.perf_counter() - t0)
@@ -1119,10 +1129,10 @@ def main():
     if cache is not None and not detections_en_cache:
         sauver_cache(cache, chemin_cache(args, cfg))
 
-    resultat = construire_resultat(args, cfg, table, images, roles, fps, resolution)
+    resultat = construire_resultat(args, cfg, table, images, fps, resolution)
     lisser_positions(resultat, cfg["trajectoires"]["lissage_s"])
     ecrire_json(resultat, sortie)
-    sauver_captures(captures, images, roles, nom, args.captures)
+    sauver_captures(captures, images, nom, args.captures)
 
     # Médiane des répétitions pour chaque étape
     temps_etapes = {}
@@ -1156,7 +1166,6 @@ def main():
         "conf": cfg["detection"]["conf"],
         "marge_filtre_m": cfg["filtre_hors_terrain"]["marge_m"],
         "k_equipes": 2,
-        "arbitre": cfg["equipes"]["arbitre"],
         "filtre_ballon": True,  # ballons hors terrain retirés (depuis le 19/11 16 h)
         "methode_ballon": methode_ballon(cfg),
         "reglages_ballon": (cfg.get("ballon") or {}).get(methode_ballon(cfg)),

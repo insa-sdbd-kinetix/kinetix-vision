@@ -1055,3 +1055,71 @@ Autres essais de suivi sur le même cache, non retenus : BoT-SORT sans compensat
 (caméra fixe) : IDF1 0,439 (C1) et 0,327 (C2), accord des équipes -2 points ; BoT-SORT avec
 ré-identification : 0,413 et 0,349, temps x2 ; ByteTrack + `match_thresh=0.9` avec L à 0,5 :
 IDF1 0,441 et 0,336, mais accord des équipes 0,80 et 0,84 (-7 et -3 points).
+
+## 17/12 (matin) — SCRUM-203 : rôles et équipes (arbitres de touche, gardiens, changements d'équipe)
+
+Problèmes vus sur la vidéo de rendu : arbitres de touche en joueurs, gardien en arbitre,
+joueurs qui changent d'équipe, ballon parfois perdu. Nouveau diagnostic
+`eval/diagnostic_roles.py` (faux joueurs, gardiens, équipe fausse et changements d'équipe par
+joueur MOT, trous du ballon). Clips de 4 min C1 (128057) et C2 (132831), srv-gei-gpu1
+(RTX A4500), détections relues dans le cache.
+
+**Causes trouvées.** C1 : arbitres de touche en chasuble rose, gardien orange pris pour
+l'arbitre « noir » (25 % du temps). C2 : arbitre « gris » qui attrape des joueurs bleus à
+l'ombre, remplaçants qui s'échauffent au coin, projetés 2 à 8 m dans le terrain par la
+déformation. Équipe fausse : surtout des pistes qui passent d'un joueur à un autre (9,4 des
+12,5 % sur C1), le reste vient du vote sur toute la piste ; la médiane Lab du torse sépare mal
+les équipes sur les petites boîtes.
+
+**Ce qui change** (`vision/modules/equipes`, `vision/modules/suivi`, `run.py`, config) :
+1. Couleur par détection : médiane et moyenne Lab + histogramme teinte x saturation du torse et
+   du short, sans l'herbe (60 valeurs), k-means à 2 groupes normalisé. Bonne équipe par
+   détection : 0,86 -> 0,94 (C1), 0,89 -> 0,97 (C2).
+2. Suivi avec l'équipe : ByteTrack paie +0,3 pour relier une piste sûre à une détection sûre de
+   l'autre équipe (30 % des détections les moins sûres restent « inconnues »). 1,0 casse le suivi.
+3. Équipe lissée le long de chaque piste (Viterbi, changement = 100 détections sûres) et piste
+   coupée là où l'équipe change vraiment. Essayé de 5 à 200 : 100 est le meilleur compromis.
+4. Rôles : gardien = personne la plus proche de sa ligne de but (bande centrale), son équipe =
+   celle qui défend ce but (dernier défenseur) ; arbitre = piste surtout hors des lignes, ou
+   surtout de classe « autre », ou dont la couleur est à plus de 1,7 fois l'écart médian des
+   deux équipes. La couleur d'arbitre par match est supprimée.
+5. Détecteur à 2 classes (`joueurs2_s`, affiné depuis `joueurs_s` sur 19 490 tuiles des 6 matchs
+   d'entraînement + 2 400 de validation) : classe « autre » = boîtes d'un YOLO11x COCO qui ne
+   recouvrent aucune boîte MOT (`entrainement/jeu_joueurs.py --professeur`). Meilleure époque
+   5, mAP50 0,795. Les deux classes sont suivies ensemble (doublons retirés), la classe vote par
+   piste. Seul, il prenait les gardiens pour des « autres » (41 % sur C1) : le gardien passe
+   donc avant la classe.
+6. Couleurs calculées sur la boîte seule : étape équipes 168 s -> 43 s sur C1.
+
+| Clip de 4 min | C1 avant | C1 après | C2 avant | C2 après |
+|---|---|---|---|---|
+| Rappel / précision joueurs | 0,904 / 0,987 | **0,945 / 0,999** | 0,864 / 0,906 | **0,908 / 0,963** |
+| IDF1 / changements d'ID par min | 0,432 / 57 | **0,471 / 53** | 0,305 / 116 | **0,388 / 63** |
+| Faux joueurs par image | 0,26 | **0,03** | 1,99 | **0,78** |
+| Gardien rendu en arbitre | 25,3 % | **0 %** | 5,1 % | **1,4 %** |
+| Gardien dans la bonne équipe | — | 100 % | — | 99,99 % |
+| Joueurs rendus en arbitre | — | 0,05 % | — | 0,96 % |
+| Équipe fausse (détections) | 12,5 % | **4,5 %** | 10,5 % | **0,2 %** |
+| Changements d'équipe par min | 23,1 | 21,1 | 25,1 | **11,0** |
+| Joueurs à l'équipe instable (> 10 % faux) | 10 / 20 | **4 / 20** | 7 / 20 | **0 / 20** |
+| Ballon juste (vérité pixel) | 92 % | 92 % | 92 % | 92 % |
+| Erreur de position médiane | 1,23 m | 1,29 m | 1,32 m | 1,36 m |
+| Accord des équipes (`evaluer.py`) | 0,873 | **0,960** | 0,864 | **0,998** |
+| Temps après détection (cache), énergie | 196 s | 78 s, 3,3 Wh | — | 84 s, 3,6 Wh |
+
+« Avant » = config retenue de la nuit (`js-h06-l0.5`). Les « changements d'équipe » comptent
+aussi les changements d'identifiant (une piste qui passe à un joueur de l'autre équipe).
+
+**Seuils essayés, non retenus.** Vote « autre » à 0,2 ou 0,3 : faux joueurs C2 0,93-1,01 mais
+5-6 % de joueurs en arbitres. Écart de couleur 1,5 : 0,73 faux joueur par image sur C2 mais
+0,23 % de joueurs en arbitres sur C1 ; 1,9 et 2,2 : 0,93 et 1,11.
+
+**Ballon.** Rien de neuf qui marche : re-détection ciblée dans les trous (rognure de 320 px à
+la position attendue, seuil 0,01 à 0,25) et filtre des points fixes testés, aucun gain ou une
+perte (91,6 / 92,2 % -> 86-90 %). Dans les trous, le ballon n'est pas visible (caché, en
+l'air, flou). Audit à l'œil de 48 images tirées au hasard sur C1 : ~75 % justes, 4 ballons
+interpolés sur l'herbe, 1 logo peint, 2 images sans ballon en jeu.
+
+**Ce qui reste.** C2 : 0,78 faux joueur par image, surtout des remplaçants au coin avec une
+tenue proche d'une équipe. `referee` regroupe arbitres, remplaçants et staff. IDF1 et
+changements d'ID loin des objectifs (0,60 et 5 /min) sur 4 min.
