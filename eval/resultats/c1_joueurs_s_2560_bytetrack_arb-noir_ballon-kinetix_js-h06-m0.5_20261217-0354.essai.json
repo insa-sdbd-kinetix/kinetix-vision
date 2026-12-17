@@ -1,0 +1,90 @@
+{
+  "nom": "c1_joueurs_s_2560_bytetrack_arb-noir_ballon-kinetix_js-h06-m0.5",
+  "date": "2026-12-17T03:57:40",
+  "resultat": "eval/resultats/c1_joueurs_s_2560_bytetrack_arb-noir_ballon-kinetix_js-h06-m0.5_20261217-0354.json",
+  "video": "donnees/soccertrack_v2/mot/clips/128057.mp4",
+  "match": "128057",
+  "video_id": "c1",
+  "debut": 0,
+  "fin": 5976,
+  "n_images": 5976,
+  "resolution": [
+    4096,
+    1080
+  ],
+  "modele": "donnees/modeles/essais/joueurs_s.pt",
+  "imgsz": 2560,
+  "tuiles": false,
+  "tracker": "bytetrack",
+  "conf": 0.1,
+  "marge_filtre_m": 0.5,
+  "k_equipes": 2,
+  "arbitre": "noir",
+  "filtre_ballon": true,
+  "methode_ballon": "kinetix",
+  "reglages_ballon": {
+    "dossier": "donnees/modeles/essais",
+    "fichier": "v3s_e6.pt",
+    "conf": 0.05,
+    "imgsz": 1280,
+    "temporel": 0,
+    "filtre_joueur": {
+      "part_haute": 0.0
+    },
+    "tuiles": {
+      "taille": 320,
+      "recouvrement": 0.15,
+      "imgsz": 640
+    }
+  },
+  "ballon_images": 5687,
+  "ballon_images_interpolees": 1123,
+  "lissage_s": 0.5,
+  "reglages_suivi": "new_track_thresh=0.7 track_high_thresh=0.6",
+  "detections_en_cache": true,
+  "repetitions": 1,
+  "temps_chargement_s": 1.31,
+  "temps_total_s": 164.11,
+  "temps_total_s_reps": [
+    164.11
+  ],
+  "temps_etapes_s": {
+    "lecture": 15.19,
+    "detection": 0.01,
+    "projection_filtre": 0.94,
+    "suivi": 9.21,
+    "equipes": 132.16,
+    "ballon": 4.7
+  },
+  "energie_wh": 5.828,
+  "energie_wh_reps": [
+    5.828
+  ],
+  "ram_max_go": 1.48,
+  "detections_brutes": 134271,
+  "detections_apres_filtre": 130096,
+  "equipes": {
+    "taille_groupes": [
+      31218,
+      90306
+    ],
+    "arbitre": "noir",
+    "vote_fenetre_s": 0,
+    "pistes_arbitres": [
+      95,
+      113,
+      148,
+      191
+    ]
+  },
+  "machine": {
+    "cpu": "Intel(R) Xeon(R) Gold 6426Y",
+    "threads": 64,
+    "ram_totale_go": 263.6,
+    "gpu": "NVIDIA RTX A4500",
+    "systeme": "Linux-7.0.0-44-generic-x86_64-with-glibc2.39",
+    "python": "3.13.9",
+    "torch": "2.14.1+cu126",
+    "ultralytics": "8.4.215"
+  }
+}

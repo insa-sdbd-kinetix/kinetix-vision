@@ -1,0 +1,81 @@
+# 2e lot (graine 1, 80 images). image: candidat | 0 = non trouvé / incertain (exclu) | M x y = vu dans la zone
+142 0
+187 1
+229 0
+260 0
+391 1
+396 0
+530 1  # ballon hors zone, en mouvement (570 : 435 px plus loin), 5 détecteurs d'accord
+570 1
+712 1
+717 1
+756 1
+759 1
+816 1
+872 1  # près de la ligne de touche, 50 px du GSR
+977 0
+1227 1
+1490 0
+1537 0
+1575 0
+1632 2  # touche, ballon tenu au-dessus de la tête
+1666 1
+1683 1
+1761 1
+1763 1
+1814 1
+1858 4
+1937 1
+1969 1
+2180 1
+2215 1
+2288 1
+2406 1
+2433 1
+2515 1
+2523 1
+2545 0
+2564 1
+2694 1
+2701 1
+2730 1
+2757 1
+2803 0  # un ballon à 800 px du GSR, pas sûr que ce soit celui du jeu
+2895 1
+2972 0
+2993 0
+3030 0
+3086 0
+3168 0  # gardien avec un ballon dans les mains pendant l'arrêt de jeu : incertain
+3197 0
+3231 0
+3261 0
+3666 0
+3726 0
+3815 0
+4297 0
+4317 4  # gardien, ballon dans les mains
+4327 0
+4459 1
+4460 1
+4461 1
+4465 0
+4616 1
+4637 1
+4675 1
+4845 2
+4862 1
+4896 1
+4963 1
+5125 1  # hors zone, en mouvement, 5 détecteurs d'accord
+5136 1
+5212 1
+5365 1
+5476 2
+5506 0
+5602 0
+5608 0
+5718 0
+5777 1
+5792 1
+5829 1

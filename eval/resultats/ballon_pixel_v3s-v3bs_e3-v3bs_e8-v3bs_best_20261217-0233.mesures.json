@@ -1,0 +1,59 @@
+{
+  "date": "2026-12-17T02:30:54",
+  "gpu": "NVIDIA RTX A4500",
+  "conf": 0.05,
+  "132831": {
+    "v3s": {
+      "n_images": 77,
+      "taux_1m": 0.9221,
+      "taux_2m": 0.9221,
+      "rappel_1m": 0.987,
+      "rappel_2m": 0.987,
+      "rappel_3m": 0.987,
+      "candidats_median": 10.0,
+      "temps_par_image_s": 0.471,
+      "chemin": "donnees/modeles/essais/v3s_e6.pt",
+      "tuile": "320",
+      "imgsz": "640"
+    },
+    "v3bs_e3": {
+      "n_images": 77,
+      "taux_1m": 0.9091,
+      "taux_2m": 0.9091,
+      "rappel_1m": 0.9221,
+      "rappel_2m": 0.9221,
+      "rappel_3m": 0.9221,
+      "candidats_median": 2.0,
+      "temps_par_image_s": 0.451,
+      "chemin": "donnees/modeles/essais/v3bs_e3.pt",
+      "tuile": "320",
+      "imgsz": "640"
+    },
+    "v3bs_e8": {
+      "n_images": 77,
+      "taux_1m": 0.9221,
+      "taux_2m": 0.9221,
+      "rappel_1m": 0.974,
+      "rappel_2m": 0.974,
+      "rappel_3m": 0.974,
+      "candidats_median": 5.0,
+      "temps_par_image_s": 0.463,
+      "chemin": "donnees/modeles/essais/v3bs_e8.pt",
+      "tuile": "320",
+      "imgsz": "640"
+    },
+    "v3bs_best": {
+      "n_images": 77,
+      "taux_1m": 0.9091,
+      "taux_2m": 0.9091,
+      "rappel_1m": 0.961,
+      "rappel_2m": 0.961,
+      "rappel_3m": 0.961,
+      "candidats_median": 7.0,
+      "temps_par_image_s": 0.453,
+      "chemin": "donnees/modeles/essais/v3bs_best.pt",
+      "tuile": "320",
+      "imgsz": "640"
+    }
+  }
+}

@@ -8,7 +8,15 @@ ballon de SoccerTrack v2 (fiable aux événements seulement, à ~1 m près). Deu
   trajectoire peut atteindre avec ce détecteur.
 
 Chaque détecteur s'écrit nom=chemin:taille_tuile:imgsz[:prétraitement] (voir
-`ballon.pretraiter`). Exemple :
+`ballon.pretraiter`), ou `temps` pour un détecteur temporel (`ballon.empiler_temps`).
+Plusieurs échelles se combinent avec + : `320+640:640+640` détecte sur des tuiles de 320 px
+agrandies à 640 et sur des tuiles de 640 px, et réunit les candidats.
+
+Avec --verite-pixel, on mesure plutôt sur les images annotées au pixel
+(`eval/verite_ballon/`) : les écarts sont alors comptés en unités de 12 pixels (`taux_1m`
+devient « candidat choisi à moins de 12 px », `rappel_2m` « un candidat à moins de 24 px »).
+
+Exemple :
     python entrainement/mesurer_ballon.py --match 128057 --match 132831 \
         --detecteur soccana=donnees/modeles/soccana/Model/weights/best.pt:640:1280 \
         --detecteur kinetix_n=donnees/entrainement/runs/ballon_v1_320_n/weights/best.pt:320:640
@@ -27,11 +35,13 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from eval.evaluer import ballon_aux_evenements  # noqa: E402
-from vision.modules.ballon.ballon import pretraiter  # noqa: E402
+from eval.verite_pixel import TOLERANCE_PX, charger_verite  # noqa: E402
+from vision.modules.ballon.ballon import empiler_temps, pretraiter  # noqa: E402
 from vision.modules.joueurs.joueurs import detecter_tuiles, ids_ballon  # noqa: E402
 from vision.modules.trajectoires.trajectoires import dans_terrain, pieds, projeter  # noqa: E402
 
 FIN_CLIP = 5976
+ECART = 2  # images entre deux canaux des détecteurs temporels (voir tuiles_temporelles.py)
 
 
 def resumer(ecarts_choisi, ecarts_meilleur, n_candidats):
@@ -71,6 +81,7 @@ def main():
     parseur.add_argument("--config", default="configs/football.yaml")
     parseur.add_argument("--videos", default="eval/videos.yaml")
     parseur.add_argument("--sortie", default="eval/resultats")
+    parseur.add_argument("--verite-pixel", action="store_true", help="images annotées au pixel")
     args = parseur.parse_args()
 
     import torch
@@ -86,12 +97,16 @@ def main():
         chemin, taille, imgsz = morceaux[:3]
         pretraitement = morceaux[3] if len(morceaux) > 3 else None
         modele = YOLO(chemin)
+        echelles = [
+            (int(t), int(i)) for t, i in zip(taille.split("+"), imgsz.split("+"), strict=True)
+        ]
         detecteurs.append(
             {
                 "nom": nom,
                 "chemin": chemin,
-                "taille": int(taille),
-                "imgsz": int(imgsz),
+                "taille": taille,
+                "imgsz": imgsz,
+                "echelles": echelles,
                 "pretraitement": pretraitement,
                 "modele": modele,
                 "classes": {"ballons": ids_ballon(modele.names)},
@@ -107,30 +122,60 @@ def main():
         longueur, largeur = cfg["terrain"]["longueur_m"], cfg["terrain"]["largeur_m"]
         centre = np.array([longueur / 2, largeur / 2])
         marge = cfg["filtre_hors_terrain"]["marge_m"]
-        cibles = {i: np.array(p) for i, p in ballon_aux_evenements(verite).items() if i < FIN_CLIP}
+        if args.verite_pixel:
+            cibles = {i: np.array(p) for i, p in charger_verite(match).items()}
+        else:
+            evenements = ballon_aux_evenements(verite).items()
+            cibles = {i: np.array(p) for i, p in evenements if i < FIN_CLIP}
 
         resultats = {
             d["nom"]: {"choisi": [], "meilleur": [], "n": [], "temps": 0.0} for d in detecteurs
         }
         video = cv2.VideoCapture(verite["source"])
+        # Les détecteurs temporels voient aussi les images numero - ECART et numero + ECART :
+        # on traite donc chaque image cible avec ECART images de retard.
         numero, derniere = 0, max(cibles)
-        while numero <= derniere and video.grab():
-            if numero in cibles:
-                _, image = video.retrieve()
+        voulues = {c + d for c in cibles for d in (-ECART, 0, ECART)}
+        tampon = {}
+        while numero <= derniere + ECART and video.grab():
+            if numero in voulues:
+                tampon[numero] = video.retrieve()[1]
+            cible_courante = numero - ECART
+            if cible_courante in cibles:
+                image = tampon[cible_courante]
                 for d in detecteurs:
                     t0 = time.perf_counter()
-                    ballons = detecter_tuiles(
-                        d["modele"],
-                        pretraiter(image, d["pretraitement"]),
-                        d["taille"],
-                        args.recouvrement,
-                        args.conf,
-                        classes=d["classes"],
-                        imgsz=d["imgsz"],
-                    )["ballons"]
+                    if d["pretraitement"] == "temps":
+                        entree = empiler_temps(
+                            tampon.get(cible_courante - ECART, image),
+                            image,
+                            tampon.get(cible_courante + ECART, image),
+                        )
+                    else:
+                        entree = pretraiter(image, d["pretraitement"])
+                    ballons = np.vstack(
+                        [
+                            detecter_tuiles(
+                                d["modele"],
+                                entree,
+                                taille,
+                                args.recouvrement,
+                                args.conf,
+                                classes=d["classes"],
+                                imgsz=imgsz,
+                            )["ballons"][:, :5]
+                            for taille, imgsz in d["echelles"]
+                        ]
+                    )
                     positions = projeter(pieds(ballons[:, :4]), table)
                     garde = dans_terrain(positions, longueur, largeur, marge)
                     ballons, positions = ballons[garde], positions[garde] - centre
+                    if args.verite_pixel:
+                        # écart en pixels, compté en unités de TOLERANCE_PX
+                        positions = (ballons[:, :2] + ballons[:, 2:4] / 2) / TOLERANCE_PX
+                        cible = cibles[cible_courante] / TOLERANCE_PX
+                    else:
+                        cible = cibles[cible_courante]
                     r = resultats[d["nom"]]
                     r["temps"] += time.perf_counter() - t0
                     r["n"].append(len(ballons))
@@ -138,9 +183,11 @@ def main():
                         r["choisi"].append(np.nan)
                         r["meilleur"].append(np.nan)
                         continue
-                    ecarts = np.hypot(*(positions - cibles[numero]).T)
+                    ecarts = np.hypot(*(positions - cible).T)
                     r["choisi"].append(float(ecarts[np.argmax(ballons[:, 4])]))
                     r["meilleur"].append(float(ecarts.min()))
+            for vieux in [k for k in tampon if k < numero - 2 * ECART]:
+                del tampon[vieux]
             numero += 1
         video.release()
 
@@ -154,7 +201,8 @@ def main():
 
     noms = "-".join(d["nom"] for d in detecteurs)
     horodatage = datetime.now().strftime("%Y%m%d-%H%M")
-    sortie = Path(args.sortie) / f"ballon_evenements_{noms}_{horodatage}.mesures.json"
+    genre = "pixel" if args.verite_pixel else "evenements"
+    sortie = Path(args.sortie) / f"ballon_{genre}_{noms}_{horodatage}.mesures.json"
     sortie.write_text(json.dumps(bilan, indent=2) + "\n", encoding="utf-8")
     print("->", sortie)
 

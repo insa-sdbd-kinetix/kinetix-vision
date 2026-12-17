@@ -395,3 +395,27 @@ def pretraiter(image, methode=None):
         flou = cv2.GaussianBlur(image, (0, 0), 2.0)
         image = cv2.addWeighted(image, 1.6, flou, -0.6, 0)
     return image
+
+
+def empiler_temps(avant, image, apres):
+    """Image à 3 canaux pour un détecteur de ballon temporel.
+
+    Chaque canal contient les niveaux de gris d'une image : celle d'avant, l'image courante,
+    celle d'après (principe de TrackNet). Avec une caméra fixe, un objet immobile (point blanc
+    du gazon, ballon de réserve) reste gris ; un ballon qui bouge laisse une trace colorée.
+
+    Parameters
+    ----------
+    avant, image, apres : np.ndarray
+        Images BGR (h, w, 3) de même taille, ou déjà en niveaux de gris (h, w).
+
+    Returns
+    -------
+    np.ndarray
+        Image (h, w, 3) uint8 : canal 0 = avant, 1 = image courante, 2 = après.
+    """
+
+    def gris(im):
+        return im if im.ndim == 2 else cv2.cvtColor(im, cv2.COLOR_BGR2GRAY)
+
+    return np.dstack([gris(avant), gris(image), gris(apres)])
