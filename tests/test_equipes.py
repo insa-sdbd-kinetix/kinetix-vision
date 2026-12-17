@@ -2,12 +2,15 @@ import numpy as np
 
 from vision.modules.equipes.equipes import (
     ARBITRE,
-    attribuer_roles,
-    couleur_lab,
-    couleurs_maillots,
-    separer_equipes,
-    vote_par_piste,
+    descripteurs_maillots,
+    etiqueter_equipes,
+    gardiens,
+    lisser_equipe,
+    roles_et_equipes,
 )
+
+DIMENSIONS = (105.0, 68.0)
+REGLAGES = {"penalite_changement": 5.0, "part_hors_lignes": 0.5, "marge_lignes_m": 0.3}
 
 
 def test_deux_maillots_distincts_sur_image_synthetique():
@@ -19,47 +22,101 @@ def test_deux_maillots_distincts_sur_image_synthetique():
         couleur = (0, 0, 220) if k % 2 == 0 else (220, 220, 220)  # rouge / blanc (BGR)
         image[50:110, x : x + 30] = couleur
         boites.append([x, 40, 30, 120])
-    etiquettes = separer_equipes(couleurs_maillots(image, np.array(boites)))
+    descripteurs = descripteurs_maillots(image, np.array(boites))
+    assert descripteurs.shape == (6, 60)
+    etiquettes, marges, _ = etiqueter_equipes(descripteurs)
     assert len(set(etiquettes[::2])) == 1
     assert len(set(etiquettes[1::2])) == 1
     assert etiquettes[0] != etiquettes[1]
+    assert (marges > 0).all()
 
 
 def test_moins_de_deux_boites():
-    assert list(separer_equipes(np.zeros((1, 3)))) == [0]
-
-
-def test_arbitre_trouve_par_sa_couleur():
-    rng = np.random.default_rng(0)
-    bleu, blanc, noir = [100, 145, 90], [210, 128, 118], [20, 128, 126]
-    couleurs = np.concatenate([rng.normal(c, 3, (30, 3)) for c in (bleu, blanc, noir)]).astype(
-        np.float32
+    etiquettes, marges, _ = etiqueter_equipes(np.zeros((1, 60)))
+    assert list(etiquettes) == [0] and list(marges) == [0]
+    assert descripteurs_maillots(np.zeros((10, 10, 3), np.uint8), np.zeros((0, 4))).shape == (
+        0,
+        60,
     )
-    ids = np.repeat([1, 2, 3], 30)  # piste 1 bleue, 2 blanche, 3 l'arbitre
-    etiq = separer_equipes(couleurs, k=2)
-    roles = attribuer_roles(ids, couleurs, etiq, couleur_lab("noir"))
-    assert roles[3] == ARBITRE
-    assert {roles[1], roles[2]} == {0, 1}
-    assert ARBITRE not in attribuer_roles(ids, couleurs, etiq).values()  # pas d'arbitre
 
 
-def test_vote_par_piste():
-    vote = vote_par_piste(np.array([1, 1, 1, 2, 2]), np.array([0, 0, 1, 1, 1]))
-    assert vote == {1: 0, 2: 1}
+def test_lissage_ignore_une_erreur_isolee_et_garde_un_vrai_changement():
+    etiquettes = np.array([0] * 10 + [1] + [0] * 10 + [1] * 15)
+    etats = lisser_equipe(etiquettes, np.ones(len(etiquettes)), penalite=5.0)
+    assert (etats[:21] == 0).all()
+    assert (etats[21:] == 1).all()
 
 
-def test_vote_glissant_suit_le_changement_de_joueur():
-    from vision.modules.equipes.equipes import vote_glissant
+def scene(n_images=30):
+    """Deux équipes de 3 joueurs, un gardien collé à chaque but, un arbitre de touche."""
+    images, ids, positions, etiquettes = [], [], [], []
+    for t in range(n_images):
+        joueurs = [
+            (1, (30, 20), 0),
+            (2, (40, 30), 0),
+            (3, (50, 40), 0),
+            (4, (55, 25), 1),
+            (5, (65, 35), 1),
+            (6, (75, 45), 1),
+            (7, (2, 34), 1),  # gardien à gauche, maillot proche de l'équipe 1
+            (8, (103, 34), 0),  # gardien à droite
+            (9, (60, -1.5), 0),  # arbitre de touche, hors des lignes
+        ]
+        for piste, (x, y), equipe in joueurs:
+            images.append(t)
+            ids.append(piste)
+            positions.append((x + 0.1 * t, y))
+            etiquettes.append(equipe)
+    return np.array(images), np.array(ids), np.array(positions, float), np.array(etiquettes)
 
-    # Une piste qui suit un joueur de l'équipe 0 pendant 50 images, puis un joueur de
-    # l'équipe 1 pendant 30 images, avec une erreur isolée dans chaque partie
-    images = np.arange(80)
-    ids = np.full(80, 7)
-    etiquettes = np.array([0] * 50 + [1] * 30)
-    etiquettes[10] = 1
-    etiquettes[70] = 0
-    groupes = vote_glissant(ids, images, etiquettes, demi_fenetre=12)
-    assert list(groupes[:45]) == [0] * 45  # l'erreur isolée est corrigée
-    assert list(groupes[56:]) == [1] * 24  # la fin de piste garde l'équipe 1
-    # Le vote sur toute la piste aurait donné l'équipe 0 aux 80 images
-    assert vote_par_piste(ids, etiquettes) == {7: 0}
+
+def test_roles_gardiens_et_arbitre_de_touche():
+    images, ids, positions, etiquettes = scene()
+    assert gardiens(images, ids, positions, DIMENSIONS) == {7, 8}
+    marges = np.ones(len(ids), dtype=np.float32)
+    nouveaux_ids, roles = roles_et_equipes(
+        images, ids, positions, etiquettes, marges, DIMENSIONS, REGLAGES
+    )
+    # Équipe 0 à gauche (ses joueurs sont les plus à gauche) : le gardien de gauche en est
+    assert set(roles[ids == 7]) == {0}
+    assert set(roles[ids == 8]) == {1}
+    assert set(roles[ids == 9]) == {ARBITRE}
+    assert set(roles[ids == 1]) == {0} and set(roles[ids == 4]) == {1}
+    # Une piste par joueur, sans coupure
+    assert len(np.unique(nouveaux_ids)) == 9
+
+
+def test_piste_coupee_quand_elle_passe_a_l_autre_equipe():
+    images, ids, positions, etiquettes = scene()
+    # La piste 2 passe à un joueur de l'autre équipe à l'image 15
+    etiquettes[(ids == 2) & (images >= 15)] = 1
+    marges = np.ones(len(ids), dtype=np.float32)
+    nouveaux_ids, roles = roles_et_equipes(
+        images, ids, positions, etiquettes, marges, DIMENSIONS, REGLAGES
+    )
+    avant = (ids == 2) & (images < 15)
+    apres = (ids == 2) & (images >= 15)
+    assert set(roles[avant]) == {0} and set(roles[apres]) == {1}
+    assert len(set(nouveaux_ids[avant])) == 1 and len(set(nouveaux_ids[apres])) == 1
+    assert nouveaux_ids[avant][0] != nouveaux_ids[apres][0]
+
+
+def test_classe_autre_fait_un_arbitre_sauf_pour_un_gardien():
+    images, ids, positions, etiquettes = scene()
+    autres = np.isin(ids, [5, 7])  # un joueur pris pour un arbitre, et le gardien de gauche
+    marges = np.ones(len(ids), dtype=np.float32)
+    _, roles = roles_et_equipes(
+        images, ids, positions, etiquettes, marges, DIMENSIONS, REGLAGES, autres=autres
+    )
+    assert set(roles[ids == 5]) == {ARBITRE}
+    assert set(roles[ids == 7]) == {0}
+
+
+def test_kmeans_ajuste_sur_les_joueurs_seulement():
+    rng = np.random.default_rng(0)
+    rouge, blanc, noir = np.array([200.0, 0]), np.array([0.0, 200]), np.array([-300.0, -300])
+    x = np.concatenate([rng.normal(c, 5, (40, 2)) for c in (rouge, blanc)] + [noir[None]] * 10)
+    ajuster = np.r_[np.ones(80, bool), np.zeros(10, bool)]
+    etiquettes, _, _ = etiqueter_equipes(x, ajuster=ajuster)
+    assert len(set(etiquettes[:40])) == 1 and len(set(etiquettes[40:80])) == 1
+    assert etiquettes[0] != etiquettes[40]

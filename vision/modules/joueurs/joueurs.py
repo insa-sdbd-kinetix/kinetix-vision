@@ -1,6 +1,7 @@
-"""Détection des personnes et du ballon avec un YOLO pré-entraîné sur COCO.
+"""Détection des personnes et du ballon avec YOLO (COCO, ou détecteurs affinés par l'équipe).
 
-On fait un seul passage du modèle par image : il rend à la fois les personnes et les ballons.
+On fait un seul passage du modèle par image. Les groupes de classes rendus sont « personnes »
+(joueurs), « autres » (arbitres, staff : détecteur à 2 classes) et « ballons ».
 """
 
 import numpy as np
@@ -81,6 +82,79 @@ def ids_ballon(noms):
     list of int
     """
     return ids_par_nom(noms, "ball") or ([int(next(iter(noms)))] if len(noms) == 1 else [])
+
+
+def classes_du_modele(noms):
+    """Groupes de classes d'un détecteur de personnes, d'après les noms de ses classes.
+
+    COCO : `person` et `sports ball`. Détecteur de l'équipe (`entrainement/jeu_joueurs.py`) :
+    `person` (joueurs et gardiens) et, s'il a été entraîné avec un professeur, `autre`
+    (arbitres, arbitres de touche, staff).
+
+    Parameters
+    ----------
+    noms : dict
+        {numéro: nom} des classes du modèle.
+
+    Returns
+    -------
+    dict
+        {"personnes": [...], "autres": [...], "ballons": [...]}.
+    """
+    groupes = {"personnes": "person", "autres": "autre", "ballons": "sports ball"}
+    return {
+        groupe: [int(k) for k, nom in noms.items() if nom == cible]
+        for groupe, cible in groupes.items()
+    }
+
+
+def iou_boites(a, b):
+    """IoU de chaque boîte de `a` (n, 4) avec chaque boîte de `b` (m, 4), format x, y, w, h."""
+    a = np.asarray(a, dtype=np.float32).reshape(-1, 4)
+    b = np.asarray(b, dtype=np.float32).reshape(-1, 4)
+    x1 = np.maximum(a[:, None, 0], b[None, :, 0])
+    y1 = np.maximum(a[:, None, 1], b[None, :, 1])
+    x2 = np.minimum(a[:, None, 0] + a[:, None, 2], b[None, :, 0] + b[None, :, 2])
+    y2 = np.minimum(a[:, None, 1] + a[:, None, 3], b[None, :, 1] + b[None, :, 3])
+    inter = np.clip(x2 - x1, 0, None) * np.clip(y2 - y1, 0, None)
+    union = (a[:, 2] * a[:, 3])[:, None] + (b[:, 2] * b[:, 3])[None, :] - inter
+    return inter / np.maximum(union, 1e-9)
+
+
+def fusionner_classes(personnes, autres, iou_max=0.6):
+    """Réunit joueurs et autres personnes, sans doublon entre les deux classes.
+
+    YOLO fait la suppression des doublons classe par classe : une même personne peut sortir à
+    la fois en joueur et en « autre ». On garde alors la boîte la plus confiante.
+
+    Parameters
+    ----------
+    personnes, autres : np.ndarray
+        Détections (n, 5) et (m, 5) : x, y, largeur, hauteur, confiance.
+    iou_max : float, optional
+        Au-delà, deux boîtes de classes différentes sont la même personne.
+
+    Returns
+    -------
+    boites : np.ndarray
+        Détections (k, 5) gardées.
+    est_autre : np.ndarray
+        Booléens (k,) : la boîte gardée vient de la classe « autre ».
+    """
+    personnes = np.asarray(personnes, dtype=np.float32).reshape(-1, 5)
+    autres = np.asarray(autres, dtype=np.float32).reshape(-1, 5)
+    garde_p = np.ones(len(personnes), dtype=bool)
+    garde_a = np.ones(len(autres), dtype=bool)
+    if len(personnes) and len(autres):
+        iou = iou_boites(personnes[:, :4], autres[:, :4])
+        for i, j in zip(*np.nonzero(iou > iou_max), strict=True):
+            if personnes[i, 4] >= autres[j, 4]:
+                garde_a[j] = False
+            else:
+                garde_p[i] = False
+    boites = np.concatenate([personnes[garde_p], autres[garde_a]])
+    est_autre = np.r_[np.zeros(garde_p.sum(), bool), np.ones(garde_a.sum(), bool)]
+    return boites, est_autre
 
 
 def liste_classes(classes):

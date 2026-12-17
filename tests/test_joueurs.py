@@ -117,3 +117,26 @@ def test_detecter_tuiles_saute_les_tuiles_hors_masque():
     masque[10, 150] = True
     detecter_tuiles(Compteur(), image, taille=100, recouvrement=0.0, conf=0.1, masque=masque)
     assert Compteur.vues == 1
+
+
+def test_classes_du_modele_a_deux_classes():
+    from vision.modules.joueurs.joueurs import classes_du_modele
+
+    assert classes_du_modele({0: "person", 1: "autre"}) == {
+        "personnes": [0],
+        "autres": [1],
+        "ballons": [],
+    }
+    assert classes_du_modele({0: "person", 32: "sports ball"})["ballons"] == [32]
+
+
+def test_fusionner_classes_garde_la_boite_la_plus_confiante():
+    from vision.modules.joueurs.joueurs import fusionner_classes
+
+    personnes = np.array([[0, 0, 10, 20, 0.9], [50, 0, 10, 20, 0.4]], np.float32)
+    autres = np.array([[1, 0, 10, 20, 0.5], [51, 0, 10, 20, 0.8], [90, 0, 10, 20, 0.7]])
+    boites, est_autre = fusionner_classes(personnes, autres)
+    assert boites[:, 0].tolist() == [0, 51, 90]
+    assert est_autre.tolist() == [False, True, True]
+    boites, est_autre = fusionner_classes(personnes, np.zeros((0, 5)))
+    assert len(boites) == 2 and not est_autre.any()

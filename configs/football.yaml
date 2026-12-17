@@ -1,5 +1,5 @@
 # Configuration du pipeline football : réglages communs à tous les matchs.
-# Ce qui dépend du match (calibration, couleur de l'arbitre) est dans configs/matchs/<match>.yaml.
+# Ce qui dépend du match (calibration) est dans configs/matchs/<match>.yaml.
 sport: football
 match: "128057"       # match par défaut ; run.py --match pour un autre
 
@@ -9,8 +9,9 @@ terrain:
 
 detection:
   # YOLO11s affiné sur les clips MOT des 6 matchs d'entraînement SoccerTrack v2 (SCRUM-203,
-  # entrainement/jeu_joueurs.py). C1 : rappel 0,86 -> 0,89, précision 0,92 -> 0,99 contre
-  # yolo11n COCO. Les arbitres n'étant pas annotés, il ne les détecte presque plus.
+  # entrainement/jeu_joueurs.py), à 2 classes : person (joueurs et gardiens, boîtes MOT) et
+  # autre (arbitres, remplaçants, staff : boîtes d'un YOLO11x COCO hors des boîtes MOT).
+  # best.pt = 2 classes (17/12, après le jeu SCRUM-203 « joueurs2 ») ; best_v1.pt = 1 classe.
   # Poids sous donnees/ (jamais dans Git) ; repli : donnees/modeles/yolo11n.pt.
   modele: donnees/modeles/joueurs_kinetix/best.pt
   imgsz: 2560         # décision 6 : haute résolution (rappel 0,95 contre 0,67 en 1280 sur V3)
@@ -110,12 +111,17 @@ ballon:
     rayon_px: 40.0      # pieds d'un joueur à moins de 40 px du point interpolé
 
 equipes:
-  # k-means à 2 groupes pour les équipes. La couleur de l'arbitre est donnée par match
-  # (configs/matchs/<match>.yaml). Le k=3 du 19/11 ne trouvait pas les arbitres (journal du 23/11).
-  # Vote de l'équipe : 0 = sur toute la piste. Une fenêtre glissante (en secondes) a été
-  # essayée le 24/11 : meilleure sur V2, moins bonne sur V1 (voir journal). Non retenue.
-  vote_fenetre_s: 0
-  # Poids de la luminance L dans le k-means (Lab) : 0,5 = la teinte (a, b) compte plus que
-  # l'ombre. 17/12, détecteur affiné : accord des équipes 0,70 -> 0,87 sur C1, 0,82 -> 0,86
-  # sur C2 (0,75 : 0,77 / 0,85 ; 0,25 : 0,85 / 0,86 ; 0 : 0,84 / 0,79).
-  poids_luminance: 0.5
+  # SCRUM-203 (17/12) : équipe de chaque détection (k-means à 2 groupes sur la couleur du torse
+  # et du short, vision/modules/equipes), suivi qui tient compte de l'équipe, puis équipe lissée
+  # le long de chaque piste. Rôles, dans l'ordre : gardien = la personne la plus proche de sa
+  # ligne de but ; arbitre (type referee : arbitres, remplaçants, staff) = piste surtout hors
+  # des lignes, ou surtout de classe « autre » (détecteur à 2 classes), ou dont la couleur est
+  # loin des deux équipes. La couleur de l'arbitre par match (23/11 au 17/12) n'est plus
+  # utilisée : elle prenait le gardien de C1 et des joueurs de C2 à l'ombre pour des arbitres.
+  part_incertaine: 0.3        # part des détections, les moins sûres, d'équipe inconnue au suivi
+  penalite_suivi: 0.3         # coût ajouté (distance 1 - IoU) pour relier deux équipes (1 : casse)
+  penalite_changement: 100.0  # changement d'équipe d'une piste, en détections sûres (5 à 200)
+  part_hors_lignes: 0.5       # part des détections hors des lignes (arbitres de touche, staff)
+  marge_lignes_m: 0.3
+  part_autre: 0.5             # 0,2-0,3 : moins de faux joueurs, mais 5 % de joueurs en arbitres
+  ecart_couleur_max: 1.7      # 1,5 à 2,2 essayés sur C1 / C2 (journal du 17/12)
