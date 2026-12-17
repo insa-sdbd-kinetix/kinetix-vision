@@ -128,3 +128,64 @@ def test_empiler_temps_canaux():
     assert pile.shape == (4, 5, 3)
     assert pile.dtype == np.uint8
     assert list(pile[0, 0]) == [10, 20, 30]
+
+
+PONTS = {
+    "trou_max": 25,
+    "v_max_px": 60.0,
+    "poids_distance": 0.3,
+    "penalite_trou": 0.1,
+    "bonus": 0.05,
+    "v_lente_px": 8.0,
+    "rayon_px": 40.0,
+}
+
+
+def test_relier_trous_passe_par_le_candidat_faible_coherent():
+    """Ballon en l'air : un candidat faible sur le chemin est pris, le faux lointain non."""
+    from vision.modules.ballon.ballon import relier_trous
+
+    vide = np.zeros((0, 5), np.float32)
+    candidats = [vide] * 10
+    candidats[4] = np.array([boite(40, 30, 0.02), boite(500, 500, 0.02)], np.float32)
+    trajectoire = {
+        0: (np.array(boite(0, 0, 0.9), np.float32), False),
+        9: (np.array(boite(90, 0, 0.9), np.float32), False),
+    }
+    resultat = relier_trous(list(range(10)), trajectoire, candidats, [vide] * 10, PONTS)
+    assert sorted(resultat) == list(range(10))
+    assert resultat[4][1] is False  # candidat repris comme détection
+    np.testing.assert_allclose(resultat[4][0][:2] + 3, [40, 30])
+    centre_2 = resultat[2][0][:2] + resultat[2][0][2:4] / 2
+    np.testing.assert_allclose(centre_2, [20, 15])  # ligne droite vers le candidat
+
+
+def test_relier_trous_laisse_vide_entre_positions_incompatibles():
+    from vision.modules.ballon.ballon import relier_trous
+
+    vide = np.zeros((0, 5), np.float32)
+    trajectoire = {
+        0: (np.array(boite(0, 0, 0.9), np.float32), False),
+        3: (np.array(boite(1000, 0, 0.9), np.float32), False),  # 333 px/image : impossible
+    }
+    resultat = relier_trous([0, 1, 2, 3], trajectoire, [vide] * 4, [vide] * 4, PONTS)
+    assert sorted(resultat) == [0, 3]
+
+
+def test_relier_trous_colle_au_pied_seulement_si_le_ballon_est_lent():
+    from vision.modules.ballon.ballon import relier_trous
+
+    vide = np.zeros((0, 5), np.float32)
+    joueur = np.array([[95, 50, 20, 50]], np.float32)  # pieds en (105, 100)
+    lent = {
+        0: (np.array(boite(100, 97, 0.9), np.float32), False),
+        4: (np.array(boite(108, 97, 0.9), np.float32), False),
+    }
+    resultat = relier_trous(list(range(5)), lent, [vide] * 5, [joueur] * 5, PONTS)
+    np.testing.assert_allclose(resultat[2][0][:2] + 3, [105, 97])  # au pied du joueur
+    rapide = {
+        0: (np.array(boite(0, 97, 0.9), np.float32), False),
+        4: (np.array(boite(200, 97, 0.9), np.float32), False),
+    }
+    resultat = relier_trous(list(range(5)), rapide, [vide] * 5, [joueur] * 5, PONTS)
+    np.testing.assert_allclose(resultat[2][0][:2] + 3, [100, 97])  # reste sur la ligne

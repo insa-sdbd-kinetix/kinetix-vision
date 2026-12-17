@@ -27,11 +27,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from eval.verite_pixel import comparer  # noqa: E402
 from vision.modules.ballon.ballon import (  # noqa: E402
     centres,
-    combler_avec_joueurs,
+    choisir_ballons,
     retirer_immobiles,
     sur_un_joueur,
-    trajectoire_ballon,
-    trajectoire_par_fenetres,
 )
 
 
@@ -72,27 +70,18 @@ def choisir(numeros, candidats, personnes, reglages, simple=False):
     """
     if simple:
         return {n: c[:3] for n, c in plus_confiant(numeros, candidats).items()}
-    gardes, _ = retirer_immobiles(candidats, **reglages.get("immobiles", {}))
     mode = reglages.get("choix", {}).get("mode", "trajectoire")
     if mode == "simple_imm":
+        gardes, _ = retirer_immobiles(candidats, **reglages.get("immobiles", {}))
         return {n: c[:3] for n, c in plus_confiant(numeros, gardes).items()}
-    fenetre = reglages.get("fenetre_images")
-    if fenetre:
-        trajectoire = trajectoire_par_fenetres(
-            numeros, gardes, reglages.get("trajectoire"), fenetre
-        )
-    else:
-        trajectoire = trajectoire_ballon(numeros, gardes, reglages.get("trajectoire"))
-    if reglages.get("repli_joueur"):
-        trajectoire = combler_avec_joueurs(
-            numeros, trajectoire, personnes, **reglages["repli_joueur"]
-        )
+    trajectoire = choisir_ballons(numeros, candidats, personnes, reglages)
     choix = {
         n: (*centres(np.asarray(b)[None, :5])[0], interpole)
         for n, (b, interpole) in trajectoire.items()
     }
     if mode == "hybride":
         seuil = reglages["choix"].get("seuil", 0.5)
+        gardes, _ = retirer_immobiles(candidats, **reglages.get("immobiles", {}))
         for n, c in plus_confiant(numeros, gardes).items():
             if c[3] >= seuil:
                 choix[n] = c[:3]
@@ -106,6 +95,9 @@ def main():
     parseur.add_argument("--variante", action="append", required=True, help="nom:cle=val,...")
     parseur.add_argument("--config", default="configs/football.yaml")
     parseur.add_argument("--debut", type=int, default=0)
+    parseur.add_argument("--ballons", help="npz b<numéro> : remplace les ballons du cache")
+    parseur.add_argument("--audit", help="dossier d'audit annoté (eval/audit_ballon.py)")
+    parseur.add_argument("--details", action="store_true", help="images fausses de l'audit")
     parseur.add_argument("--fin", type=int, default=5976)
     args = parseur.parse_args()
 
@@ -123,6 +115,15 @@ def main():
     cache = charger_cache(args.cache)
     verite = charger_verite(args.match)
     numeros = [n for n in range(args.debut, args.fin) if n in cache]
+    if args.ballons:
+        with np.load(args.ballons) as fichier:
+            for n in numeros:
+                cache[n]["ballons"] = fichier[f"b{n}"]
+    audit = None
+    if args.audit:
+        from eval.audit_ballon import comparer_audit, verite_audit
+
+        audit = verite_audit(args.audit)
 
     personnes = []
     for n in numeros:
@@ -136,6 +137,8 @@ def main():
         marge = reglages.get("marge_m")
         bruts = [cache[n]["ballons"] for n in numeros]
         bruts = [b[filtre_terrain(b, table, cfg, marge)] for b in bruts]
+        conf_min = reglages.get("conf_min", 0.0)
+        bruts = [b[b[:, 4] >= conf_min] for b in bruts]
         filtre = filtre_joueur_ballon({"ballon": {**reglages, "methode": "kinetix"}})
         candidats = [
             b[~sur_un_joueur(b, p, **filtre)] if filtre.get("part_haute", 1) > 0 else b
@@ -151,6 +154,24 @@ def main():
             f"images avec ballon {len(choix) / len(numeros):.2f}",
             flush=True,
         )
+        if audit:
+            a = comparer_audit(audit, {n: c[:2] for n, c in choix.items()})
+            print(f"    audit {a}", flush=True)
+            if args.details:
+                for n, vrai in sorted(audit.items()):
+                    rendu = choix.get(n)
+                    r = (
+                        "-"
+                        if rendu is None
+                        else f"{rendu[0]:.0f},{rendu[1]:.0f} {'i' if rendu[2] else 'd'}"
+                    )
+                    v = "absent" if vrai[0] == "absent" else f"{vrai[0]:.0f},{vrai[1]:.0f}"
+                    ok = (
+                        rendu is not None
+                        and vrai[0] != "absent"
+                        and np.hypot(rendu[0] - vrai[0], rendu[1] - vrai[1]) <= 12
+                    )
+                    print(f"    {n:5d} vrai {v:12s} rendu {r:14s} {'ok' if ok else 'XX'}")
 
 
 if __name__ == "__main__":

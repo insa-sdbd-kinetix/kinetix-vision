@@ -1123,3 +1123,78 @@ interpolés sur l'herbe, 1 logo peint, 2 images sans ballon en jeu.
 **Ce qui reste.** C2 : 0,78 faux joueur par image, surtout des remplaçants au coin avec une
 tenue proche d'une équipe. `referee` regroupe arbitres, remplaçants et staff. IDF1 et
 changements d'ID loin des objectifs (0,60 et 5 /min) sur 4 min.
+
+## 17/12 (après-midi) — SCRUM-203 : ballon, ponts entre détections et seuil bas
+
+Retours après le rendu du matin : ballon parfois faux (faux positifs), perdu pendant les tirs
+et les passes rapides. Machine : srv-gei-gpu1 (RTX A4500), détections en cache ; les réglages
+sont rejoués hors ligne (`eval/regler_ballon_pixel.py`), puis le pipeline complet tourne une
+fois sur C1 et C2.
+
+**Nouvelle mesure : audit à l'œil** (`eval/audit_ballon.py`, planches dans
+`donnees/audit_ballon/`, hors Git). 96 images de C1 (64 au hasard + 32 interpolées ou sans
+ballon), chacune notée : ballon rendu juste, vrai ballon = candidat k ou point lu sur les
+règles, ballon absent de la vignette, incertain. Elle compte aussi les **faux positifs**
+(ballon rendu là où il n'y a rien), que la vérité au pixel (images où le ballon est visible)
+ne voit pas. 71 images notées, 25 incertaines. Six notes fausses corrigées en cours de route :
+un objet fixe au bord du terrain pris pour le ballon.
+
+**Ce qui a été changé** (`vision/modules/ballon/ballon.py`, `choisir_ballons`) :
+
+1. **Seuil bas** (0,05 -> 0,01) : les candidats faibles (ballon en l'air, flou de bougé) sont
+   gardés, mais la trajectoire ne prend que ceux au-dessus de 0,05 (`conf_trajectoire`).
+2. **Ponts entre deux détections** (`relier_trous`, `pont`) : c'est l'idée de prédire la
+   trajectoire entre la dernière image où le ballon est vu et la première où il réapparaît.
+   Entre deux détections retenues (1 s au plus), programmation dynamique ancrée aux deux
+   bouts : on prend les candidats faibles compatibles avec une vitesse ≤ 80 px/image, puis
+   ligne droite entre eux. Aucun pont entre deux positions incompatibles : l'une des deux est
+   fausse, une ligne entre elles inventait un ballon sur l'herbe. Le ballon n'est collé au
+   pied d'un joueur que s'il est lent (< 8 px/image), plus pendant une passe.
+3. **Trajectoire plus rapide** : `v_max_px` 60 -> 150 et coût du déplacement 0,3 -> 0,05. Avec
+   l'ancien coût, passer par le ballon d'un tir en l'air (56 px/image, confiance 0,55) coûtait
+   plus que sa confiance : la trajectoire le contournait.
+4. **Immobiles** : retirés s'ils sont fixes sur 90 % de ±2 s (80 % avant) ; le ballon posé
+   pour un coup franc reste plus souvent.
+5. Le nom du cache des détections porte le seuil du ballon (`-c0.01`) : un cache à 0,05 ne
+   doit pas servir pour 0,01.
+
+| Ballon | C1 avant | C1 après | C2 avant | C2 après |
+|---|---|---|---|---|
+| Vérité pixel : juste (images) | 91,6 % (76/83) | **92,8 % (77/83)** | 92,2 % (71/77) | **94,8 % (73/77)** |
+| Vérité pixel : précision du ballon rendu | 91,6 % | **95,1 %** | 92,2 % | **94,8 %** |
+| Audit C1 : justes / **faux** / manqués | 40 / **24** / 2 | 39 / **14** / 5 | — | — |
+| Images avec ballon | 96,5 % | 92,2 % | 100 % | 94,8 % |
+| Joueurs, équipes, IDF1 | inchangés | inchangés | inchangés | inchangés |
+| Temps après détection (cache), énergie | 78 s, 3,3 Wh | 81 s, 3,2 Wh | 84 s, 3,6 Wh | 89 s, 3,4 Wh |
+
+Temps sur GPU, C1 et C2 lancés en parallèle avec des réglages hors ligne sur la même machine :
+ils ne se comparent qu'à quelques secondes près. Le seuil bas ajoute ~20 candidats par image
+(C1) et ~40 (C2) ; la détection elle-même ne change pas de coût.
+
+**Essayé, non retenu** (rejoué hors ligne, vérité pixel C1 + C2 et audit C1) :
+
+- Zones fixes sur tout le clip (case de 6 à 10 px vue sur 100 à 750 images, avec ou sans
+  garde par la confiance) contre le logo peint : quelques faux en moins sur C1, mais le vrai
+  ballon repasse aux mêmes endroits (corner, six mètres) : C2 87-94 %, audit 33 justes au
+  lieu de 39. Code retiré.
+- Contraste du candidat (pic de luminance contre le gazon) : ballon et faux positifs ont les
+  mêmes valeurs ; le candidat choisi à tort en 168 n'est pas une ombre.
+- Score minimal 0,8 à 5, 5 à 40 chaînes par fenêtre, fenêtres de 125 ou 500 images, trou
+  de 10 ou 15 images dans la trajectoire, ponts de 15 ou 40 images, immobiles sur ±30 / ±75 /
+  ±100 images : égal ou moins bien. Sans retrait des immobiles : C1 86,8 %.
+- Trajectoire gardée seulement si l'un de ses candidats dépasse 0,15 à 0,5 (« ancre ») :
+  aucun faux en moins (les fausses trajectoires restantes ont des candidats à 0,65),
+  des manqués en plus au-delà de 0,4. Code retiré.
+
+**Ce qui reste.** Sur l'audit C1, les 14 faux sont surtout pendant un arrêt de jeu (images
+3200-3760) : le ballon est hors du champ ou tenu, la trajectoire accroche les lettres du logo
+peint ou un joueur. Le ballon d'un dégagement haut (image 168) et deux centres en l'air (5546,
+5553) restent faux : un autre candidat, régulier, gagne. Un détecteur qui voit le ballon en
+l'air (jeu d'entraînement avec plus de ballons aériens) ou un état « ballon hors jeu »
+seraient les prochaines pistes. Essayé à 13 h 52 (gpu1 injoignable de 13 h 17 à 13 h 50) :
+écarter une trajectoire immobile (étendue 4 à 15 px) qui ne se relie à aucune autre à
+moins de 12 à 50 images : aucun changement, les faux sur le logo ne viennent pas de
+trajectoires immobiles. Code retiré.
+
+Rendus : `donnees/rendus/c1_ballon-ponts_20261217.mp4` (copié) et
+`c2_ballon-ponts_20261217.mp4` (encore sur gpu1 seulement).
