@@ -15,6 +15,7 @@ Toutes les boîtes sont au format du pipeline : x, y (coin haut gauche), largeur
 confiance, en pixels.
 """
 
+import cv2
 import numpy as np
 
 # Réglages par défaut de la trajectoire (repris de l'essai du 06/12, vidéo à 60 im/s).
@@ -298,3 +299,99 @@ def trajectoire_ballon(images, candidats, reglages=None):
                     resultat[image] = (boite, True)
         actif[chaine[0][0] : chaine[-1][0] + 1] = False
     return resultat
+
+
+def trajectoire_par_fenetres(images, candidats, reglages=None, fenetre=250):
+    """`trajectoire_ballon` sur des fenêtres successives de `fenetre` images.
+
+    Sur un long extrait, le nombre de trajectoires gardées (`chaines_max`) s'applique alors
+    à chaque fenêtre (10 s à 25 im/s) et non à tout l'extrait.
+
+    Returns
+    -------
+    dict
+        Comme `trajectoire_ballon`.
+    """
+    resultat = {}
+    for debut in range(0, len(images), fenetre):
+        fin = debut + fenetre
+        resultat.update(trajectoire_ballon(images[debut:fin], candidats[debut:fin], reglages))
+    return resultat
+
+
+def combler_avec_joueurs(images, trajectoire, joueurs, trou_max=50, rayon_px=40.0):
+    """Comble les trous de la trajectoire : ballon caché = au pied du joueur le plus proche.
+
+    Entre deux positions connues séparées d'au plus `trou_max` images, on interpole en ligne
+    droite. Si les pieds d'un joueur sont à moins de `rayon_px` du point interpolé, le ballon
+    est placé à ses pieds (il est caché par le joueur ou collé à son pied).
+
+    Parameters
+    ----------
+    images : list of int
+        Numéro de chaque image, dans l'ordre.
+    trajectoire : dict
+        {numéro: (boîte (5,), interpolé)}, sortie de `trajectoire_ballon`.
+    joueurs : list of np.ndarray
+        Boîtes (n_t, ≥4) des joueurs de chaque image : x, y, largeur, hauteur.
+    trou_max : int, optional
+    rayon_px : float, optional
+
+    Returns
+    -------
+    dict
+        La trajectoire complétée ; les images ajoutées sont marquées interpolées.
+    """
+    resultat = dict(trajectoire)
+    connues = [k for k, n in enumerate(images) if n in trajectoire]
+    for a, b in zip(connues[:-1], connues[1:], strict=True):
+        if b - a < 2 or images[b] - images[a] > trou_max:
+            continue
+        boite_a = np.asarray(trajectoire[images[a]][0], dtype=np.float32)
+        boite_b = np.asarray(trajectoire[images[b]][0], dtype=np.float32)
+        for k in range(a + 1, b):
+            alpha = (images[k] - images[a]) / (images[b] - images[a])
+            boite = boite_a.copy()
+            boite[:4] = boite_a[:4] + alpha * (boite_b[:4] - boite_a[:4])
+            boite[4] = 0.0
+            boites = np.asarray(joueurs[k], dtype=np.float32)
+            if len(boites):
+                pieds_x = boites[:, 0] + boites[:, 2] / 2
+                pieds_y = boites[:, 1] + boites[:, 3]
+                centre = boite[:2] + boite[2:4] / 2
+                ecarts = np.hypot(pieds_x - centre[0], pieds_y - centre[1])
+                j = int(np.argmin(ecarts))
+                if ecarts[j] < rayon_px:
+                    boite[0] = pieds_x[j] - boite[2] / 2
+                    boite[1] = pieds_y[j] - boite[3]
+            resultat[images[k]] = (boite, True)
+    return resultat
+
+
+def pretraiter(image, methode=None):
+    """Prétraitement de l'image avant la détection du ballon.
+
+    Parameters
+    ----------
+    image : np.ndarray
+        Image BGR (h, w, 3).
+    methode : str or None
+        None : rien. "clahe" : contraste local (CLAHE sur la luminance). "nettete" : masque
+        flou (le ballon, petit et flou au loin, ressort mieux). "clahe+nettete" : les deux.
+
+    Returns
+    -------
+    np.ndarray
+        Image BGR de même taille.
+    """
+    if not methode:
+        return image
+    if "clahe" in methode:
+        lab = cv2.cvtColor(image, cv2.COLOR_BGR2LAB)
+        clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(16, 16))
+        lab[:, :, 0] = clahe.apply(lab[:, :, 0])
+        image = cv2.cvtColor(lab, cv2.COLOR_LAB2BGR)
+    if "nettete" in methode:
+        flou = cv2.GaussianBlur(image, (0, 0), 2.0)
+        image = cv2.addWeighted(image, 1.6, flou, -0.6, 0)
+    return image

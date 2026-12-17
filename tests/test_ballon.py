@@ -72,3 +72,46 @@ def test_images_sans_candidat():
     assert len(gardes[0]) == 0 and len(immobiles[0]) == 0
     resultat = trajectoire_ballon([0, 1, 2, 3], gardes, {"v_max_px": 40.0})
     assert sorted(resultat) == [1, 2, 3] and resultat[2][1]
+
+
+def test_combler_avec_joueurs_place_le_ballon_au_pied_du_joueur_proche():
+    from vision.modules.ballon.ballon import combler_avec_joueurs
+
+    images = list(range(10, 15))
+    trajectoire = {
+        10: (np.array([100, 100, 10, 10, 0.9], np.float32), False),
+        14: (np.array([140, 100, 10, 10, 0.8], np.float32), False),
+    }
+    joueur = np.array([[110, 50, 20, 60, 7, 0.9, 0]], np.float32)  # pieds en (120, 110)
+    vide = np.zeros((0, 7), np.float32)
+    joueurs = [vide, vide, joueur, vide, vide]
+    resultat = combler_avec_joueurs(images, trajectoire, joueurs, trou_max=10, rayon_px=20)
+    assert sorted(resultat) == images
+    boite, interpole = resultat[12]
+    assert interpole and boite[4] == 0
+    np.testing.assert_allclose(boite[:2], [115, 100])  # pieds du joueur, ballon de 10 px
+    np.testing.assert_allclose(resultat[11][0][:2], [110, 100])  # ligne droite
+    # Trou trop long : rien n'est ajouté
+    assert len(combler_avec_joueurs(images, trajectoire, joueurs, trou_max=3)) == 2
+
+
+def test_trajectoire_par_fenetres_couvre_tout_l_extrait():
+    from vision.modules.ballon.ballon import trajectoire_par_fenetres
+
+    images = list(range(40))
+    candidats = [np.array([[10 + 2 * k, 50, 8, 8, 0.9]], np.float32) for k in images]
+    resultat = trajectoire_par_fenetres(images, candidats, {"chaines_max": 1}, fenetre=10)
+    assert sorted(resultat) == images
+
+
+def test_pretraiter_garde_la_taille_et_rehausse_le_contraste():
+    from vision.modules.ballon.ballon import pretraiter
+
+    image = np.full((64, 64, 3), 100, np.uint8)
+    image[30:34, 30:34] = 120  # petit objet peu contrasté
+    assert pretraiter(image) is image
+    for methode in ("clahe", "nettete", "clahe+nettete"):
+        sortie = pretraiter(image, methode)
+        assert sortie.shape == image.shape and sortie.dtype == np.uint8
+    nette = pretraiter(image, "nettete").astype(int)
+    assert nette[32, 32, 0] - nette[10, 10, 0] > 20

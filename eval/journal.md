@@ -658,3 +658,186 @@ Lecture :
   gaussien de 3 px : plafond lissé V4 8,7 % -> 1,5 %, V1 inchangé (0,3 %), erreur de position
   inchangée sur les deux matchs (V4 1,79 -> 1,81 m, V1 1,08 -> 1,10 m). Correctif à décider
   (il touche le module terrain et change un peu tous les résultats en mètres).
+
+## 16/12 — SCRUM-203 : étiquettes ballon automatiques (branche feature/SCRUM-203-ballon-yolo-gpu)
+
+Idée (décision 5 du 19/11) : boîtes ballon en pixels aux images d'événements, à partir de la
+position en mètres (`ball/*.npz`), pour affiner YOLO11n sur la seule classe ballon en tuiles
+de 640 px à pleine résolution. Scripts : `entrainement/etiquettes_ballon.py` (V1 et V2 exclues,
+validation = 20 % de fin de mi-temps), `entrainer_ballon.py`, `mesurer_ballon.py` (taux à
+1 et 2 m sur la validation, V1 et V2). Vidéo de la 1re mi-temps (3,3 Go, 4096 x 1080, 67 625
+images) sur `D:` et sur srv-gei-gpu2 (Quadro P4000 8 Go x 4, venv `~/venvs/kinetix`, tests verts).
+
+Contrôle visuel sur les 62 événements du clip (hors V1 et V2), avant tout entraînement :
+
+| Méthode | Résultat |
+|---|---|
+| Position du ballon projetée par la table inverse | le ballon est souvent à 15–40 px du point (1–2 m), environ 1 image sur 4 tombe dessus |
+| Recalage par Roboflow (classe ball, recadrage 320 px autour du point) | ballon trouvé sur 18 % des images seulement |
+| Correction par le joueur le plus proche (boîte GSR en pixels contre sa projection) | décalage corrigé de 11 px en médiane, mais le ballon reste à côté : le joueur le plus proche est à 1,05 m du ballon en médiane (2,2 m pour 10 % des images) |
+
+Lecture : le ballon de SoccerTrack v2 est une reconstruction placée près du joueur qui fait
+l'action, pas une mesure au pixel. Pour un ballon de 10 px, ces étiquettes apprendraient au
+modèle à viser les pieds des joueurs. **Pas d'entraînement sur ces étiquettes.** Il faut des
+boîtes posées à la main (SCRUM-202), au moins pour le jeu de validation.
+Captures : `eval/captures/ballon_etiquettes_clip.jpg`, `ballon_etiquettes_corrigees.jpg`.
+
+## 16/12 — SCRUM-203 : ballon, soccana mesuré et détecteur dédié (en cours)
+
+Branche `feature/SCRUM-203-ballon-yolo-gpu`, repartie de `feature/SCRUM-186-ballon-soccana`
+(Thibault, faite sur `main` : joueurs inchangés, ballon soccana avec `--ballon soccana`).
+srv-gei-gpu2 (Quadro P4000), essais en parallèle : temps et énergie indicatifs seulement.
+Nouveaux extraits C1 et C2 = clips MOT entiers (4 min) de 128057 et 132831, pour mesurer le
+ballon sur 77 et 106 événements au lieu de 13 (V1) et 2 (V2). Nouvelle colonne `ballon_taux_2m` :
+la vérité ballon est placée à ~1 m du joueur qui fait l'action.
+
+| Clip | Méthode ballon | < 1 m | < 2 m | Images avec ballon |
+|---|---|---|---|---|
+| C1 (128057) | COCO yolo11n 2560 (baseline) | 2,6 % | 6,5 % | 20 % |
+| C1 | soccana, tuiles 1280 | 5,2 % | 11,7 % | 23 % |
+| C1 | soccana, tuiles 640 agrandies x2 | **9,1 %** | **23,4 %** | 29 % |
+| C2 (132831) | COCO yolo11n 2560 | 0 % | 2,8 % | 7 % |
+| C2 | soccana, tuiles 1280 | 0,9 % | 5,7 % | 37 % |
+
+Joueurs identiques dans tous les essais (le détecteur des joueurs ne change pas). Aux
+événements de C1, soccana tuiles 1280 ne donne un ballon que sur 28 images sur 77, à 3,2 m de
+la vérité en médiane : le détecteur rate souvent le ballon. **Agrandir les tuiles x2 double le
+taux** (idée de Yahya) : `run.py --ballon-tuile 640` (tuiles de 640 passées au modèle en 1280,
+`ballon.<methode>.tuiles.imgsz`).
+
+Détecteur dédié (`--ballon kinetix`, poids dans `donnees/modeles/ballon_kinetix/`) :
+- Jeux externes CC BY 4.0 : box2boxcam (matchs amateurs filmés du bord du terrain, ballon
+  ~12 px, 2 361 images annotées à la main) et Roboflow `football-ball-detection` (vue TV,
+  1 237 images). `trackbench/soccertrack_v2` n'a que les joueurs. Téléchargés sous
+  `donnees/externes/` (hors Git).
+- `entrainement/jeu_ballon.py` : tuiles de 320 px autour du ballon (+ tuiles vides),
+  entraînées en 640 (agrandies x2). 2 490 + 402 tuiles avec ballon (train + val).
+- Entraînement YOLO11n et YOLO11s lancé (40 époques, arrêt anticipé à 10).
+- `entrainement/pseudo_etiquettes.py` : étiquettes sur nos vidéos, justes au pixel, pour un
+  2e tour. Aux événements de la mi-temps complète hors du clip MOT, on garde le candidat du
+  détecteur à moins de 2,5 m du ballon GSR, puis on le suit sur ±3 images.
+
+Suite du 16/12, après-midi :
+- **Piège Ultralytics** : avec `single_cls`, la classe unique est renommée `item`, et le filtre
+  par nom « ball » ne gardait rien (0 candidat). Corrigé avec `joueurs.ids_ballon` : un modèle à
+  une seule classe est un détecteur de ballon.
+- **Mesure rapide** (`entrainement/mesurer_ballon.py`) : seules les images d'événements des
+  clips passent dans le détecteur, sans le pipeline (5 min au lieu de 40). `taux_2m` = le
+  candidat le plus confiant est à moins de 2 m ; `rappel_2m` = au moins un candidat l'est
+  (plafond de la trajectoire). srv-gei-gpu2, tuiles par lots de 16.
+
+| Détecteur (tuile -> taille modèle) | 128057 taux_2m | rappel_2m | 132831 taux_2m | rappel_2m |
+|---|---|---|---|---|
+| soccana 640 -> 1280 | 19,5 % | 20,8 % | 8,5 % | 8,5 % |
+| kinetix v1 YOLO11n 320 -> 640 | 23,4 % | 31,2 % | 9,4 % | 13,2 % |
+| kinetix v1 YOLO11s 320 -> 640 | 20,8 % | 27,3 % | 4,7 % | 10,4 % |
+| kinetix v1 n, tuile 214 -> 640 (x3) | 16,9 % | 24,7 % | 4,7 % | 5,7 % |
+| v1 n + CLAHE | 7,8 % | 10,4 % | 5,7 % | 10,4 % |
+| v1 n + netteté | 16,9 % | 23,4 % | 3,8 % | 12,3 % |
+| v1 n + CLAHE + netteté | 0 % | 3,9 % | 0,9 % | 7,6 % |
+
+  YOLO11n suffit (le s n'apporte rien et coûte 2 fois plus) ; x2 vaut mieux que x3 ; **les
+  prétraitements font baisser la détection** (le modèle a appris sur des images brutes) : on
+  n'en met pas à l'inférence.
+- **La vérité ballon est bruitée.** Planche des 77 événements de C1
+  (`eval/captures/ballon_planche_verite_128057.jpg`) : le détecteur trouve souvent le vrai
+  ballon, mais la croix GSR tombe à côté (souvent sous le joueur, vers la caméra), ou le
+  ballon est caché par le joueur au moment de l'action. Pas de décalage dans le temps (meilleur
+  à 0 image, essais de −15 à +15) ni de biais (médiane détecté − GSR = (−0,4 ; +0,4) m),
+  mais ±1,6 m de dispersion en y. Le taux « à moins de 1 m » est donc hors d'atteinte avec
+  cette vérité ; on regarde surtout « à moins de 2 m ».
+- Trajectoire : `chaines_max` = 20 sur tout l'extrait convenait à 30 s, pas à un clip de 4 min.
+  Ajout de `ballon.fenetre_images` (250 images par fenêtre) et de `ballon.repli_joueur` :
+  trous de moins de 2 s comblés en ligne droite, et le ballon caché est mis aux pieds du joueur
+  le plus proche (< 40 px). `run.py --ballon-simple` revient à l'ancien comportement.
+
+Détecteur v2 (16/12, soir) :
+- Pseudo-étiquettes (`entrainement/pseudo_etiquettes.py`, détecteur v1) sur les mi-temps
+  complètes hors clip MOT : 123 événements sur 861 gardés pour 128057 (391 tuiles avec ballon),
+  169 sur 1 138 pour 132831 (894 tuiles).
+- Négatifs durs (`entrainement/negatifs_durs.py`) : une image sur 25 hors clip, détection
+  confiante à plus de 8 m du ballon GSR = tuile sans ballon. 4 798 + 4 799 tuiles : lettres
+  peintes sur le gazon, plaques sur la piste, arbres, tribunes. Sur 128057, des ballons de
+  réserve posés hors du terrain y tombaient aussi : on y écarte les tuiles où le détecteur v1
+  voit un ballon à 0,5 ou plus (garde 2 140 tuiles). Captures
+  `eval/captures/ballon_negatifs_durs.jpg`, `durs_gardes.jpg`, `durs_rejetes.jpg`.
+- Jeu v2 = externes + pseudo-étiquettes (comptées deux fois) + négatifs durs, 15 437 tuiles.
+  v2a : affiné depuis v1 ; v2b : depuis YOLO11n COCO. ~5 min par époque (P4000).
+
+| Détecteur | 128057 taux_2m | rappel_2m | rappel_3m | 132831 taux_2m | rappel_2m | rappel_3m |
+|---|---|---|---|---|---|---|
+| v1 n | 23,4 % | 31,2 % | 40,3 % | 9,4 % | 13,2 % | 28,3 % |
+| v2a époque 4 | 24,7 % | **44,2 %** | **55,8 %** | 6,6 % | 14,2 % | 33,0 % |
+| v2b époque 4 | 24,7 % | 35,1 % | 49,4 % | 10,4 % | 14,2 % | 29,3 % |
+| v2a époque 8 | 24,7 % | 36,4 % | 44,2 % | 11,3 % | 14,2 % | 30,2 % |
+| v2b époque 8 | 23,4 % | 33,8 % | 42,9 % | 9,4 % | 17,9 % | 34,0 % |
+
+  Les écarts entre époques sont de quelques événements : du bruit à cette taille d'échantillon.
+
+Bilan du 16/12 (pipeline complet, srv-gei-gpu2, joueurs inchangés) :
+
+| Clip | Ballon | < 1 m | < 2 m | Images avec ballon |
+|---|---|---|---|---|
+| C1 | COCO yolo11n (baseline) | 2,6 % | 6,5 % | 20 % |
+| C1 | soccana (SCRUM-186) | 5,2 % | 11,7 % | 23 % |
+| C1 | soccana, tuiles x2 | 9,1 % | 23,4 % | 29 % |
+| C1 | kinetix v1 + trajectoire d'origine | 10,4 % | 24,7 % | 39 % |
+| C1 | kinetix v1 + fenêtres + repli 2 s | 11,7 % | 29,9 % | 65 % |
+| C1 | **kinetix v2a (époque 4) + fenêtres + repli 2 s** | **11,7 %** | **32,5 %** | **86 %** |
+| C1 | kinetix v2a, repli 1 s (retenu) | 11,7 % | 31,2 % | 84 % |
+| C2 | COCO yolo11n | 0 % | 2,8 % | 7 % |
+| C2 | soccana | 0,9 % | 5,7 % | 37 % |
+| C2 | **kinetix v2a (époque 4) + repli 2 s** | **4,7 %** | **14,2 %** | 97 % |
+
+Audit à l'œil de 40 images de C1 tirées au hasard parmi celles où un ballon est donné
+(`eval/captures/ballon_audit_c1.jpg`, v2a, repli 2 s) : ballon détecté juste 24 fois sur 27
+(erreurs : chaussure jaune, filet de ballons au bord du terrain, ballon de réserve près du
+banc) ; ballon interpolé juste 3 à 5 fois sur 13 (ballon en l'air, changement de direction).
+D'où le repli ramené à 1 s. La mesure GSR sous-estime la qualité réelle (vérité à ±1-2 m,
+ballon souvent caché au moment de l'événement) ; l'objectif « ≥ 50 % à moins de 1 m » n'est pas
+mesurable avec cette vérité : à revoir avec l'équipe (par exemple 2 m, ou audit à l'œil).
+Captures : `ballon_v2_c1.jpg` (3 images, joueurs et ballon).
+Temps : ~1 h par clip de 4 min en partageant le GPU (non mesuré seul) ; un réglage de
+trajectoire depuis le cache des détections prend ~4 min.
+
+## 16/12, soir — SCRUM-203, tour 3 : auto-apprentissage sur les trajectoires
+
+Fin de v2 (mesure rapide aux événements) : v2a époque 27 = 27,3 % / 32,5 % (taux / rappel à
+2 m) sur 128057, 13,2 % / 15,1 % sur 132831 ; v2b époque 27 = 26,0 % / 31,2 % et 15,1 % /
+15,1 %. Le plafond (rappel) ne monte plus, le choix du bon candidat s'améliore un peu. On
+garde v2a époque 27 pour le tour 3. v2 fait beaucoup moins de fausses détections : 235
+négatifs durs sur 128057 (une image sur 50), contre ~2 400 avec v1 au même rythme.
+
+Les pseudo-étiquettes aux événements ne couvrent que 15 % des événements.
+`entrainement/etiquettes_trajectoire.py` étiquette toute la mi-temps (hors clip MOT) : fenêtres
+de 2 s, candidats hors terrain et immobiles retirés, trajectoires (`ballon.trajectoire_ballon`),
+et seules les détections d'une trajectoire d'au moins 8 détections et de confiance moyenne
+≥ 0,5 deviennent des étiquettes. Un faux ballon ne bouge pas comme le ballon. 1er essai sur
+128057 (une fenêtre toutes les 20 s) : 235 tuiles, ~29 justes sur 30 à l'œil
+(`eval/captures/ballon_etiquettes_trajectoire.jpg`), y compris des ballons en l'air et au
+pied. Relancé plus large (une fenêtre toutes les 5 s, confiance moyenne ≥ 0,4) sur les deux
+matchs.
+
+Incident : la mi-temps 132831 sur le serveur avait été tronquée (1,2 Go au lieu de 6,8) par un
+ancien envoi interrompu, après les passes du tour 2 (qui avaient lu le fichier entier). Renvoyée.
+
+Tour 3, résultats (17/12, nuit) : jeu v3 = 19 446 tuiles (externes 3 973, événements 1 914,
+trajectoires 5 213, négatifs durs v1 7 636, négatifs durs v2 355 x2). v3 affiné depuis v2a
+époque 27 ; arrêt anticipé à l'époque 7 (la validation externe n'est pas notre domaine, ce
+critère ne vaut pas ici). Variante YOLO11s depuis COCO coupée à l'époque 8 (perte du dossier
+personnel du serveur : clé SSH refusée jusqu'à une connexion par mot de passe).
+
+| Détecteur | 128057 taux_2m | rappel_2m | rappel_3m | 132831 taux_2m | rappel_2m | rappel_3m |
+|---|---|---|---|---|---|---|
+| v2a époque 27 | 27,3 % | 32,5 % | — | 13,2 % | 15,1 % | 31,1 % |
+| v3 époque 1 | 26,0 % | 33,8 % | 45,5 % | 11,3 % | 15,1 % | 31,1 % |
+| **v3 époque 3 (retenu)** | **27,3 %** | **33,8 %** | 42,9 % | **13,2 %** | **17,9 %** | **37,7 %** |
+| v3 époque 6 | 26,0 % | 35,1 % | 48,1 % | 13,2 % | 17,0 % | 36,8 % |
+| v3s époque 6 (YOLO11s) | 27,3 % | 37,7 % | 50,6 % | 10,4 % | 16,0 % | 36,8 % |
+
+Lecture : à partir de v2, la mesure contre la vérité GSR ne bouge plus que de quelques
+événements. Elle est saturée par la vérité elle-même (±1-2 m) et par le ballon caché au
+moment de l'action. Pour mesurer les progrès du détecteur, il faut une autre vérité : par
+exemple quelques centaines d'images annotées à la main au pixel sur C1/C2 (à proposer à
+l'équipe). Poids retenus (v3 époque 3) copiés dans `donnees/modeles/ballon_kinetix/best.pt`
+(hors Git) sur le serveur et sur ce PC.
