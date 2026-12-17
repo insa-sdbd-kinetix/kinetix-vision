@@ -102,3 +102,18 @@ def test_ids_ballon_accepte_un_modele_a_une_classe():
     assert ids_ballon({0: "Player", 1: "Ball"}) == [1]
     assert ids_ballon({0: "item"}) == [0]
     assert ids_ballon({0: "person", 1: "car"}) == []
+
+
+def test_detecter_tuiles_saute_les_tuiles_hors_masque():
+    class Compteur(FauxModele):
+        vues = 0
+
+        def predict(self, image, **kwargs):
+            Compteur.vues += len(image)
+            return FauxModele.predict(self, image, **kwargs)
+
+    image = np.zeros((100, 200, 3), np.uint8)
+    masque = np.zeros((100, 200), bool)
+    masque[10, 150] = True
+    detecter_tuiles(Compteur(), image, taille=100, recouvrement=0.0, conf=0.1, masque=masque)
+    assert Compteur.vues == 1

@@ -26,6 +26,7 @@ import yaml
 from vision.modules.ballon.ballon import (
     choisir_ballon,
     combler_avec_joueurs,
+    empiler_temps,
     retirer_immobiles,
     sur_un_joueur,
     trajectoire_ballon,
@@ -145,7 +146,7 @@ def charger_table(cfg):
     return table
 
 
-def filtre_terrain(boites, table, cfg):
+def filtre_terrain(boites, table, cfg, marge_m=None):
     """Garde les boîtes dont les pieds sont sur le terrain (à la marge de la config près).
 
     Parameters
@@ -156,6 +157,8 @@ def filtre_terrain(boites, table, cfg):
         Table pixel -> mètres.
     cfg : dict
         Configuration du sport.
+    marge_m : float, optional
+        Marge en mètres ; par défaut `filtre_hors_terrain.marge_m`.
 
     Returns
     -------
@@ -167,7 +170,7 @@ def filtre_terrain(boites, table, cfg):
         positions,
         cfg["terrain"]["longueur_m"],
         cfg["terrain"]["largeur_m"],
-        cfg["filtre_hors_terrain"]["marge_m"],
+        cfg["filtre_hors_terrain"]["marge_m"] if marge_m is None else marge_m,
     )
 
 
@@ -343,7 +346,81 @@ def charger_detecteur_ballon(cfg):
     return modele, {"ballons": ids}
 
 
-def detecter_ballons(modele, classes, image, cfg):
+def filtre_joueur_ballon(cfg):
+    """Réglages de `sur_un_joueur` : ceux du détecteur choisi, sinon ceux de `ballon`."""
+    methode = methode_ballon(cfg)
+    commun = cfg["ballon"].get("filtre_joueur", {})
+    return cfg["ballon"].get(methode, {}).get("filtre_joueur", commun)
+
+
+def ecart_temporel(cfg):
+    """Écart en images entre les canaux du détecteur de ballon temporel (0 = pas temporel)."""
+    if methode_ballon(cfg) == "coco":
+        return 0
+    return int(cfg["ballon"][methode_ballon(cfg)].get("temporel", 0))
+
+
+def lire_images(video, debut, fin, ecart=0):
+    """Lit les images de l'extrait, avec celles `ecart` images avant et après.
+
+    Un détecteur temporel (voir `ballon.empiler_temps`) voit l'image d'avant et celle
+    d'après : on lit donc `ecart` images d'avance. Au bord de l'extrait, l'image voisine
+    manquante est remplacée par l'image elle-même.
+
+    Parameters
+    ----------
+    video : cv2.VideoCapture
+        Vidéo déjà placée sur l'image `debut`.
+    debut, fin : int
+        Images [debut, fin).
+    ecart : int, optional
+
+    Yields
+    ------
+    numero : int
+    image, avant, apres : np.ndarray
+    """
+    tampon = {}
+    lue = debut
+    for numero in range(debut, fin):
+        while lue <= min(numero + ecart, fin - 1):
+            ok, image = video.read()
+            if not ok:
+                break
+            tampon[lue] = image
+            lue += 1
+        if numero not in tampon:
+            return
+        image = tampon[numero]
+        yield numero, image, tampon.get(numero - ecart, image), tampon.get(numero + ecart, image)
+        tampon.pop(numero - ecart, None)
+
+
+def masque_terrain(table, cfg, marge_m):
+    """Pixels de l'image qui tombent sur le terrain, à `marge_m` mètres près.
+
+    Parameters
+    ----------
+    table : np.ndarray
+        Table (h, w, 2) pixel -> mètres.
+    cfg : dict
+        Configuration du sport.
+    marge_m : float
+        Marge autour des lignes, en mètres.
+
+    Returns
+    -------
+    np.ndarray
+        Booléens (h, w).
+    """
+    hauteur, largeur = table.shape[:2]
+    garde = dans_terrain(
+        table.reshape(-1, 2), cfg["terrain"]["longueur_m"], cfg["terrain"]["largeur_m"], marge_m
+    )
+    return garde.reshape(hauteur, largeur)
+
+
+def detecter_ballons(modele, classes, image, cfg, voisins=None, masque=None):
     """Candidats ballon du détecteur dédié, sur des tuiles ou sur l'image entière.
 
     Parameters
@@ -356,6 +433,10 @@ def detecter_ballons(modele, classes, image, cfg):
         Image BGR (h, w, 3).
     cfg : dict
         Configuration du sport (section `ballon`).
+    voisins : tuple or None, optional
+        (image d'avant, image d'après), pour un détecteur temporel (`temporel` > 0).
+    masque : np.ndarray or None, optional
+        Zone utile (h, w), voir `masque_terrain` : les tuiles hors du terrain sont sautées.
 
     Returns
     -------
@@ -363,6 +444,8 @@ def detecter_ballons(modele, classes, image, cfg):
         Candidats (m, 5) : x, y, largeur, hauteur, confiance.
     """
     reglages = cfg["ballon"][methode_ballon(cfg)]
+    if reglages.get("temporel") and voisins is not None:
+        image = empiler_temps(voisins[0], image, voisins[1])
     tuiles = reglages.get("tuiles")
     if tuiles:
         detections = detecter_tuiles(
@@ -374,6 +457,8 @@ def detecter_ballons(modele, classes, image, cfg):
             classes=classes,
             # imgsz > taille : la tuile est agrandie, le ballon paraît plus gros au modèle
             imgsz=tuiles.get("imgsz"),
+            masque=masque,
+            precision=reglages.get("precision"),
         )
     else:
         detections = detecter(modele, image, reglages["imgsz"], reglages["conf"], classes=classes)
@@ -459,11 +544,18 @@ def une_passe(args, cfg, modele, table, images_a_capturer, cache=None, detecteur
     video = cv2.VideoCapture(args.video)
     fps = video.get(cv2.CAP_PROP_FPS) or 25.0
     video.set(cv2.CAP_PROP_POS_FRAMES, args.debut)
-    for numero in range(args.debut, args.fin):
+    lecteur = lire_images(video, args.debut, args.fin, ecart_temporel(cfg))
+    masque = None
+    if detecteur_ballon is not None:
+        # Tuiles ballon sautées hors du terrain : moins de calcul, mêmes candidats après le
+        # filtre hors terrain (marge plus large que celle du filtre).
+        masque = masque_terrain(table, cfg, cfg["ballon"].get("marge_tuiles_m", 5.0))
+    while True:
         t0 = time.perf_counter()
-        ok, image = video.read()
-        if not ok:
+        suivant = next(lecteur, None)
+        if suivant is None:
             break
+        numero, image, avant, apres = suivant
 
         t1 = time.perf_counter()
         if cache is not None and numero in cache:
@@ -476,7 +568,9 @@ def une_passe(args, cfg, modele, table, images_a_capturer, cache=None, detecteur
         else:
             detections = detecter(modele, image, args.imgsz, cfg["detection"]["conf"])
         if detecteur_ballon is not None and not (cache is not None and numero in cache):
-            detections["ballons"] = detecter_ballons(*detecteur_ballon, image, cfg)
+            detections["ballons"] = detecter_ballons(
+                *detecteur_ballon, image, cfg, voisins=(avant, apres), masque=masque
+            )
         if cache is not None:
             cache[numero] = detections
 
@@ -494,13 +588,14 @@ def une_passe(args, cfg, modele, table, images_a_capturer, cache=None, detecteur
         # Même filtre hors terrain pour le ballon : sinon un ballon posé au bord de la touche,
         # immobile et bien visible, gagne sur toutes les images (vu sur V1 le 19/11).
         ballons = detections["ballons"]
-        ballons = ballons[filtre_terrain(ballons, table, cfg)]
+        ballons = ballons[filtre_terrain(ballons, table, cfg, cfg["ballon"].get("marge_m"))]
         if methode_ballon(cfg) == "coco":
             ballon = choisir_ballon(ballons)
         else:
             # Le ballon est choisi après la boucle, sur la trajectoire de tout l'extrait.
-            # Ici on retire seulement les candidats posés sur le haut d'un joueur.
-            filtre_joueur = cfg["ballon"].get("filtre_joueur", {})
+            # Ici on retire seulement les candidats posés sur le haut d'un joueur (réglage du
+            # détecteur s'il en a un, sinon le réglage commun).
+            filtre_joueur = filtre_joueur_ballon(cfg)
             ballons = ballons[~sur_un_joueur(ballons, personnes[garde], **filtre_joueur)]
             ballon = None
 
@@ -536,7 +631,9 @@ def une_passe(args, cfg, modele, table, images_a_capturer, cache=None, detecteur
     nom_couleur_arbitre = cfg["equipes"].get("arbitre")
     ids = np.concatenate([im["pistes"][:, 4] for im in images]).astype(int)
     couleurs = np.concatenate([im["couleurs"] for im in images])
-    etiquettes = separer_equipes(couleurs, k=2)
+    # Poids de la luminance (L) dans le k-means : < 1 = moins sensible à l'ombre.
+    poids_l = cfg["equipes"].get("poids_luminance", 1.0)
+    etiquettes = separer_equipes(couleurs * np.array([poids_l, 1.0, 1.0], np.float32), k=2)
     if nom_couleur_arbitre:
         couleur_arbitre = couleur_lab(nom_couleur_arbitre)
     else:

@@ -115,3 +115,16 @@ def test_pretraiter_garde_la_taille_et_rehausse_le_contraste():
         assert sortie.shape == image.shape and sortie.dtype == np.uint8
     nette = pretraiter(image, "nettete").astype(int)
     assert nette[32, 32, 0] - nette[10, 10, 0] > 20
+
+
+def test_empiler_temps_canaux():
+    """Les 3 canaux sont les niveaux de gris d'avant, de l'image et d'après."""
+    from vision.modules.ballon.ballon import empiler_temps
+
+    avant = np.full((4, 5, 3), 10, np.uint8)
+    image = np.full((4, 5, 3), 20, np.uint8)
+    apres = np.full((4, 5), 30, np.uint8)  # déjà en niveaux de gris
+    pile = empiler_temps(avant, image, apres)
+    assert pile.shape == (4, 5, 3)
+    assert pile.dtype == np.uint8
+    assert list(pile[0, 0]) == [10, 20, 30]

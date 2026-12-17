@@ -1,0 +1,72 @@
+{
+  "date": "2026-12-17T01:25:12",
+  "gpu": "NVIDIA RTX A4500",
+  "conf": 0.05,
+  "132831": {
+    "v2": {
+      "n_images": 33,
+      "taux_1m": 0.8182,
+      "taux_2m": 0.8182,
+      "rappel_1m": 0.8485,
+      "rappel_2m": 0.8485,
+      "rappel_3m": 0.8485,
+      "candidats_median": 2.0,
+      "temps_par_image_s": 0.238,
+      "chemin": "donnees/modeles/essais/v2a_e27.pt",
+      "tuile": "320",
+      "imgsz": "640"
+    },
+    "v3": {
+      "n_images": 33,
+      "taux_1m": 0.9091,
+      "taux_2m": 0.9091,
+      "rappel_1m": 0.9697,
+      "rappel_2m": 0.9697,
+      "rappel_3m": 0.9697,
+      "candidats_median": 7.0,
+      "temps_par_image_s": 0.201,
+      "chemin": "donnees/modeles/essais/v3_e3.pt",
+      "tuile": "320",
+      "imgsz": "640"
+    },
+    "v3_640": {
+      "n_images": 33,
+      "taux_1m": 0.7879,
+      "taux_2m": 0.7879,
+      "rappel_1m": 0.9394,
+      "rappel_2m": 0.9394,
+      "rappel_3m": 0.9697,
+      "candidats_median": 12.0,
+      "temps_par_image_s": 0.051,
+      "chemin": "donnees/modeles/essais/v3_e3.pt",
+      "tuile": "640",
+      "imgsz": "640"
+    },
+    "v3_320+640": {
+      "n_images": 33,
+      "taux_1m": 0.9091,
+      "taux_2m": 0.9091,
+      "rappel_1m": 1.0,
+      "rappel_2m": 1.0,
+      "rappel_3m": 1.0,
+      "candidats_median": 19.0,
+      "temps_par_image_s": 0.245,
+      "chemin": "donnees/modeles/essais/v3_e3.pt",
+      "tuile": "320+640",
+      "imgsz": "640+640"
+    },
+    "v3_320+960": {
+      "n_images": 33,
+      "taux_1m": 0.9091,
+      "taux_2m": 0.9091,
+      "rappel_1m": 1.0,
+      "rappel_2m": 1.0,
+      "rappel_3m": 1.0,
+      "candidats_median": 12.0,
+      "temps_par_image_s": 0.233,
+      "chemin": "donnees/modeles/essais/v3_e3.pt",
+      "tuile": "320+960",
+      "imgsz": "640+640"
+    }
+  }
+}

@@ -1,0 +1,87 @@
+{
+  "date": "2026-12-16T17:03:03",
+  "gpu": "Quadro P4000",
+  "conf": 0.05,
+  "128057": {
+    "v2a_e16": {
+      "n_images": 77,
+      "taux_1m": 0.1169,
+      "taux_2m": 0.2727,
+      "rappel_1m": 0.1429,
+      "rappel_2m": 0.3377,
+      "rappel_3m": 0.4675,
+      "candidats_median": 3.0,
+      "temps_par_image_s": 0.387,
+      "chemin": "donnees/modeles/essais/v2a_e16.pt",
+      "tuile": 320,
+      "imgsz": 640
+    },
+    "v2a_e27": {
+      "n_images": 77,
+      "taux_1m": 0.1169,
+      "taux_2m": 0.2727,
+      "rappel_1m": 0.1299,
+      "rappel_2m": 0.3247,
+      "rappel_3m": 0.4416,
+      "candidats_median": 3.0,
+      "temps_par_image_s": 0.365,
+      "chemin": "donnees/modeles/essais/v2a_e27.pt",
+      "tuile": 320,
+      "imgsz": 640
+    },
+    "v2b_e27": {
+      "n_images": 77,
+      "taux_1m": 0.1169,
+      "taux_2m": 0.2597,
+      "rappel_1m": 0.1429,
+      "rappel_2m": 0.3117,
+      "rappel_3m": 0.4156,
+      "candidats_median": 3.0,
+      "temps_par_image_s": 0.369,
+      "chemin": "donnees/modeles/essais/v2b_e27.pt",
+      "tuile": 320,
+      "imgsz": 640
+    }
+  },
+  "132831": {
+    "v2a_e16": {
+      "n_images": 106,
+      "taux_1m": 0.0283,
+      "taux_2m": 0.1226,
+      "rappel_1m": 0.0472,
+      "rappel_2m": 0.1509,
+      "rappel_3m": 0.3113,
+      "candidats_median": 5.0,
+      "temps_par_image_s": 0.519,
+      "chemin": "donnees/modeles/essais/v2a_e16.pt",
+      "tuile": 320,
+      "imgsz": 640
+    },
+    "v2a_e27": {
+      "n_images": 106,
+      "taux_1m": 0.0377,
+      "taux_2m": 0.1321,
+      "rappel_1m": 0.0377,
+      "rappel_2m": 0.1509,
+      "rappel_3m": 0.3113,
+      "candidats_median": 3.0,
+      "temps_par_image_s": 0.505,
+      "chemin": "donnees/modeles/essais/v2a_e27.pt",
+      "tuile": 320,
+      "imgsz": 640
+    },
+    "v2b_e27": {
+      "n_images": 106,
+      "taux_1m": 0.0377,
+      "taux_2m": 0.1509,
+      "rappel_1m": 0.0377,
+      "rappel_2m": 0.1509,
+      "rappel_3m": 0.3019,
+      "candidats_median": 2.5,
+      "temps_par_image_s": 0.509,
+      "chemin": "donnees/modeles/essais/v2b_e27.pt",
+      "tuile": 320,
+      "imgsz": 640
+    }
+  }
+}

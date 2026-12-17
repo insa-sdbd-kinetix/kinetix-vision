@@ -182,7 +182,17 @@ def positions_tuiles(longueur_image, taille, pas):
 
 
 def detecter_tuiles(
-    modele, image, taille, recouvrement, conf, iou_nms=0.5, classes=None, imgsz=None, lot=16
+    modele,
+    image,
+    taille,
+    recouvrement,
+    conf,
+    iou_nms=0.5,
+    classes=None,
+    imgsz=None,
+    lot=16,
+    masque=None,
+    precision=None,
 ):
     """Détecte sur des tuiles carrées à la résolution d'origine (principe de SAHI).
 
@@ -211,6 +221,12 @@ def detecter_tuiles(
         rendues restent en pixels de l'image d'origine.
     lot : int, optional
         Nombre de tuiles passées au modèle en un seul appel.
+    masque : np.ndarray or None, optional
+        Booléens (h, w) : zone utile de l'image. Une tuile sans aucun pixel utile n'est pas
+        passée au modèle (ciel, tribunes). None = toutes les tuiles.
+    precision : int or None, optional
+        16 = calcul en demi-précision sur GPU (`quantize` d'Ultralytics, ignoré sur CPU).
+        None = précision par défaut du modèle.
 
     Returns
     -------
@@ -228,14 +244,17 @@ def detecter_tuiles(
         for y0 in positions_tuiles(hauteur, taille, pas)
         for x0 in positions_tuiles(largeur, taille, pas)
     ]
+    if masque is not None:
+        coins = [(x0, y0) for x0, y0 in coins if masque[y0 : y0 + taille, x0 : x0 + taille].any()]
     morceaux = [np.zeros((0, 6), np.float32)]
     # Les tuiles passent par lots : un appel au modèle pour plusieurs tuiles (bien plus rapide
     # sur GPU quand les tuiles sont petites et nombreuses).
     for debut in range(0, len(coins), lot):
         paquet = coins[debut : debut + lot]
         tuiles = [image[y0 : y0 + taille, x0 : x0 + taille] for x0, y0 in paquet]
+        options = {} if precision is None else {"quantize": precision}
         resultats = modele.predict(
-            tuiles, imgsz=imgsz, conf=conf, classes=liste_classes(classes), verbose=False
+            tuiles, imgsz=imgsz, conf=conf, classes=liste_classes(classes), verbose=False, **options
         )
         for (x0, y0), resultat in zip(paquet, resultats, strict=True):
             tableau = boites_vers_tableau(resultat.boxes)

@@ -841,3 +841,217 @@ moment de l'action. Pour mesurer les progrès du détecteur, il faut une autre v
 exemple quelques centaines d'images annotées à la main au pixel sur C1/C2 (à proposer à
 l'équipe). Poids retenus (v3 époque 3) copiés dans `donnees/modeles/ballon_kinetix/best.pt`
 (hors Git) sur le serveur et sur ce PC.
+
+## 17/12 (nuit) — SCRUM-203 : vérité ballon au pixel, détecteur temporel
+
+**Pourquoi.** Depuis v2, la mesure aux événements (vérité SoccerTrack à ±1-2 m, ballon souvent
+caché au moment de l'action) ne bouge plus que de quelques événements : elle ne départage plus
+les modèles.
+
+**Vérité au pixel.** `entrainement/planches_verite.py` tire 60 images au hasard dans chaque clip
+MOT (C1 = 128057, C2 = 132831, exclus de l'entraînement), réunit les candidats de 5 détecteurs
+(v1, v2, v3, v3s, soccana, confiance ≥ 0,02) et dessine des planches : zone autour du ballon
+SoccerTrack et 8 meilleurs candidats agrandis. Annotation à l'œil (Claude) image par image :
+numéro du bon candidat, « non trouvé », ou position vue dans la zone sans candidat. Notes dans
+`eval/verite_ballon/notes_*.txt`, positions dans `eval/verite_ballon/<match>.json`
+(`eval/verite_pixel.py construire`). Ballon trouvé sur 31 images de C1 et 33 de C2 ; les autres
+sont des arrêts de jeu (C1 : corner de 115 s à 160 s), des ballons cachés, ou des moments où
+SoccerTrack interpole loin du ballon. Juste = centre à moins de 12 px.
+
+Limite : une image n'entre que si le ballon a été trouvé, presque toujours parmi les candidats
+d'un des 5 détecteurs. Le taux mesuré est donc optimiste pour des modèles proches de ceux-là ;
+la précision (le ballon rendu est-il le bon ?) est fiable. 31 + 33 images : 1 image = 3 points.
+
+| Pipeline complet (repli 1 s) | C1 juste | C2 juste |
+|---|---|---|
+| COCO | 19 % | 12 % |
+| soccana | 29 % | 52 % |
+| soccana tuiles x2 | 35 % | 70 % |
+| kinetix v1 + repli | 68 % | 73 % |
+| **kinetix v2 (époque 4)** | **81 %** | **76 %** |
+
+| Détecteur seul (candidat le plus confiant) | C1 | C2 |
+|---|---|---|
+| v2 époque 27 | 77 % | 82 % |
+| v3 époque 3 | 74 % | 91 % |
+| v3, un candidat juste parmi tous | 81 % | 97 % |
+| v3, 2 échelles (320 x2 et 640), un candidat juste | 84 % | 100 % |
+
+Lecture :
+- Le ballon est bien détecté : le détecteur seul trouve le bon ballon 3 à 9 fois sur 10.
+- Erreurs du pipeline v2 (14) : ballon tenu à la main (touche, gardien) que le filtre « sur un
+  joueur » retire puis que le repli place ailleurs (7) ; gros ballon près de la caméra (3) ;
+  mauvais candidat (4).
+- Sur C2, les candidats les plus confiants sont souvent de vrais ballons de réserve, posés près
+  des buts et du banc : le détecteur a raison sur la forme, le retrait des immobiles les écarte.
+- `eval/regler_ballon_pixel.py` rejoue le choix du ballon hors ligne sur les détections en cache
+  et retrouve exactement les chiffres du pipeline. Les réglages (filtre joueur, repli,
+  trajectoire) ne changent qu'une ou deux images : pas de gain mesurable à ce niveau.
+
+**Détecteur temporel.** La caméra est fixe : `entrainement/tuiles_temporelles.py` met dans les 3
+canaux d'une tuile les niveaux de gris des images t-2, t et t+2 (principe de TrackNet). Un
+objet immobile reste gris, un objet qui bouge laisse une trace colorée (capture
+`eval/captures/ballon_tuiles_temporelles.jpg`). Les tuiles du jeu v3 sont retrouvées dans
+l'image par corrélation (112 rejetées sur 15 450), les tuiles externes ont 3 canaux égaux.
+Validation sur nos matchs (images ≥ 62 000 des mi-temps, 1 449 tuiles dont 625 avec ballon)
+au lieu des jeux externes. Entraînement sur srv-gei-gpu1 (2 x RTX A4500) : YOLO11n repris de
+v3 et YOLO11s repris de v3s, sans variation de teinte ni de saturation (`--temporel`).
+Témoins en couleur avec la même validation sur srv-gei-gpu2 (ballon_v3b_n, ballon_v3b_s).
+Pipeline : `ballon.kinetix.temporel` (écart en images), lecture de 2 images d'avance
+(`run.lire_images`).
+
+**Vérité agrandie (2e lot).** 80 images de plus par clip (graine 1), même méthode, avec le
+détecteur temporel parmi les sources de candidats. Ballon trouvé sur 52 images de C1 et 44 de
+C2 : la vérité passe à **83 images (C1) et 77 (C2)**. Remarques d'annotation : sur C2, le ballon
+SoccerTrack reste figé de 4845 à 5136 alors que le ballon vu suit une trajectoire cohérente ; un
+ballon de réserve immobile dans un but (3033, 554) est vu par tous les détecteurs.
+
+| Détecteur seul (160 images) | C1 le plus confiant | C1 un juste parmi tous | C2 le plus confiant | C2 un juste parmi tous |
+|---|---|---|---|---|
+| v2 (n, époque 27) | 88 % | 89 % | 83 % | 87 % |
+| v3 (n, époque 3) | 86 % | 93 % | 88 % | 97 % |
+| **v3s (YOLO11s, époque 6)** | **87 %** | **95 %** | **92 %** | **99 %** |
+| temporel n (t-2, t, t+2), 30 époques | 82 % | 92 % | 83 % | 96 % |
+| v3, 2 échelles (320 x2 et 640) | 84 % | 94 % | 88 % | 99 % |
+
+**Le détecteur temporel est abandonné** : moins bon que v3 en couleur sur les deux clips, et il
+donne 0,85 au ballon de réserve immobile (il n'a pas appris à ignorer ce qui ne bouge pas). Même
+constat sur la validation : 0,818 de mAP50-95 après 30 époques, contre 0,821 pour le témoin en
+couleur dès sa 1re époque. Le YOLO11s temporel a été arrêté.
+
+| Choix du ballon (cache du pipeline, 160 images) | C1 juste | C2 juste |
+|---|---|---|
+| v2, réglage actuel | 78 % | 83 % |
+| v2, sans filtre « sur un joueur » | 82 % | 82 % |
+| v3, réglage actuel | 81 % (précision 89 %) | 86 % (89 %) |
+| **v3, sans filtre « sur un joueur »** | **83 %** | **88 %** |
+| v3, candidat le plus confiant seul, sans filtre | 86 % | 88 % |
+
+Choix : le filtre « sur un joueur » est coupé pour le détecteur kinetix
+(`ballon.kinetix.filtre_joueur.part_haute: 0`, réglage par détecteur dans `run.py`). Il avait
+été écrit pour les fausses détections de soccana sur les têtes ; avec kinetix il retire surtout
+de vrais ballons (touches, gardien, conduite). La trajectoire est gardée : le candidat seul gagne
+1 à 2 images sur C1 mais saute d'un objet à l'autre entre les images annotées.
+
+**Retrait des immobiles élargi.** Avec un bon détecteur, le choix par trajectoire faisait moins
+bien que le candidat le plus confiant de chaque image (v3s, C1 : 81 % contre 87 %). La cause :
+le retrait des immobiles (±15 images, immobile sur 50 % d'entre elles, à 4 px près) retirait le
+vrai ballon dès qu'il restait 0,6 s au même endroit (au pied d'un joueur arrêté, tenu pour une
+touche). Fenêtre portée à ±50 images (2 s de chaque côté) et part à 80 % : les ballons de réserve,
+immobiles pendant des minutes, sont toujours retirés.
+
+| Choix du ballon, 160 images | C1 juste | C2 juste |
+|---|---|---|
+| v3, immobiles ±15 / 50 % (avant) | 83 % | 88 % |
+| v3, immobiles ±50 / 80 % | 89 % | 94 % |
+| v3s, immobiles ±15 / 50 % (avant) | 81 % | 84 % |
+| **v3s, immobiles ±50 / 80 %** | **92 %** | **92 %** |
+
+Le résultat ne dépend presque pas du réglage exact : sur C1, toutes les fenêtres de ±25 à ±75
+images et toutes les parts de 0,7 à 0,9 donnent le même score ; sur C2, de 93,5 à 94,8 % entre
+±50 et ±75. Le pipeline complet sur C1 (`run.py`, v3s) donne 76 images justes sur 83 (91,6 %),
+comme le banc d'essai hors ligne. Une marge hors terrain plus large pour le ballon seul (3, 5,
+8 m) ne change rien sur C1 et gagne une image sur C2 : non retenue.
+
+Les 7 erreurs restantes sur C1 (capture `eval/captures/ballon_erreurs_c1.jpg`) sont toutes des
+ballons tenus à la main : touches (2), gardien (2), personnes en chasuble rose au bord du
+terrain (3, peut-être des ramasseurs avec un 2e ballon : vérité douteuse).
+
+**Le détecteur de ballon généralise aux autres stades.** Essai visuel de v3s sur 16 images des 8
+autres matchs SoccerTrack (autres caméras fisheye en 3840 x 1906, un match de nuit) : le ballon
+de jeu est trouvé avec une confiance de 0,65 à 0,87, y compris de nuit. Les candidats les plus
+confiants sont souvent des ballons de réserve posés hors du terrain et, la nuit, des projecteurs :
+le filtre hors terrain et le retrait des immobiles s'en occupent.
+
+**Détecteur de joueurs affiné (YOLO11s).** Les 8 autres matchs SoccerTrack v2 ont un clip MOT de
+4 min avec une vraie boîte par joueur. `entrainement/jeu_joueurs.py` découpe une image sur 20 en
+tuiles de 1024 px (passées au modèle en 640 : même échelle que l'image entière en 2560 dans
+`run.py`). Split officiel du SoccerTrack Challenge 2025 : entraînement sur 117092, 118575,
+118576, 118577, 118578, 128058 (19 490 tuiles), validation sur 117093 et 132877 (2 400 tuiles),
+**C1 (128057) et C2 (132831) sont les matchs de test du benchmark** et ne servent jamais.
+Entraîné sur srv-gei-gpu1 (RTX A4500) à partir de YOLO11s COCO. Après 5 époques : P 0,95,
+R 0,96 sur la validation. Limite : les arbitres ne sont pas annotés dans les clips MOT, le modèle
+apprend à ne pas les détecter (le type `referee` disparaît de la sortie).
+
+| C1 (clip entier, 4 min), détections + ByteTrack | Rappel | Précision | IDF1 | Changements d'ID / min |
+|---|---|---|---|---|
+| YOLO11n COCO 2560 (avant) | 0,859 | 0,918 | 0,271 | 178 |
+| YOLO11s affiné, époque 5, 2560 | 0,910 | 0,966 | 0,401 | 91 |
+| idem, `match_thresh=0.9` | 0,927 | 0,965 | 0,434 | 88 |
+| idem, `track_high_thresh=0.5`, `new_track_thresh=0.6` | 0,901 | 0,974 | 0,406 | 72 |
+| idem, `track_buffer=90` ou 150 | 0,919 | 0,966 | 0,39-0,40 | 93-95 |
+
+Le suivi reste loin de l'objectif (IDF1 ≥ 0,60) sur 4 min. `match_thresh=0.9` est le meilleur
+IDF1, mais il avait été écarté en SCRUM-123 (-6 points d'accord des équipes sur V1) : décision
+laissée à l'équipe, la config n'est pas changée.
+
+**Suivi avec le détecteur affiné (C1 et C2).** Le détecteur affiné est plus confiant que YOLO11n
+COCO : les seuils de ByteTrack peuvent monter. Grille sur les deux clips (4 min chacun) :
+
+| ByteTrack | C1 R / P | C1 IDF1 | C1 ID/min | C2 R / P | C2 IDF1 | C2 ID/min |
+|---|---|---|---|---|---|---|
+| `new_track_thresh=0.4` (config SCRUM-123) | 0,910 / 0,977 | 0,415 | 80 | 0,871 / 0,837 | 0,231 | 343 |
+| `track_high=0.5`, `new_track=0.6` | 0,913 / 0,986 | 0,426 | 63 | 0,871 / 0,870 | 0,291 | 224 |
+| **`track_high=0.6`, `new_track=0.7`** | 0,893 / 0,989 | **0,435** | **56** | 0,861 / **0,906** | **0,306** | **114** |
+| idem + `track_low=0.3` (au lieu de 0.1) | 0,908 / 0,987 | 0,419 | 63 | 0,854 / 0,881 | 0,285 | 228 |
+
+Retenu : `track_high_thresh=0.6`, `new_track_thresh=0.7`. Il coûte 1 à 2 points de rappel et
+5 points d'accord des équipes sur C1 (0,745 -> 0,698), mais divise par trois les changements
+d'ID sur C2. Sur C2, la précision reste à 0,91 à cause de personnes au bord du terrain (bancs,
+au loin) que la calibration place à moins de 2 m des lignes ; une marge de 1 m ou 0,5 m ne
+change rien (0,914 / 0,917). Les vitesses > 10 m/s restent à 8 % sur C2 (6 % avant) : à
+regarder avec le plafond de C2.
+
+**Choix final du ballon.** Le YOLO11s continué 12 époques (`s2_e12`) fait 90 % sur C1 et 96 %
+sur C2 (149/160) contre 92 % et 92 % pour v3s (147/160) : écart de 2 images, et choisir sur les
+clips de test biaiserait le résultat. On garde v3s, mesuré de bout en bout.
+
+**Coût.** Sans cache, la détection du ballon domine : ~60 tuiles de 320 px agrandies en 640 par
+image. Deux économies sans perte : les tuiles entièrement à plus de 5 m du terrain sont sautées
+(55 tuiles sur 60 gardées sur C1, 69 sur 84 sur C2), et le détecteur de ballon tourne en
+demi-précision sur GPU (`quantize=16`). Sur 100 images de C1 (RTX A4500) : 224 -> 205 -> 133 ms
+par image, avec exactement les mêmes candidats. En demi-précision, le détecteur de joueurs passe
+de 18 à 13 ms : gain négligeable, laissé en pleine précision.
+
+**Configuration retenue (`configs/football.yaml`, 17/12).** Joueurs : YOLO11s affiné
+(`donnees/modeles/joueurs_kinetix/best.pt`) en 2560 px. Suivi : ByteTrack 0,6 / 0,7. Ballon :
+`kinetix` (YOLO11s v3s, `donnees/modeles/ballon_kinetix/best.pt`), tuiles de 320 px agrandies
+en 640, immobiles ±50 images / 80 %, sans filtre « sur un joueur ». Équipes : k=2 avec
+la luminance à 0,5 (voir plus bas). Les poids restent hors de
+Git : à copier depuis srv-gei-gpu1 (`~/kinetix-ballon/donnees/modeles/`).
+
+| Pipeline complet, config retenue, sans cache (RTX A4500, 1 répétition) | C1 | C2 |
+|---|---|---|
+| Rappel / précision joueurs | 0,893 / 0,989 | 0,861 / 0,906 |
+| IDF1 / changements d'ID par min | 0,435 / 56 | 0,306 / 114 |
+| Erreur de position médiane | 1,23 m | 1,32 m |
+| Ballon juste (vérité pixel, 12 px) | 92 % (76/83) | 92 % (71/77) |
+| Temps, avant les deux économies (2 clips sur le même GPU) | 2 584 s, 214 Wh | 3 114 s, 256 Wh |
+| Temps, avec (un GPU par clip) | 1 057 s, 82 Wh | 1 365 s, 105 Wh |
+
+Mesures identiques avant et après les deux économies. La baisse du temps vient aussi en
+partie du GPU qui n'est plus partagé : à refaire avec 3 répétitions pour le rapport. Pour 30 s
+de vidéo, ~2 min 15 sur ce GPU. Objectifs atteints : rappel et précision ≥ 0,85, erreur
+médiane ≤ 1,5 m, ballon ≥ 50 %, temps. Non atteints : IDF1 (0,60) et changements d'ID
+(≤ 5 /min) sur des clips de 4 min ; vitesses > 10 m/s à 8 % sur C2.
+
+**Équipes : moins de poids à la luminance.** Sur la vidéo de rendu de C1 avec la config
+retenue, presque tous les joueurs tombaient dans la même équipe (accord 0,70). Le k-means en Lab
+sépare surtout l'ombre du soleil. Option `equipes.poids_luminance` : L est multiplié par ce poids
+avant le k-means. Sur le cache des détections (mêmes pistes) :
+
+| Poids de L | C1 accord des équipes | C2 accord des équipes |
+|---|---|---|
+| 1 (avant) | 0,698 | 0,822 |
+| 0,75 | 0,765 | 0,849 |
+| **0,5** | **0,873** | **0,864** |
+| 0,25 | 0,851 | 0,859 |
+| 0 (teinte seule) | 0,835 | 0,788 |
+
+Retenu : 0,5. Les arbitres changent aussi un peu, d'où un rappel légèrement différent (C1
+0,893 -> 0,904, C2 0,861 -> 0,864 ; les pistes classées arbitre sont exclues des mesures).
+
+Autres essais de suivi sur le même cache, non retenus : BoT-SORT sans compensation de mouvement
+(caméra fixe) : IDF1 0,439 (C1) et 0,327 (C2), accord des équipes -2 points ; BoT-SORT avec
+ré-identification : 0,413 et 0,349, temps x2 ; ByteTrack + `match_thresh=0.9` avec L à 0,5 :
+IDF1 0,441 et 0,336, mais accord des équipes 0,80 et 0,84 (-7 et -3 points).

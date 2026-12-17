@@ -26,6 +26,11 @@ def main():
     parseur.add_argument("--projet", default="donnees/entrainement/runs")
     parseur.add_argument("--nom", default="ballon")
     parseur.add_argument("--cache", default="ram", help="ram, disk ou vide (pas de cache)")
+    parseur.add_argument(
+        "--temporel",
+        action="store_true",
+        help="tuiles à 3 images (tuiles_temporelles.py) : ni teinte ni saturation modifiées",
+    )
     args = parseur.parse_args()
 
     from codecarbon import OfflineEmissionsTracker
@@ -55,6 +60,9 @@ def main():
         plots=True,
         cache=args.cache or False,
         workers=8,
+        # Détecteur temporel : les couleurs codent le mouvement, on ne les change pas
+        hsv_h=0.0 if args.temporel else 0.015,
+        hsv_s=0.0 if args.temporel else 0.7,
     )
     duree = time.perf_counter() - t0
     energie.stop()
@@ -67,6 +75,7 @@ def main():
         "patience": args.patience,
         "batch": args.batch,
         "device": args.device,
+        "temporel": args.temporel,
         "duree_s": round(duree, 1),
         "energie_wh": round(float(energie.final_emissions_data.energy_consumed) * 1000, 2),
         "poids": str(Path(args.projet) / args.nom / "weights" / "best.pt"),
