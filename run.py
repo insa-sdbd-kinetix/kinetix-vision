@@ -33,6 +33,7 @@ from vision.modules.equipes.equipes import (
     ARBITRE,
     descripteurs_maillots,
     etiqueter_equipes,
+    gardiens,
     roles_et_equipes,
 )
 from vision.modules.joueurs.joueurs import (
@@ -42,6 +43,8 @@ from vision.modules.joueurs.joueurs import (
     fusionner_classes,
     ids_ballon,
 )
+from vision.modules.suivi.apparence import charger_modele, decouper, decrire, recouvrements
+from vision.modules.suivi.identites import combler_trous, identifier
 from vision.modules.suivi.suivi import creer_tracker, suivre
 from vision.modules.terrain.terrain import table_projection
 from vision.modules.trajectoires.trajectoires import dans_terrain, lisser_piste, pieds, projeter
@@ -491,7 +494,69 @@ def choisir_ballons_extrait(images, cfg):
             im["ballon"], im["ballon_interpole"] = trajectoire[im["numero"]]
 
 
-def une_passe(args, cfg, modele, table, images_a_capturer, cache=None, detecteur_ballon=None):
+def ajouter_pistes_comblees(images, numeros, ids, roles, pistes, reglages):
+    """Ajoute aux images les joueurs perdus un court instant (index de détection -1).
+
+    Parameters
+    ----------
+    images : list of dict
+        Images de l'extrait ; `pistes` et `roles` sont complétés sur place.
+    numeros, ids, roles : np.ndarray
+        Image, identifiant et rôle (n,) de chaque détection suivie.
+    pistes : np.ndarray
+        Sorties (n, 7) du tracker, voir `suivi.suivre`.
+    reglages : dict
+        Section `identites` de la config (`combler_max`, en images).
+    """
+    joueurs = np.flatnonzero((roles != ARBITRE) & (ids >= 0))
+    manquantes, origines, boites = combler_trous(
+        numeros[joueurs], ids[joueurs], pistes[joueurs, :4], reglages["combler_max"]
+    )
+    origines = joueurs[origines]
+    par_numero = {im["numero"]: im for im in images}
+    for numero in np.unique(manquantes):
+        lignes = manquantes == numero
+        o = origines[lignes]
+        ajout = np.column_stack([boites[lignes], ids[o], pistes[o, 5], np.full(len(o), -1)])
+        im = par_numero[int(numero)]
+        im["pistes"] = np.vstack([im["pistes"], ajout.astype(np.float32)])
+        im["roles"] = np.concatenate([im["roles"], roles[o]])
+
+
+def vignettes_joueurs(image, boites, recouvrement_max):
+    """Vignettes des boîtes peu cachées d'une image, pour le modèle d'apparence.
+
+    Parameters
+    ----------
+    image : np.ndarray
+        Image BGR.
+    boites : np.ndarray
+        Boîtes (n, 4) : x, y, largeur, hauteur.
+    recouvrement_max : float
+        Part maximale de la boîte cachée par une voisine.
+
+    Returns
+    -------
+    lignes : np.ndarray
+        Rang des boîtes gardées.
+    vignettes : list of np.ndarray
+    """
+    if len(boites) == 0:
+        return np.zeros(0, dtype=int), []
+    lignes = np.flatnonzero(recouvrements(boites) < recouvrement_max)
+    return lignes, [decouper(image, boite) for boite in boites[lignes]]
+
+
+def une_passe(
+    args,
+    cfg,
+    modele,
+    table,
+    images_a_capturer,
+    cache=None,
+    detecteur_ballon=None,
+    modele_apparence=None,
+):
     """Fait passer toute la vidéo dans le pipeline, une fois.
 
     Trois temps : (1) lecture de la vidéo, détection, filtre hors terrain et couleur des
@@ -518,6 +583,8 @@ def une_passe(args, cfg, modele, table, images_a_capturer, cache=None, detecteur
     detecteur_ballon : tuple or None, optional
         (modèle, classes) du détecteur de ballon dédié, voir `charger_detecteur_ballon`.
         None = ballons du détecteur des personnes (méthode "coco").
+    modele_apparence : torch.nn.Module or None, optional
+        Modèle de `apparence.charger_modele`. None = pistes de ByteTrack telles quelles.
 
     Returns
     -------
@@ -535,6 +602,10 @@ def une_passe(args, cfg, modele, table, images_a_capturer, cache=None, detecteur
         temps[etape] = 0.0
     images = []
     captures = {}
+    # Apparence : une image sur quelques-unes suffit. `rangs` = ligne de chaque détection dans
+    # `apparences`, -1 si elle n'a pas de vignette.
+    apparences, autre, rangs, n_vignettes = [], [], [], 0
+    reglages_apparence = cfg["identites"]["apparence"]
     classes = classes_du_modele(modele.names)
 
     video = cv2.VideoCapture(args.video)
@@ -603,6 +674,22 @@ def une_passe(args, cfg, modele, table, images_a_capturer, cache=None, detecteur
             ballons = ballons[~sur_un_joueur(ballons, personnes, **filtre_joueur)]
             ballon = None
 
+        t5 = time.perf_counter()
+        rangs_image = np.full(len(personnes), -1)
+        if modele_apparence is not None and numero % reglages_apparence["pas"] == 0:
+            lignes, vignettes = vignettes_joueurs(
+                image, personnes[:, :4], reglages_apparence["recouvrement_max"]
+            )
+            rangs_image[lignes] = n_vignettes + np.arange(len(lignes))
+            n_vignettes += len(lignes)
+            descripteur, proba = decrire(modele_apparence, vignettes)
+            apparences.append(descripteur)
+            # Non-joueur si l'apparence ou la classe du détecteur le dit
+            doute = 1 - reglages_apparence["confiance_classe"] * est_autre[lignes]
+            autre.append(1 - (1 - proba) * doute)
+        rangs.append(rangs_image)
+        temps["suivi"] += time.perf_counter() - t5
+
         images.append(
             {
                 "numero": numero,
@@ -622,6 +709,7 @@ def une_passe(args, cfg, modele, table, images_a_capturer, cache=None, detecteur
         temps["detection"] += t2 - t1
         temps["projection_filtre"] += t3 - t2
         temps["equipes"] += t4 - t3
+    fps = video.get(cv2.CAP_PROP_FPS) or 25.0
     video.release()
 
     t0 = time.perf_counter()
@@ -655,10 +743,12 @@ def une_passe(args, cfg, modele, table, images_a_capturer, cache=None, detecteur
     numeros = np.concatenate([np.full(len(im["pistes"]), im["numero"]) for im in images])
     pistes = np.concatenate([im["pistes"] for im in images])
     dimensions = (cfg["terrain"]["longueur_m"], cfg["terrain"]["largeur_m"])
+    positions = projeter(pieds(pistes[:, :4]), table)
+    ids_suivi = pistes[:, 4].astype(int)
     nouveaux_ids, roles = roles_et_equipes(
         numeros,
-        pistes[:, 4].astype(int),
-        projeter(pieds(pistes[:, :4]), table),
+        ids_suivi,
+        positions,
         etiquettes[indices],
         marges[indices],
         dimensions,
@@ -666,13 +756,38 @@ def une_passe(args, cfg, modele, table, images_a_capturer, cache=None, detecteur
         autres=est_autre[indices],
         ecarts=ecarts[indices],
     )
+    temps["equipes"] += time.perf_counter() - t0
+
+    # Rôles et identités revus sur tout l'extrait, avec l'apparence des joueurs
+    t0 = time.perf_counter()
+    if n_vignettes:
+        pistes_gardiens = gardiens(numeros, ids_suivi, positions, dimensions)
+        entrees = {
+            "images": numeros,
+            "ids": ids_suivi,
+            "positions": positions,
+            "boites": pistes[:, :4],
+            "roles": roles,
+            "gardiens": np.isin(ids_suivi, list(pistes_gardiens)),
+            "apparences": np.concatenate(apparences),
+            "autre": np.concatenate(autre),
+            "rangs": np.concatenate(rangs)[indices],
+            "fps": fps,
+        }
+        if args.sauver_suivi:
+            np.savez_compressed(args.sauver_suivi, **entrees)
+        nouveaux_ids, roles = identifier(**entrees, reglages=cfg["identites"])
     debut = 0
     for im in images:
         fin = debut + len(im["pistes"])
+        gardees = nouveaux_ids[debut:fin] >= 0  # -1 : deux boîtes pour le même joueur
         im["pistes"][:, 4] = nouveaux_ids[debut:fin]
-        im["roles"] = roles[debut:fin]
+        im["pistes"] = im["pistes"][gardees]
+        im["roles"] = roles[debut:fin][gardees]
         debut = fin
-    temps["equipes"] += time.perf_counter() - t0
+    if n_vignettes:
+        ajouter_pistes_comblees(images, numeros, nouveaux_ids, roles, pistes, cfg["identites"])
+    temps["suivi"] += time.perf_counter() - t0
 
     # Ballon choisi sur la trajectoire de tout l'extrait, avec les pistes (repli sur le joueur)
     if methode_ballon(cfg) != "coco":
@@ -758,7 +873,7 @@ def construire_resultat(args, cfg, table, images, fps, resolution):
         pistes = im["pistes"]
         positions = projeter(pieds(pistes[:, :4]), table)
         for k in range(len(pistes)):
-            x, y, w, h, piste, confiance, _ = pistes[k]
+            x, y, w, h, piste, confiance, indice = pistes[k]
             role = int(im["roles"][k])
             type_objet = "referee" if role == ARBITRE else "player"
             equipe = nom_equipe(role)
@@ -770,7 +885,7 @@ def construire_resultat(args, cfg, table, images, fps, resolution):
                     "video_bbox_px": arrondir([x, y, w, h], 1),
                     "position_m": arrondir(positions[k], 3),
                     "confidence": round(float(confiance), 3),
-                    "state": "detected",
+                    "state": "interpolated" if indice < 0 else "detected",
                 }
             )
 
@@ -1001,6 +1116,9 @@ def lire_arguments():
         help="réglage du tracker, par exemple track_buffer=90 (option répétable)",
     )
     parseur.add_argument(
+        "--sauver-suivi", help="npz des pistes et apparences, pour entrainement/identites.py"
+    )
+    parseur.add_argument(
         "--cache-detections",
         action="store_true",
         help="réutilise les détections YOLO gardées dans donnees/cache/detections/",
@@ -1078,6 +1196,14 @@ def main():
     detecteur_ballon = None
     if methode_ballon(cfg) != "coco":
         detecteur_ballon = charger_detecteur_ballon(cfg)
+    modele_apparence = None
+    poids_apparence = Path(cfg["identites"]["apparence"]["modele"])
+    if not cfg["identites"]["actif"]:
+        print("identités : pistes de ByteTrack telles quelles")
+    elif poids_apparence.exists():
+        modele_apparence = charger_modele(poids_apparence)
+    else:
+        print(f"ATTENTION : {poids_apparence} absent, pistes de ByteTrack telles quelles")
     table = charger_table(cfg)
     temps_chargement = time.perf_counter() - t0
 
@@ -1106,7 +1232,7 @@ def main():
             energie.start()
         t0 = time.perf_counter()
         images, temps, infos_equipes, captures = une_passe(
-            args, cfg, modele, table, images_a_capturer, cache, detecteur_ballon
+            args, cfg, modele, table, images_a_capturer, cache, detecteur_ballon, modele_apparence
         )
         totaux.append(time.perf_counter() - t0)
         if energie is not None:

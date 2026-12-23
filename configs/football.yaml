@@ -35,8 +35,33 @@ suivi:
     # SCRUM-203 (17/12), avec le détecteur affiné, plus confiant : seuils relevés. C1 : IDF1
     # 0,415 -> 0,435, changements d'ID 80 -> 56 /min ; C2 : 0,231 -> 0,306, 343 -> 114 /min.
     # Coût : rappel -0,017 et accord des équipes -0,05 sur C1 (voir journal).
-    track_high_thresh: 0.6
+    # 23/12 : 0,6 -> 0,4. Les fausses pistes sont maintenant écartées après coup (identites) :
+    # rappel C2 0,908 -> 0,935, petits joueurs lointains 75 -> 82 %, IDF1 moyen inchangé.
+    track_high_thresh: 0.4
     new_track_thresh: 0.7
+
+identites:            # qui est qui sur tout l'extrait (vision/modules/suivi/identites.py, 23/12)
+  actif: true
+  apparence:          # ResNet18 affiné, entrainement/apparence_joueurs.py
+    modele: donnees/modeles/apparence/apparence.pt   # sans ce fichier : pistes de ByteTrack
+    pas: 5                  # une image sur 5
+    recouvrement_max: 0.3   # joueurs plus cachés que ça : pas de vignette
+    confiance_classe: 0.5   # poids de la classe « autre » du détecteur
+  penalite_equipe: 15       # coût d'un changement d'équipe le long d'une piste
+  part_croisement: 0.3      # pistes coupées quand deux coéquipiers se recouvrent autant
+  marge_croisement: 3       # images retirées de chaque côté
+  morceau_min: 8            # images
+  # Preuve que deux morceaux sont le même joueur (log des chances), apprise sur 4 matchs par
+  # entrainement/identites.py. Dans l'ordre : ressemblance, assez de vignettes, écart de
+  # position (2 mesures avec le trou entre les deux), place dans l'équipe, même piste ByteTrack.
+  coefficients: [7.106, -0.26, -0.692, -0.544, 2.778, -0.861, -1.392, -0.503, 10.867, -3.972]
+  constante: -1.448
+  preuve_min: -3.0          # on réunit au-dessus : il y a 22 joueurs, pas 60
+  memoire_s: 20             # entre deux morceaux plus éloignés, la preuve compte moins
+  # Personne écartée des joueurs : distance au maillot (1 = joueur médian) + proba non-joueur.
+  # Sur 4 matchs : vrais joueurs 1,28 au plus, intrus 1,45 au moins.
+  etrangete_max: 1.35
+  combler_max: 12           # trous de 0,5 s au plus comblés en ligne droite (interpolated)
 
 ballon:
   # coco = baseline (ballon COCO le plus confiant de chaque image, 0 % aux événements au 04/12).

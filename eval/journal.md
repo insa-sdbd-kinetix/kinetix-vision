@@ -1198,3 +1198,82 @@ trajectoires immobiles. Code retiré.
 
 Rendus : `donnees/rendus/c1_ballon-ponts_20261217.mp4` (copié) et
 `c2_ballon-ponts_20261217.mp4` (encore sur gpu1 seulement).
+
+## 23/12 — SCRUM-203 : identités stables, rôles par personne, seuils du suivi
+
+Machine : srv-gei-gpu1 (2 RTX A4500). Détecteurs de joueurs et de ballon inchangés depuis le
+17/12 : tout ce qui suit vient après la détection.
+
+**Deux matchs de contrôle** : 117093 et 132877 (`configs/matchs/`), clips de 4 min. Ils avaient
+servi à valider le détecteur de joueurs, jamais à régler le suivi. Pas de GSR : seulement les
+mesures en pixels, par `eval/diagnostic_suivi.py` (même IDF1 que py-motmetrics à 0,003 près ;
+ses changements d'ID par minute sont plus élevés que les officiels, ne pas les comparer).
+
+**Diagnostic.** L'identité était le vrai point faible, pas la détection : avec des pistes
+parfaitement recollées, l'IDF1 serait de 0,91 sur C1 et 0,90 sur C2, contre 0,47 et 0,39.
+
+**Ce qui a été ajouté** (`vision/modules/suivi/identites.py`, `apparence.py`) :
+
+1. **Modèle d'apparence** (`entrainement/apparence_joueurs.py`) : ResNet18 affiné sur les
+   joueurs des 6 matchs d'entraînement (65 446 vignettes, 132 joueurs) et sur 42 000 vignettes
+   d'arbitres et de staff. 12 époques, 3 min. Sur des matchs jamais vus, 20 s plus tard, le bon
+   joueur est 1er sur ~22 dans 46 à 70 % des cas (ImageNet seul : 31 à 40 %).
+2. **Équipes** : on part de la couleur, puis une analyse discriminante sur l'apparence corrige.
+   99,5 à 99,9 % des vignettes dans la bonne équipe sur les 4 matchs (couleur seule : 88 % sur
+   117093, blanc contre bleu avec ombre et soleil).
+3. **Identités** : pistes coupées quand deux coéquipiers se croisent, puis morceaux réunis
+   selon une probabilité apprise (ressemblance, déplacement, place dans l'équipe ;
+   `entrainement/identites.py`). Jamais deux morceaux présents en même temps.
+4. **Intrus** : décision par personne et plus par piste. Un seul gardien par but ; une personne
+   trop loin du maillot de son équipe est écartée (arbitre en gris de 132877 compté comme
+   12e joueur pendant 4 min, remplaçants au poteau de corner de C2).
+5. **Seuils de ByteTrack** assouplis (`track_high_thresh` 0,6 -> 0,4) : les fausses pistes
+   sont maintenant écartées après coup. Trous de 12 images au plus comblés en ligne droite
+   (`state: interpolated`).
+
+| Pipeline complet | C1 17/12 | C1 23/12 | C2 17/12 | C2 23/12 | Objectif |
+|---|---|---|---|---|---|
+| IDF1 | 0,471 | **0,893** | 0,388 | **0,864** | 0,60 |
+| Changements d'ID /min | 53,5 | **32,6** | 63,3 | **28,4** | 5 |
+| Rappel | 0,945 | **0,950** | 0,908 | **0,931** | 0,85 |
+| Précision | 0,999 | 0,998 | 0,963 | **0,982** | 0,85 |
+| Accord des équipes | 0,960 | **0,989** | 0,998 | **0,999** | — |
+| Temps après détection (cache), énergie | 81 s, 3,2 Wh | 96 s, 5,6 Wh | 89 s, 3,4 Wh | 106 s, 5,8 Wh | — |
+
+| Contrôle (`diagnostic_suivi.py`) | IDF1 sans identités | IDF1 23/12 |
+|---|---|---|
+| 117093 | 0,449 | **0,902** |
+| 132877 | 0,664 | **0,948** |
+
+**Ces chiffres sont un peu optimistes** : les coefficients livrés sont appris sur ces 4 matchs.
+Score croisé, chaque match mesuré avec des coefficients appris sur les 3 autres : 0,886 (C1),
+0,858 (C2), 0,884 (117093), 0,928 (132877). Les autres réglages (seuils, `etrangete_max`,
+régularisation) ont été choisis en regardant les 4 matchs. Il faudra un 5e match pour confirmer.
+
+**Changements d'ID** : toujours loin de l'objectif de 5 /min. Il reste 24 à 27 identifiants pour
+22 joueurs ; beaucoup de changements sont des échanges brefs quand deux boîtes se recouvrent.
+
+**Vérité terrain** : sur 132877, les identités MOT des joueurs 5 et 12 (un blanc, un bleu) sont
+échangées en cours de clip. Une partie des erreurs mesurées vient de là.
+
+**Essayé, non retenu** :
+
+- Recollage sur le déplacement seul : IDF1 0,67 / 0,70 (C1 / C2), 0,55 / 0,87 (contrôle).
+- Apparence avec perte triplet, permutation des couleurs ou ResNet50 : égal ou moins bien.
+- Équipes par k-means sur l'apparence : un joueur bleu aux chaussures rouges classé chez les
+  blancs pendant tout le clip 117093.
+- Détection des joueurs en 3200, 3840 et 5120 px : pas mieux que 2560, et bien pire sur C2.
+- Ballon, comparaison au décor (médiane du clip, caméra fixe) : sépare bien le logo peint
+  (36 % des faux candidats de C1 retirés sans perdre un vrai ballon de la vérité pixel), mais la
+  trajectoire accroche alors un autre objet fixe et le ballon posé pour un coup franc est
+  perdu. Audit C1 : 34 justes au lieu de 39. En baissant la confiance au lieu de retirer :
+  aucun gain net. Code non gardé.
+
+**Extraits courts** : la décision par personne a moins d'images. Sur les 200 premières images de
+132877, un ailier arrêté sur la ligne de touche est pris pour un arbitre de touche.
+
+**Ballon : inchangé** (vérité pixel 92,8 % sur C1, 94,8 % sur C2). Ce qui reste faux : surtout
+les arrêts de jeu, où un ballon est affiché alors qu'il n'y en a pas en jeu, et les ballons hauts.
+
+**Poids** (hors Git) : `donnees/modeles/apparence/apparence.pt`. Sans ce fichier, `run.py`
+prévient et garde les pistes de ByteTrack telles quelles.

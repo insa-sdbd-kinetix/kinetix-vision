@@ -117,7 +117,10 @@ def main():
     largeur = metadata["pitch_dimensions_m"]["width"]
     with open(RACINE / "eval/videos.yaml", encoding="utf-8") as f:
         videos = yaml.safe_load(f)
-    extrait = infos_extrait(videos, metadata["video_id"])
+    # Un match hors de eval/videos.yaml se rend avec --video, sans --verite
+    extrait = None
+    if args.verite or not args.video:
+        extrait = infos_extrait(videos, metadata["video_id"])
     chemin_video = args.video or str(RACINE / extrait["source"])
     if args.sortie:
         sortie = Path(args.sortie)

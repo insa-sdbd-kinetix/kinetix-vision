@@ -1,0 +1,8 @@
+# Match 117093 de SoccerTrack v2 : validation du détecteur de joueurs, jamais utilisé pour les réglages.
+
+calibration:
+  type: soccertrack_v2
+  carte_distorsion: donnees/soccertrack_v2/raw/117093/117093_mapx.npy
+  homographie_terrain_vers_image: donnees/soccertrack_v2/raw/117093/117093_homography.npy
+  points: donnees/soccertrack_v2/raw/117093/117093_keypoints.json
+  table: donnees/cache/table_117093.npy
