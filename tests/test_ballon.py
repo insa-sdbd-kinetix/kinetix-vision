@@ -1,9 +1,74 @@
 import numpy as np
 
-from vision.modules.ballon.ballon import choisir_ballon
+from vision.modules.ballon.ballon import (
+    choisir_ballon,
+    retirer_immobiles,
+    sur_un_joueur,
+    trajectoire_ballon,
+)
+
+
+def boite(cx, cy, conf, cote=6.0):
+    """Boîte de ballon (x, y, largeur, hauteur, confiance) centrée sur (cx, cy)."""
+    return [cx - cote / 2, cy - cote / 2, cote, cote, conf]
 
 
 def test_garde_le_plus_confiant():
     b = np.array([[0, 0, 5, 5, 0.2], [10, 10, 5, 5, 0.7]])
     assert choisir_ballon(b)[0] == 10
     assert choisir_ballon(np.zeros((0, 5))) is None
+
+
+def test_candidat_sur_le_haut_d_un_joueur_rejete_pieds_autorises():
+    joueurs = np.array([[100, 100, 20, 50, 0.9]])  # boîte de y = 100 à 150
+    ballons = np.array([boite(110, 110, 0.5), boite(110, 147, 0.5), boite(300, 300, 0.5)])
+    np.testing.assert_array_equal(sur_un_joueur(ballons, joueurs), [True, False, False])
+    # Un joueur peu confiant ne compte pas
+    joueurs[0, 4] = 0.1
+    assert not sur_un_joueur(ballons, joueurs).any()
+
+
+def test_candidat_immobile_retire_ballon_en_mouvement_garde():
+    candidats = []
+    for t in range(40):
+        candidats.append(np.array([boite(500, 400, 0.6), boite(100 + 10 * t, 200, 0.3)]))
+    gardes, immobiles = retirer_immobiles(candidats)
+    for t in range(40):
+        assert len(immobiles[t]) == 1 and immobiles[t][0, 0] == 497
+        assert len(gardes[t]) == 1 and gardes[t][0, 1] == 197
+
+
+def test_trajectoire_suit_le_ballon_et_comble_les_trous():
+    images = list(range(100, 130))
+    candidats = []
+    for k, image in enumerate(images):
+        c = [boite(100 + 20 * k, 300, 0.4)]
+        if image in (110, 111):
+            c = []  # ballon caché deux images
+        c.append(boite(50 + 300 * (k % 3), 900, 0.35))  # bruit qui saute partout
+        candidats.append(np.array(c).reshape(-1, 5))
+
+    resultat = trajectoire_ballon(images, candidats, {"v_max_px": 40.0})
+
+    for k, image in enumerate(images):
+        position, interpole = resultat[image]
+        cx = position[0] + position[2] / 2
+        assert abs(cx - (100 + 20 * k)) < 1e-3
+        assert interpole == (image in (110, 111))
+    assert resultat[110][0][4] == 0.0
+
+
+def test_trajectoire_vide_sans_candidat_assez_sur():
+    candidats = [np.array([boite(100, 100, 0.05)]) for _ in range(5)]
+    assert trajectoire_ballon(list(range(5)), candidats) == {}
+    assert trajectoire_ballon([], []) == {}
+
+
+def test_images_sans_candidat():
+    """Cas réel : beaucoup d'images n'ont aucun candidat, tableau (0, 5)."""
+    vide = np.zeros((0, 5))
+    candidats = [vide, np.array([boite(100, 100, 0.9)]), vide, np.array([boite(110, 100, 0.9)])]
+    gardes, immobiles = retirer_immobiles(candidats)
+    assert len(gardes[0]) == 0 and len(immobiles[0]) == 0
+    resultat = trajectoire_ballon([0, 1, 2, 3], gardes, {"v_max_px": 40.0})
+    assert sorted(resultat) == [1, 2, 3] and resultat[2][1]

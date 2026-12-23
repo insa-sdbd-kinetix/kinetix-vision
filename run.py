@@ -23,7 +23,12 @@ import cv2
 import numpy as np
 import yaml
 
-from vision.modules.ballon.ballon import choisir_ballon
+from vision.modules.ballon.ballon import (
+    choisir_ballon,
+    retirer_immobiles,
+    sur_un_joueur,
+    trajectoire_ballon,
+)
 from vision.modules.equipes.equipes import (
     ARBITRE,
     attribuer_roles,
@@ -32,12 +37,15 @@ from vision.modules.equipes.equipes import (
     separer_equipes,
     vote_glissant,
 )
-from vision.modules.joueurs.joueurs import detecter, detecter_tuiles
+from vision.modules.joueurs.joueurs import detecter, detecter_tuiles, ids_par_nom
 from vision.modules.suivi.suivi import creer_tracker, suivre
 from vision.modules.terrain.terrain import table_projection
 from vision.modules.trajectoires.trajectoires import dans_terrain, lisser_piste, pieds, projeter
 
-ETAPES = ["lecture", "detection", "projection_filtre", "suivi", "equipes"]
+ETAPES = ["lecture", "detection", "projection_filtre", "suivi", "equipes", "ballon"]
+
+# Méthodes de détection du ballon (`ballon.methode` dans la config, ou --ballon)
+METHODES_BALLON = ["coco", "soccana"]
 
 # Nom des 4 coins du terrain dans le JSON de sortie (clés du fichier de points de calibration)
 COINS = {
@@ -180,8 +188,11 @@ def chemin_cache(args, cfg):
         taille = "tuiles" + str(cfg["detection"]["tuiles"]["taille"])
     else:
         taille = str(args.imgsz)
-    nom = f"{Path(args.video).stem}_{args.debut}-{args.fin}_{Path(args.modele).stem}_{taille}.npz"
-    return Path("donnees/cache/detections") / nom
+    nom = f"{Path(args.video).stem}_{args.debut}-{args.fin}_{Path(args.modele).stem}_{taille}"
+    # Avec un détecteur de ballon dédié, les ballons du cache ne viennent plus du même modèle
+    if methode_ballon(cfg) != "coco":
+        nom += f"_ballon-{methode_ballon(cfg)}"
+    return Path("donnees/cache/detections") / f"{nom}.npz"
 
 
 def charger_cache(chemin):
@@ -267,7 +278,121 @@ def reglages_suivi(args, cfg):
     return reglages
 
 
-def une_passe(args, cfg, modele, table, images_a_capturer, cache=None):
+def methode_ballon(cfg):
+    """Méthode de détection du ballon de la config.
+
+    Parameters
+    ----------
+    cfg : dict
+        Configuration du sport (section `ballon`, facultative).
+
+    Returns
+    -------
+    str
+        "coco" (baseline, par défaut) ou "soccana".
+    """
+    return (cfg.get("ballon") or {}).get("methode", "coco")
+
+
+def charger_detecteur_ballon(cfg):
+    """Charge le détecteur de ballon dédié, en téléchargeant ses poids la première fois.
+
+    Les poids vont dans `donnees/modeles/` (ignoré par Git), jamais dans le dépôt.
+
+    Parameters
+    ----------
+    cfg : dict
+        Configuration du sport (section `ballon`).
+
+    Returns
+    -------
+    modele : ultralytics.YOLO or None
+        None pour la méthode "coco" (le ballon vient alors du détecteur des personnes).
+    classes : dict or None
+        {"ballons": numéros des classes de ballon du modèle}.
+    """
+    if methode_ballon(cfg) == "coco":
+        return None, None
+    from ultralytics import YOLO
+
+    reglages = cfg["ballon"][methode_ballon(cfg)]
+    chemin = Path(reglages["dossier"]) / reglages["fichier"]
+    if not chemin.exists():
+        from huggingface_hub import hf_hub_download
+
+        hf_hub_download(
+            repo_id=reglages["depot"],
+            filename=reglages["fichier"],
+            revision=reglages.get("revision"),
+            local_dir=reglages["dossier"],
+        )
+    modele = YOLO(str(chemin))
+    ids = ids_par_nom(modele.names, "ball")
+    if not ids:
+        raise ValueError(f"Aucune classe de ballon dans {chemin} : {modele.names}")
+    return modele, {"ballons": ids}
+
+
+def detecter_ballons(modele, classes, image, cfg):
+    """Candidats ballon du détecteur dédié, sur des tuiles ou sur l'image entière.
+
+    Parameters
+    ----------
+    modele : ultralytics.YOLO
+        Détecteur de ballon déjà chargé.
+    classes : dict
+        {"ballons": numéros de classe}, voir `charger_detecteur_ballon`.
+    image : np.ndarray
+        Image BGR (h, w, 3).
+    cfg : dict
+        Configuration du sport (section `ballon`).
+
+    Returns
+    -------
+    np.ndarray
+        Candidats (m, 5) : x, y, largeur, hauteur, confiance.
+    """
+    reglages = cfg["ballon"][methode_ballon(cfg)]
+    tuiles = reglages.get("tuiles")
+    if tuiles:
+        detections = detecter_tuiles(
+            modele,
+            image,
+            tuiles["taille"],
+            tuiles["recouvrement"],
+            reglages["conf"],
+            classes=classes,
+        )
+    else:
+        detections = detecter(modele, image, reglages["imgsz"], reglages["conf"], classes=classes)
+    return detections["ballons"]
+
+
+def choisir_ballons_extrait(images, cfg):
+    """Choisit le ballon de chaque image à partir des candidats de tout l'extrait.
+
+    Méthode "soccana" : retrait des candidats immobiles, puis trajectoire la plus cohérente,
+    trous comblés (voir `ballon.trajectoire_ballon`). Modifie `images` sur place : clés
+    `ballon` et `ballon_interpole`.
+
+    Parameters
+    ----------
+    images : list of dict
+        Sortie de `une_passe`, avec la clé `candidats_ballon`.
+    cfg : dict
+        Configuration du sport (section `ballon`).
+    """
+    reglages = cfg["ballon"]
+    candidats = [im["candidats_ballon"] for im in images]
+    gardes, _ = retirer_immobiles(candidats, **reglages.get("immobiles", {}))
+    numeros = [im["numero"] for im in images]
+    trajectoire = trajectoire_ballon(numeros, gardes, reglages.get("trajectoire"))
+    for im in images:
+        if im["numero"] in trajectoire:
+            im["ballon"], im["ballon_interpole"] = trajectoire[im["numero"]]
+
+
+def une_passe(args, cfg, modele, table, images_a_capturer, cache=None, detecteur_ballon=None):
     """Fait passer toute la vidéo dans le pipeline, une fois.
 
     Parameters
@@ -285,6 +410,9 @@ def une_passe(args, cfg, modele, table, images_a_capturer, cache=None):
     cache : dict or None, optional
         Détections déjà calculées, {numéro d'image: détections}. Une image absente du cache
         passe dans YOLO, et ses détections y sont ajoutées. None = pas de cache.
+    detecteur_ballon : tuple or None, optional
+        (modèle, classes) du détecteur de ballon dédié, voir `charger_detecteur_ballon`.
+        None = ballons du détecteur des personnes (méthode "coco").
 
     Returns
     -------
@@ -325,6 +453,8 @@ def une_passe(args, cfg, modele, table, images_a_capturer, cache=None):
             )
         else:
             detections = detecter(modele, image, args.imgsz, cfg["detection"]["conf"])
+        if detecteur_ballon is not None and not (cache is not None and numero in cache):
+            detections["ballons"] = detecter_ballons(*detecteur_ballon, image, cfg)
         if cache is not None:
             cache[numero] = detections
 
@@ -342,7 +472,15 @@ def une_passe(args, cfg, modele, table, images_a_capturer, cache=None):
         # Même filtre hors terrain pour le ballon : sinon un ballon posé au bord de la touche,
         # immobile et bien visible, gagne sur toutes les images (vu sur V1 le 19/11).
         ballons = detections["ballons"]
-        ballon = choisir_ballon(ballons[filtre_terrain(ballons, table, cfg)])
+        ballons = ballons[filtre_terrain(ballons, table, cfg)]
+        if methode_ballon(cfg) == "coco":
+            ballon = choisir_ballon(ballons)
+        else:
+            # Le ballon est choisi après la boucle, sur la trajectoire de tout l'extrait.
+            # Ici on retire seulement les candidats posés sur le haut d'un joueur.
+            filtre_joueur = cfg["ballon"].get("filtre_joueur", {})
+            ballons = ballons[~sur_un_joueur(ballons, personnes[garde], **filtre_joueur)]
+            ballon = None
 
         images.append(
             {
@@ -350,6 +488,8 @@ def une_passe(args, cfg, modele, table, images_a_capturer, cache=None):
                 "pistes": pistes,
                 "couleurs": couleurs,
                 "ballon": ballon,
+                "ballon_interpole": False,
+                "candidats_ballon": ballons,
                 "n_brut": len(personnes),
                 "n_filtre": int(garde.sum()),
             }
@@ -362,6 +502,11 @@ def une_passe(args, cfg, modele, table, images_a_capturer, cache=None):
         temps["suivi"] += t4 - t3
         temps["equipes"] += t5 - t4
     video.release()
+
+    if methode_ballon(cfg) != "coco":
+        t0 = time.perf_counter()
+        choisir_ballons_extrait(images, cfg)
+        temps["ballon"] += time.perf_counter() - t0
 
     # Équipes : k-means à 2 groupes sur toute la vidéo, vote par piste, puis arbitres
     # repérés par la couleur de leur tenue si le match en a (equipes.arbitre dans la config).
@@ -504,7 +649,7 @@ def construire_resultat(args, cfg, table, images, roles, fps, resolution):
                     "video_bbox_px": arrondir(ballon[:4], 1),
                     "position_m": arrondir(position, 3),
                     "confidence": round(float(ballon[4]), 3),
-                    "state": "detected",
+                    "state": "interpolated" if im.get("ballon_interpole") else "detected",
                 }
             )
 
@@ -689,6 +834,12 @@ def lire_arguments():
     parseur.add_argument("--repetitions", type=int, default=1)
     parseur.add_argument("--arbitre", default=None, help="couleur de l'arbitre, ou 'aucun'")
     parseur.add_argument(
+        "--ballon",
+        default=None,
+        choices=METHODES_BALLON,
+        help="détection du ballon (remplace ballon.methode de la config)",
+    )
+    parseur.add_argument(
         "--reglage-suivi",
         action="append",
         default=[],
@@ -722,6 +873,8 @@ def main():
         cfg["equipes"]["arbitre"] = args.arbitre
     if args.vote_fenetre is not None:
         cfg["equipes"]["vote_fenetre_s"] = args.vote_fenetre
+    if args.ballon is not None:
+        cfg.setdefault("ballon", {})["methode"] = args.ballon
     if args.modele is None:
         args.modele = cfg["detection"]["modele"]
     if args.imgsz is None:
@@ -747,6 +900,8 @@ def main():
         taille = str(args.imgsz)
     arbitre = cfg["equipes"]["arbitre"] or "aucun"
     nom = f"{args.video_id}_{Path(args.modele).stem}_{taille}_{args.tracker}_arb-{arbitre}"
+    if methode_ballon(cfg) != "coco":
+        nom += "_ballon-" + methode_ballon(cfg)
     if args.etiquette:
         nom += "_" + args.etiquette
     if args.sortie:
@@ -761,6 +916,9 @@ def main():
 
     t0 = time.perf_counter()
     modele = YOLO(args.modele)
+    detecteur_ballon = None
+    if methode_ballon(cfg) != "coco":
+        detecteur_ballon = charger_detecteur_ballon(cfg)
     table = charger_table(cfg)
     temps_chargement = time.perf_counter() - t0
 
@@ -789,7 +947,7 @@ def main():
             energie.start()
         t0 = time.perf_counter()
         images, temps, roles, infos_equipes, captures = une_passe(
-            args, cfg, modele, table, images_a_capturer, cache
+            args, cfg, modele, table, images_a_capturer, cache, detecteur_ballon
         )
         totaux.append(time.perf_counter() - t0)
         if energie is not None:
@@ -840,6 +998,10 @@ def main():
         "k_equipes": 2,
         "arbitre": cfg["equipes"]["arbitre"],
         "filtre_ballon": True,  # ballons hors terrain retirés (depuis le 19/11 16 h)
+        "methode_ballon": methode_ballon(cfg),
+        "reglages_ballon": (cfg.get("ballon") or {}).get(methode_ballon(cfg)),
+        "ballon_images": sum(1 for im in images if im["ballon"] is not None),
+        "ballon_images_interpolees": sum(1 for im in images if im["ballon_interpole"]),
         "lissage_s": cfg["trajectoires"]["lissage_s"],
         "reglages_suivi": " ".join(
             f"{cle}={valeur}" for cle, valeur in reglages_suivi(args, cfg).items()

@@ -68,6 +68,7 @@ COLONNES = [
     "k_equipes",
     "arbitre",
     "filtre_ballon",
+    "methode_ballon",
     "lissage_s",
     "repetitions",
     "protocole",
@@ -88,6 +89,7 @@ COLONNES = [
     "vitesses_sup_10ms_pct",
     "ballon_taux_1m",
     "ballon_n_images",
+    "ballon_present_pct",
     "equipes_accord",
     "vote_equipes_s",
     "pistes_arbitres",
@@ -100,6 +102,7 @@ COLONNES = [
     "temps_projection_filtre_s",
     "temps_suivi_s",
     "temps_equipes_s",
+    "temps_ballon_s",
     "energie_wh",
     "ram_max_go",
     "cpu",
@@ -153,6 +156,7 @@ COLONNES_AFFICHEES = [
     "vitesses_sup_10ms_pct",
     "ballon_taux_1m",
     "ballon_n_images",
+    "ballon_present_pct",
     "equipes_accord",
     "temps_total_s",
     "energie_wh",
@@ -380,6 +384,10 @@ def evaluer(chemin_resultat, chemin_videos):
     ligne["pistes_arbitres"] = len(essai["equipes"]["pistes_arbitres"])
     ligne["vote_equipes_s"] = essai["equipes"].get("vote_fenetre_s")
     ligne["filtre_ballon"] = essai.get("filtre_ballon", False)
+    # Essais d'avant le 16/12 : toujours la baseline COCO
+    ligne["methode_ballon"] = essai.get("methode_ballon", "coco")
+    # Part des images de l'extrait où le résultat donne un ballon (détecté ou interpolé)
+    ligne["ballon_present_pct"] = 100 * len(pred["ballon"]) / max(len(images), 1)
     if essai["temps_total_s"] is None:
         ligne["temps_par_image_s"] = float("nan")
     else:

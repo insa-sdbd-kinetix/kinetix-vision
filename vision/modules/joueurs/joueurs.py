@@ -11,6 +11,10 @@ from torchvision.ops import batched_nms
 PERSONNE = 0
 BALLON = 32
 
+# Classes gardées par défaut : {nom du groupe: numéros de classe du modèle}. Un autre modèle
+# (par exemple le détecteur de ballon soccana) passe ses propres numéros, voir `ids_par_nom`.
+CLASSES_COCO = {"personnes": [PERSONNE], "ballons": [BALLON]}
+
 
 def boites_vers_tableau(boites):
     """Convertit les boîtes Ultralytics en tableau numpy.
@@ -39,28 +43,76 @@ def boites_vers_tableau(boites):
     return tableau
 
 
-def separer_classes(tableau):
+def ids_par_nom(noms, *mots):
+    """Numéros des classes dont le nom contient l'un des mots (sans tenir compte de la casse).
+
+    Parameters
+    ----------
+    noms : dict
+        {numéro: nom} des classes du modèle (`modele.names` chez Ultralytics).
+    *mots : str
+        Par exemple "ball".
+
+    Returns
+    -------
+    list of int
+        Par exemple [1] pour le modèle soccana (0 Player, 1 Ball, 2 Referee).
+    """
+    ids = []
+    for numero, nom in noms.items():
+        for mot in mots:
+            if mot.lower() in str(nom).lower():
+                ids.append(int(numero))
+                break
+    return ids
+
+
+def liste_classes(classes):
+    """Tous les numéros de classe à demander au modèle.
+
+    Parameters
+    ----------
+    classes : dict
+        {nom du groupe: numéros de classe}, voir `CLASSES_COCO`.
+
+    Returns
+    -------
+    list of int
+    """
+    numeros = []
+    for ids in classes.values():
+        numeros.extend(ids)
+    return sorted(set(numeros))
+
+
+def separer_classes(tableau, classes=None):
     """Sépare les personnes et les ballons.
 
     Parameters
     ----------
     tableau : np.ndarray
         Tableau (n, 6) rendu par `boites_vers_tableau`.
+    classes : dict or None, optional
+        {nom du groupe: numéros de classe}. None = `CLASSES_COCO`.
 
     Returns
     -------
     dict
         {"personnes": (n, 5), "ballons": (m, 5)}, colonnes x, y, largeur, hauteur, confiance.
+        Un groupe sans numéro de classe est vide.
     """
-    est_personne = tableau[:, 5] == PERSONNE
-    est_ballon = tableau[:, 5] == BALLON
-    return {
-        "personnes": tableau[est_personne, :5],
-        "ballons": tableau[est_ballon, :5],
-    }
+    if classes is None:
+        classes = CLASSES_COCO
+    groupes = {"personnes": [], "ballons": []}
+    groupes.update(classes)
+    resultat = {}
+    for nom, ids in groupes.items():
+        garde = np.isin(tableau[:, 5], ids)
+        resultat[nom] = tableau[garde, :5]
+    return resultat
 
 
-def detecter(modele, image, imgsz, conf):
+def detecter(modele, image, imgsz, conf, classes=None):
     """Détecte les personnes et les ballons sur l'image entière.
 
     Parameters
@@ -73,17 +125,21 @@ def detecter(modele, image, imgsz, conf):
         Taille à laquelle YOLO redimensionne l'image (côté le plus long, en pixels).
     conf : float
         Seuil de confiance minimal.
+    classes : dict or None, optional
+        {nom du groupe: numéros de classe}. None = `CLASSES_COCO`.
 
     Returns
     -------
     dict
         {"personnes": (n, 5), "ballons": (m, 5)}, voir `separer_classes`.
     """
+    if classes is None:
+        classes = CLASSES_COCO
     resultats = modele.predict(
-        image, imgsz=imgsz, conf=conf, classes=[PERSONNE, BALLON], verbose=False
+        image, imgsz=imgsz, conf=conf, classes=liste_classes(classes), verbose=False
     )
     tableau = boites_vers_tableau(resultats[0].boxes)
-    return separer_classes(tableau)
+    return separer_classes(tableau, classes)
 
 
 def positions_tuiles(longueur_image, taille, pas):
@@ -109,7 +165,7 @@ def positions_tuiles(longueur_image, taille, pas):
     return positions
 
 
-def detecter_tuiles(modele, image, taille, recouvrement, conf, iou_nms=0.5):
+def detecter_tuiles(modele, image, taille, recouvrement, conf, iou_nms=0.5, classes=None):
     """Détecte sur des tuiles carrées à la résolution d'origine (principe de SAHI).
 
     Les tuiles se recouvrent un peu. Un joueur coupé entre deux tuiles est donc détecté deux
@@ -129,12 +185,16 @@ def detecter_tuiles(modele, image, taille, recouvrement, conf, iou_nms=0.5):
         Seuil de confiance minimal.
     iou_nms : float, optional
         Recouvrement au-delà duquel deux boîtes sont des doublons.
+    classes : dict or None, optional
+        {nom du groupe: numéros de classe}. None = `CLASSES_COCO`.
 
     Returns
     -------
     dict
         {"personnes": (n, 5), "ballons": (m, 5)}, voir `separer_classes`.
     """
+    if classes is None:
+        classes = CLASSES_COCO
     hauteur, largeur = image.shape[:2]
     pas = max(int(taille * (1 - recouvrement)), 1)
 
@@ -143,7 +203,7 @@ def detecter_tuiles(modele, image, taille, recouvrement, conf, iou_nms=0.5):
         for x0 in positions_tuiles(largeur, taille, pas):
             tuile = image[y0 : y0 + taille, x0 : x0 + taille]
             resultats = modele.predict(
-                tuile, imgsz=taille, conf=conf, classes=[PERSONNE, BALLON], verbose=False
+                tuile, imgsz=taille, conf=conf, classes=liste_classes(classes), verbose=False
             )
             tableau = boites_vers_tableau(resultats[0].boxes)
             # Coordonnées de la tuile -> coordonnées de l'image entière
@@ -163,4 +223,4 @@ def detecter_tuiles(modele, image, taille, recouvrement, conf, iou_nms=0.5):
             iou_nms,
         )
         tout = tout[garde.numpy()]
-    return separer_classes(tout)
+    return separer_classes(tout, classes)
