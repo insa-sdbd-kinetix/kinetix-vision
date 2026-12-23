@@ -1,5 +1,5 @@
 # Configuration du pipeline football : réglages communs à tous les matchs.
-# Ce qui dépend du match (calibration, couleur de l'arbitre) est dans configs/matchs/<match>.yaml.
+# Ce qui dépend du match (calibration) est dans configs/matchs/<match>.yaml.
 sport: football
 match: "128057"       # match par défaut ; run.py --match pour un autre
 
@@ -8,7 +8,12 @@ terrain:
   largeur_m: 68.0
 
 detection:
-  modele: donnees/modeles/yolo11n.pt
+  # YOLO11s affiné sur les clips MOT des 6 matchs d'entraînement SoccerTrack v2 (SCRUM-203,
+  # entrainement/jeu_joueurs.py), à 2 classes : person (joueurs et gardiens, boîtes MOT) et
+  # autre (arbitres, remplaçants, staff : boîtes d'un YOLO11x COCO hors des boîtes MOT).
+  # best.pt = 2 classes (17/12, après le jeu SCRUM-203 « joueurs2 ») ; best_v1.pt = 1 classe.
+  # Poids sous donnees/ (jamais dans Git) ; repli : donnees/modeles/yolo11n.pt.
+  modele: donnees/modeles/joueurs_kinetix/best.pt
   imgsz: 2560         # décision 6 : haute résolution (rappel 0,95 contre 0,67 en 1280 sur V3)
   conf: 0.1           # bas exprès : ByteTrack utilise les détections faibles en 2e passe
   tuiles:             # découpage en tuiles (principe de SAHI), avec --tuiles
@@ -27,13 +32,20 @@ suivi:
     # SCRUM-123 (24/11) : moins de pistes parasites dans les regroupements. IDF1 +0,02 sur V1,
     # +0,016 sur V2, accord des équipes inchangé. match_thresh=0.9 gagnait plus en IDF1 mais
     # faisait perdre 6 points d'accord des équipes sur V1 (voir journal).
-    new_track_thresh: 0.4
+    # SCRUM-203 (17/12), avec le détecteur affiné, plus confiant : seuils relevés. C1 : IDF1
+    # 0,415 -> 0,435, changements d'ID 80 -> 56 /min ; C2 : 0,231 -> 0,306, 343 -> 114 /min.
+    # Coût : rappel -0,017 et accord des équipes -0,05 sur C1 (voir journal).
+    track_high_thresh: 0.6
+    new_track_thresh: 0.7
 
 ballon:
   # coco = baseline (ballon COCO le plus confiant de chaque image, 0 % aux événements au 04/12).
   # soccana = détecteur dédié + trajectoire sur l'extrait (essais du 06/12, pas encore mesuré
   # avec le protocole). Se choisit aussi en ligne de commande : run.py --ballon soccana.
-  methode: coco
+  # kinetix = détecteur affiné de l'équipe, retenu le 17/12 (92 % juste sur C1 et C2, vérité
+  # pixel de 160 images).
+  methode: kinetix
+  marge_tuiles_m: 5.0   # tuiles ballon sautées si entièrement à plus de 5 m du terrain
   soccana:
     # YOLO11n entraîné en 1280 px sur Soccana_player_ball_detection_v1 (classes Player, Ball,
     # Referee). Aucune licence indiquée sur la fiche Hugging Face. Poids téléchargés la
@@ -47,27 +59,82 @@ ballon:
     tuiles:             # tuiles à la résolution du modèle : le ballon garde sa taille réelle
       taille: 1280
       recouvrement: 0.1
-  filtre_joueur:        # retire les candidats sur le haut d'un joueur (pieds autorisés)
+      imgsz: 1280       # taille passée au modèle ; > taille = tuile agrandie (run.py --ballon-tuile)
+  kinetix:
+    # Détecteur de ballon affiné par l'équipe (SCRUM-203, entrainement/), une seule classe.
+    # Entraîné sur des tuiles de 320 px agrandies x2 : le ballon (~10 px) en fait ~20 au modèle.
+    # best.pt = YOLO11s, 6e époque du tour 3 (v3s) ; best_v3.pt = YOLO11n précédent.
+    # Poids sous donnees/ (jamais dans Git), à copier à la main sur chaque poste.
+    dossier: donnees/modeles/ballon_kinetix
+    fichier: best.pt
+    # Seuil bas (17/12 après-midi) : les candidats faibles (ballon en l'air, flou de bougé)
+    # ne servent qu'aux ponts entre deux détections sûres (`ponts`), la trajectoire ne prend
+    # que ceux au-dessus de `conf_trajectoire`.
+    conf: 0.01
+    imgsz: 1280         # utilisé seulement sans tuiles
+    # Demi-précision sur GPU (17/12) : 224 -> 133 ms par image sur RTX A4500, mêmes candidats
+    # sur 100 images de C1. Ignoré sur CPU.
+    precision: 16
+    # Détecteur temporel (entrainement/tuiles_temporelles.py) : écart en images entre les
+    # 3 canaux (t-2, t, t+2). 0 = détecteur ordinaire sur l'image en couleur.
+    temporel: 0
+    # Filtre « sur un joueur » coupé (part_haute 0) : sur 160 images annotées au pixel
+    # (eval/verite_ballon/), il retirait surtout de vrais ballons (touches, gardien, conduite) ;
+    # v3 passe de 81 à 83 % juste sur C1 et de 86 à 88 % sur C2 sans lui (journal du 17/12).
+    filtre_joueur:
+      part_haute: 0.0
+    tuiles:
+      taille: 320
+      recouvrement: 0.15
+      imgsz: 640
+  filtre_joueur:       # retire les candidats sur le haut d'un joueur (pieds autorisés)
     part_haute: 0.7
     conf_min: 0.3
   immobiles:            # retire les candidats fixes (ballon posé hors jeu, point de penalty)
-    fenetre: 15
+    # ±50 images (2 s de chaque côté), immobile sur 90 % d'entre elles. Avec ±15 images et
+    # 50 %, un ballon au pied d'un joueur arrêté ou tenu pour une touche était retiré : sur la
+    # vérité au pixel, v3 passe de 83 à 89 % juste (C1) et de 88 à 94 % (C2) (journal 17/12).
+    # 80 -> 90 % (17/12 après-midi) : le ballon posé pour un coup franc reste plus souvent.
+    fenetre: 50
     rayon_px: 4.0
-    part: 0.5
+    part: 0.9
+  conf_trajectoire: 0.05  # candidats pris par la trajectoire ; les plus faibles : ponts seuls
   trajectoire:
-    # À régler sur nos vidéos : l'essai du 06/12 était en 1280 x 720 à 60 im/s (25 px).
-    # SoccerTrack : 4096 px pour ~110 m à 25 im/s ; tir à ~30 m/s = ~1,2 m soit 40-60 px.
-    v_max_px: 60.0
+    # SoccerTrack : 4096 px pour ~110 m à 25 im/s ; tir à ~30 m/s = ~1,2 m soit 40-60 px,
+    # bien plus près de la caméra ou en l'air. Avec 60 px et un coût de 0,3, la trajectoire
+    # contournait le ballon d'un tir ou d'une passe en l'air (17/12 après-midi) : 150 px et 0,05.
+    v_max_px: 150.0
     trou_max: 6         # images sans candidat tolérées dans une trajectoire (0,24 s)
-    poids_distance: 0.3
+    poids_distance: 0.05
     penalite_trou: 0.1
     score_min: 1.2
     chaines_max: 20
     interpoler: true    # images comblées notées state: interpolated dans le result.json
+  # chaines_max vaut par fenêtre de 250 images (10 s) : un clip de 4 min en a 24.
+  fenetre_images: 250
+  ponts:                # trous entre deux détections comblés (vision/modules/ballon, relier_trous)
+    # Chemin le plus cohérent parmi les candidats faibles, puis ligne droite ; aucun pont
+    # entre deux positions incompatibles. Le ballon lent (conduite) est collé au pied proche.
+    trou_max: 25        # 1 s au plus (à 2 s, l'audit à l'œil trouve trop de ballons inventés)
+    v_max_px: 80.0      # plus lent que la trajectoire : un pont rapide relie souvent deux faux
+    poids_distance: 0.3
+    penalite_trou: 0.1
+    bonus: 0.05         # gain d'un candidat faible pris dans le pont, en plus de sa confiance
+    v_lente_px: 8.0     # en dessous, ballon au pied d'un joueur (pieds à moins de rayon_px)
+    rayon_px: 40.0
 
 equipes:
-  # k-means à 2 groupes pour les équipes. La couleur de l'arbitre est donnée par match
-  # (configs/matchs/<match>.yaml). Le k=3 du 19/11 ne trouvait pas les arbitres (journal du 23/11).
-  # Vote de l'équipe : 0 = sur toute la piste. Une fenêtre glissante (en secondes) a été
-  # essayée le 24/11 : meilleure sur V2, moins bonne sur V1 (voir journal). Non retenue.
-  vote_fenetre_s: 0
+  # SCRUM-203 (17/12) : équipe de chaque détection (k-means à 2 groupes sur la couleur du torse
+  # et du short, vision/modules/equipes), suivi qui tient compte de l'équipe, puis équipe lissée
+  # le long de chaque piste. Rôles, dans l'ordre : gardien = la personne la plus proche de sa
+  # ligne de but ; arbitre (type referee : arbitres, remplaçants, staff) = piste surtout hors
+  # des lignes, ou surtout de classe « autre » (détecteur à 2 classes), ou dont la couleur est
+  # loin des deux équipes. La couleur de l'arbitre par match (23/11 au 17/12) n'est plus
+  # utilisée : elle prenait le gardien de C1 et des joueurs de C2 à l'ombre pour des arbitres.
+  part_incertaine: 0.3        # part des détections, les moins sûres, d'équipe inconnue au suivi
+  penalite_suivi: 0.3         # coût ajouté (distance 1 - IoU) pour relier deux équipes (1 : casse)
+  penalite_changement: 100.0  # changement d'équipe d'une piste, en détections sûres (5 à 200)
+  part_hors_lignes: 0.5       # part des détections hors des lignes (arbitres de touche, staff)
+  marge_lignes_m: 0.3
+  part_autre: 0.5             # 0,2-0,3 : moins de faux joueurs, mais 5 % de joueurs en arbitres
+  ecart_couleur_max: 1.7      # 1,5 à 2,2 essayés sur C1 / C2 (journal du 17/12)

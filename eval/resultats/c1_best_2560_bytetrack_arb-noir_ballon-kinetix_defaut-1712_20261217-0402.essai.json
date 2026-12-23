@@ -1,0 +1,93 @@
+{
+  "nom": "c1_best_2560_bytetrack_arb-noir_ballon-kinetix_defaut-1712",
+  "date": "2026-12-17T04:45:52",
+  "resultat": "eval/resultats/c1_best_2560_bytetrack_arb-noir_ballon-kinetix_defaut-1712_20261217-0402.json",
+  "video": "donnees/soccertrack_v2/mot/clips/128057.mp4",
+  "match": "128057",
+  "video_id": "c1",
+  "debut": 0,
+  "fin": 5976,
+  "n_images": 5976,
+  "resolution": [
+    4096,
+    1080
+  ],
+  "modele": "donnees/modeles/joueurs_kinetix/best.pt",
+  "imgsz": 2560,
+  "tuiles": false,
+  "tracker": "bytetrack",
+  "conf": 0.1,
+  "marge_filtre_m": 2.0,
+  "k_equipes": 2,
+  "arbitre": "noir",
+  "filtre_ballon": true,
+  "methode_ballon": "kinetix",
+  "reglages_ballon": {
+    "dossier": "donnees/modeles/ballon_kinetix",
+    "fichier": "best.pt",
+    "conf": 0.05,
+    "imgsz": 1280,
+    "temporel": 0,
+    "filtre_joueur": {
+      "part_haute": 0.0
+    },
+    "tuiles": {
+      "taille": 320,
+      "recouvrement": 0.15,
+      "imgsz": 640
+    }
+  },
+  "ballon_images": 5768,
+  "ballon_images_interpolees": 1097,
+  "lissage_s": 0.5,
+  "reglages_suivi": "track_high_thresh=0.6 new_track_thresh=0.7",
+  "detections_en_cache": false,
+  "repetitions": 1,
+  "temps_chargement_s": 0.23,
+  "temps_total_s": 2583.86,
+  "temps_total_s_reps": [
+    2583.86
+  ],
+  "temps_etapes_s": {
+    "lecture": 13.61,
+    "detection": 2462.37,
+    "projection_filtre": 0.66,
+    "suivi": 6.63,
+    "equipes": 94.98,
+    "ballon": 3.99
+  },
+  "energie_wh": 213.968,
+  "energie_wh_reps": [
+    213.968
+  ],
+  "ram_max_go": 2.2,
+  "detections_brutes": 134271,
+  "detections_apres_filtre": 132452,
+  "equipes": {
+    "taille_groupes": [
+      91517,
+      31266
+    ],
+    "arbitre": "noir",
+    "vote_fenetre_s": 0,
+    "pistes_arbitres": [
+      48,
+      88,
+      98,
+      115,
+      122,
+      154,
+      198
+    ]
+  },
+  "machine": {
+    "cpu": "Intel(R) Xeon(R) Gold 6426Y",
+    "threads": 64,
+    "ram_totale_go": 263.6,
+    "gpu": "NVIDIA RTX A4500",
+    "systeme": "Linux-7.0.0-44-generic-x86_64-with-glibc2.39",
+    "python": "3.13.9",
+    "torch": "2.14.1+cu126",
+    "ultralytics": "8.4.215"
+  }
+}

@@ -18,6 +18,8 @@ class FauxModele:
         self.appels = 0
 
     def predict(self, image, **_):
+        if isinstance(image, list):  # lot de tuiles : un résultat par tuile
+            return [r for tuile in image for r in FauxModele.predict(self, tuile)]
         h, w = image.shape[:2]
         boites = [[w / 2 - 10, h / 2 - 20, w / 2 + 10, h / 2 + 20, 0.9, PERSONNE]]
         if self.appels == 0:
@@ -62,3 +64,79 @@ def test_autre_modele_classes_par_nom():
     )
     assert det["personnes"].shape == (0, 5)
     np.testing.assert_allclose(det["ballons"], [[10, 10, 6, 6, 0.4]])
+
+
+def test_tuiles_agrandies_passent_imgsz_au_modele():
+    # Tuiles de 100 px agrandies à 400 : le modèle reçoit imgsz=400, les boîtes restent en
+    # pixels de l'image d'origine (Ultralytics les ramène à la taille de la tuile).
+    tailles = []
+
+    class Espion(FauxModele):
+        def predict(self, image, imgsz=None, **kwargs):
+            tailles.append(imgsz)
+            return super().predict(image, **kwargs)
+
+    det = detecter_tuiles(
+        Espion(),
+        np.zeros((100, 300, 3), np.uint8),
+        taille=100,
+        recouvrement=0.0,
+        conf=0.1,
+        imgsz=400,
+    )
+    assert set(tailles) == {400}
+    np.testing.assert_allclose(sorted(det["personnes"][:, 0]), [40, 140, 240])
+
+
+def test_tuiles_par_lots_donnent_les_memes_boites():
+    image = np.zeros((100, 300, 3), np.uint8)
+    une = detecter_tuiles(FauxModele(), image, taille=100, recouvrement=0.0, conf=0.1, lot=1)
+    lots = detecter_tuiles(FauxModele(), image, taille=100, recouvrement=0.0, conf=0.1, lot=2)
+    np.testing.assert_allclose(une["personnes"], lots["personnes"])
+    np.testing.assert_allclose(une["ballons"], lots["ballons"])
+
+
+def test_ids_ballon_accepte_un_modele_a_une_classe():
+    from vision.modules.joueurs.joueurs import ids_ballon
+
+    assert ids_ballon({0: "Player", 1: "Ball"}) == [1]
+    assert ids_ballon({0: "item"}) == [0]
+    assert ids_ballon({0: "person", 1: "car"}) == []
+
+
+def test_detecter_tuiles_saute_les_tuiles_hors_masque():
+    class Compteur(FauxModele):
+        vues = 0
+
+        def predict(self, image, **kwargs):
+            Compteur.vues += len(image)
+            return FauxModele.predict(self, image, **kwargs)
+
+    image = np.zeros((100, 200, 3), np.uint8)
+    masque = np.zeros((100, 200), bool)
+    masque[10, 150] = True
+    detecter_tuiles(Compteur(), image, taille=100, recouvrement=0.0, conf=0.1, masque=masque)
+    assert Compteur.vues == 1
+
+
+def test_classes_du_modele_a_deux_classes():
+    from vision.modules.joueurs.joueurs import classes_du_modele
+
+    assert classes_du_modele({0: "person", 1: "autre"}) == {
+        "personnes": [0],
+        "autres": [1],
+        "ballons": [],
+    }
+    assert classes_du_modele({0: "person", 32: "sports ball"})["ballons"] == [32]
+
+
+def test_fusionner_classes_garde_la_boite_la_plus_confiante():
+    from vision.modules.joueurs.joueurs import fusionner_classes
+
+    personnes = np.array([[0, 0, 10, 20, 0.9], [50, 0, 10, 20, 0.4]], np.float32)
+    autres = np.array([[1, 0, 10, 20, 0.5], [51, 0, 10, 20, 0.8], [90, 0, 10, 20, 0.7]])
+    boites, est_autre = fusionner_classes(personnes, autres)
+    assert boites[:, 0].tolist() == [0, 51, 90]
+    assert est_autre.tolist() == [False, True, True]
+    boites, est_autre = fusionner_classes(personnes, np.zeros((0, 5)))
+    assert len(boites) == 2 and not est_autre.any()

@@ -1,0 +1,96 @@
+{
+  "nom": "c1_joueurs_s5_2560_bytetrack_arb-noir_ballon-kinetix_joueurs_s5-buf150",
+  "date": "2026-12-17T03:13:57",
+  "resultat": "eval/resultats/c1_joueurs_s5_2560_bytetrack_arb-noir_ballon-kinetix_joueurs_s5-buf150_20261217-0310.json",
+  "video": "donnees/soccertrack_v2/mot/clips/128057.mp4",
+  "match": "128057",
+  "video_id": "c1",
+  "debut": 0,
+  "fin": 5976,
+  "n_images": 5976,
+  "resolution": [
+    4096,
+    1080
+  ],
+  "modele": "donnees/modeles/essais/joueurs_s5.pt",
+  "imgsz": 2560,
+  "tuiles": false,
+  "tracker": "bytetrack",
+  "conf": 0.1,
+  "marge_filtre_m": 2.0,
+  "k_equipes": 2,
+  "arbitre": "noir",
+  "filtre_ballon": true,
+  "methode_ballon": "kinetix",
+  "reglages_ballon": {
+    "dossier": "donnees/modeles/essais",
+    "fichier": "v3s_e6.pt",
+    "conf": 0.05,
+    "imgsz": 1280,
+    "temporel": 0,
+    "filtre_joueur": {
+      "part_haute": 0.0
+    },
+    "tuiles": {
+      "taille": 320,
+      "recouvrement": 0.15,
+      "imgsz": 640
+    }
+  },
+  "ballon_images": 5768,
+  "ballon_images_interpolees": 1097,
+  "lissage_s": 0.5,
+  "reglages_suivi": "new_track_thresh=0.4 track_buffer=150",
+  "detections_en_cache": true,
+  "repetitions": 1,
+  "temps_chargement_s": 2.19,
+  "temps_total_s": 181.23,
+  "temps_total_s_reps": [
+    181.23
+  ],
+  "temps_etapes_s": {
+    "lecture": 15.54,
+    "detection": 0.02,
+    "projection_filtre": 1.09,
+    "suivi": 10.79,
+    "equipes": 146.37,
+    "ballon": 5.33
+  },
+  "energie_wh": 7.037,
+  "energie_wh_reps": [
+    7.037
+  ],
+  "ram_max_go": 1.56,
+  "detections_brutes": 133634,
+  "detections_apres_filtre": 131722,
+  "equipes": {
+    "taille_groupes": [
+      31198,
+      94737
+    ],
+    "arbitre": "noir",
+    "vote_fenetre_s": 0,
+    "pistes_arbitres": [
+      56,
+      63,
+      80,
+      175,
+      205,
+      213,
+      270,
+      317,
+      471,
+      519
+    ]
+  },
+  "machine": {
+    "cpu": "Intel(R) Xeon(R) Gold 6426Y",
+    "threads": 64,
+    "ram_totale_go": 263.6,
+    "gpu": "NVIDIA RTX A4500",
+    "systeme": "Linux-7.0.0-44-generic-x86_64-with-glibc2.39",
+    "python": "3.13.9",
+    "torch": "2.14.1+cu126",
+    "ultralytics": "8.4.215"
+  }
+}

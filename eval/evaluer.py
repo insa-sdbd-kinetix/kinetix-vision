@@ -88,6 +88,7 @@ COLONNES = [
     "hors_terrain_pct",
     "vitesses_sup_10ms_pct",
     "ballon_taux_1m",
+    "ballon_taux_2m",
     "ballon_n_images",
     "ballon_present_pct",
     "equipes_accord",
@@ -155,6 +156,7 @@ COLONNES_AFFICHEES = [
     "hors_terrain_pct",
     "vitesses_sup_10ms_pct",
     "ballon_taux_1m",
+    "ballon_taux_2m",
     "ballon_n_images",
     "ballon_present_pct",
     "equipes_accord",
@@ -379,6 +381,10 @@ def evaluer(chemin_resultat, chemin_videos):
     ligne["hors_terrain_pct"] = 100 * part_hors_terrain(toutes_positions, longueur, largeur)
     ligne["vitesses_sup_10ms_pct"] = 100 * part_vitesses_aberrantes(pred["pistes"], fps)
     ligne["ballon_taux_1m"] = taux
+    # La vérité ballon est placée près du joueur qui fait l'action (~1 m, journal du 16/12)
+    ligne["ballon_taux_2m"], _ = taux_ballon(
+        pred["ballon"], ballon_aux_evenements(extrait), images, seuil_m=2.0
+    )
     ligne["ballon_n_images"] = n_images_ballon
     ligne["equipes_accord"] = accord_equipes(apparies, vt["equipes"], pred["equipes"])
     ligne["pistes_arbitres"] = len(essai["equipes"]["pistes_arbitres"])

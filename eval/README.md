@@ -103,3 +103,22 @@ Fichiers téléchargés (634 Mo, plus le GSR de 2,76 Go compacté en 65 Mo puis 
   positions vides (NaN) : `evaluer.ballon_aux_evenements` les exclut ;
 - 1 249 événements en 1re mi-temps ;
 - décalage temporel GSR / vidéo : aucun (`decalage_gsr_132831_20261204.txt`, 1,517 m à 0).
+
+### Clips MOT des 8 autres matchs (17/12, SCRUM-203)
+
+Pour affiner le détecteur de joueurs, on a téléchargé seulement `mot/<match>.txt` et
+`mot/clips/<match>.mp4` des 8 autres matchs (2,9 Go). Split du SoccerTrack Challenge 2025 :
+entraînement 117092, 118575, 118576, 118577, 118578, 128058 ; validation 117093, 132877 ; test
+128057 (C1) et 132831 (C2). Même format MOT que 128057 (images à partir de 0, 22 joueurs,
+arbitres non annotés). Vérifié :
+
+| Match | Clip | Images | Hauteur médiane d'une boîte |
+|---|---|---|---|
+| 117092 | 3840 × 1906 (fisheye, match de nuit) | 6 000 | 41 px |
+| 117093 | 4096 × 1080 | 5 976 | 46 px |
+| 118575 | 4096 × 1080 | 6 000 | 44 px |
+| 118576 | 4096 × 1080 | 5 975 | 45 px |
+| 118577 | 4096 × 1080 | 6 000 | 50 px |
+| 118578 | 4096 × 1080 | 6 000 | 46 px |
+| 128058 | 4096 × 1080 | 5 981 | 47 px |
+| 132877 | 4096 × 1084 | 5 958 | 50 px |

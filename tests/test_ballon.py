@@ -72,3 +72,120 @@ def test_images_sans_candidat():
     assert len(gardes[0]) == 0 and len(immobiles[0]) == 0
     resultat = trajectoire_ballon([0, 1, 2, 3], gardes, {"v_max_px": 40.0})
     assert sorted(resultat) == [1, 2, 3] and resultat[2][1]
+
+
+def test_combler_avec_joueurs_place_le_ballon_au_pied_du_joueur_proche():
+    from vision.modules.ballon.ballon import combler_avec_joueurs
+
+    images = list(range(10, 15))
+    trajectoire = {
+        10: (np.array([100, 100, 10, 10, 0.9], np.float32), False),
+        14: (np.array([140, 100, 10, 10, 0.8], np.float32), False),
+    }
+    joueur = np.array([[110, 50, 20, 60, 7, 0.9, 0]], np.float32)  # pieds en (120, 110)
+    vide = np.zeros((0, 7), np.float32)
+    joueurs = [vide, vide, joueur, vide, vide]
+    resultat = combler_avec_joueurs(images, trajectoire, joueurs, trou_max=10, rayon_px=20)
+    assert sorted(resultat) == images
+    boite, interpole = resultat[12]
+    assert interpole and boite[4] == 0
+    np.testing.assert_allclose(boite[:2], [115, 100])  # pieds du joueur, ballon de 10 px
+    np.testing.assert_allclose(resultat[11][0][:2], [110, 100])  # ligne droite
+    # Trou trop long : rien n'est ajouté
+    assert len(combler_avec_joueurs(images, trajectoire, joueurs, trou_max=3)) == 2
+
+
+def test_trajectoire_par_fenetres_couvre_tout_l_extrait():
+    from vision.modules.ballon.ballon import trajectoire_par_fenetres
+
+    images = list(range(40))
+    candidats = [np.array([[10 + 2 * k, 50, 8, 8, 0.9]], np.float32) for k in images]
+    resultat = trajectoire_par_fenetres(images, candidats, {"chaines_max": 1}, fenetre=10)
+    assert sorted(resultat) == images
+
+
+def test_pretraiter_garde_la_taille_et_rehausse_le_contraste():
+    from vision.modules.ballon.ballon import pretraiter
+
+    image = np.full((64, 64, 3), 100, np.uint8)
+    image[30:34, 30:34] = 120  # petit objet peu contrasté
+    assert pretraiter(image) is image
+    for methode in ("clahe", "nettete", "clahe+nettete"):
+        sortie = pretraiter(image, methode)
+        assert sortie.shape == image.shape and sortie.dtype == np.uint8
+    nette = pretraiter(image, "nettete").astype(int)
+    assert nette[32, 32, 0] - nette[10, 10, 0] > 20
+
+
+def test_empiler_temps_canaux():
+    """Les 3 canaux sont les niveaux de gris d'avant, de l'image et d'après."""
+    from vision.modules.ballon.ballon import empiler_temps
+
+    avant = np.full((4, 5, 3), 10, np.uint8)
+    image = np.full((4, 5, 3), 20, np.uint8)
+    apres = np.full((4, 5), 30, np.uint8)  # déjà en niveaux de gris
+    pile = empiler_temps(avant, image, apres)
+    assert pile.shape == (4, 5, 3)
+    assert pile.dtype == np.uint8
+    assert list(pile[0, 0]) == [10, 20, 30]
+
+
+PONTS = {
+    "trou_max": 25,
+    "v_max_px": 60.0,
+    "poids_distance": 0.3,
+    "penalite_trou": 0.1,
+    "bonus": 0.05,
+    "v_lente_px": 8.0,
+    "rayon_px": 40.0,
+}
+
+
+def test_relier_trous_passe_par_le_candidat_faible_coherent():
+    """Ballon en l'air : un candidat faible sur le chemin est pris, le faux lointain non."""
+    from vision.modules.ballon.ballon import relier_trous
+
+    vide = np.zeros((0, 5), np.float32)
+    candidats = [vide] * 10
+    candidats[4] = np.array([boite(40, 30, 0.02), boite(500, 500, 0.02)], np.float32)
+    trajectoire = {
+        0: (np.array(boite(0, 0, 0.9), np.float32), False),
+        9: (np.array(boite(90, 0, 0.9), np.float32), False),
+    }
+    resultat = relier_trous(list(range(10)), trajectoire, candidats, [vide] * 10, PONTS)
+    assert sorted(resultat) == list(range(10))
+    assert resultat[4][1] is False  # candidat repris comme détection
+    np.testing.assert_allclose(resultat[4][0][:2] + 3, [40, 30])
+    centre_2 = resultat[2][0][:2] + resultat[2][0][2:4] / 2
+    np.testing.assert_allclose(centre_2, [20, 15])  # ligne droite vers le candidat
+
+
+def test_relier_trous_laisse_vide_entre_positions_incompatibles():
+    from vision.modules.ballon.ballon import relier_trous
+
+    vide = np.zeros((0, 5), np.float32)
+    trajectoire = {
+        0: (np.array(boite(0, 0, 0.9), np.float32), False),
+        3: (np.array(boite(1000, 0, 0.9), np.float32), False),  # 333 px/image : impossible
+    }
+    resultat = relier_trous([0, 1, 2, 3], trajectoire, [vide] * 4, [vide] * 4, PONTS)
+    assert sorted(resultat) == [0, 3]
+
+
+def test_relier_trous_colle_au_pied_seulement_si_le_ballon_est_lent():
+    from vision.modules.ballon.ballon import relier_trous
+
+    vide = np.zeros((0, 5), np.float32)
+    joueur = np.array([[95, 50, 20, 50]], np.float32)  # pieds en (105, 100)
+    lent = {
+        0: (np.array(boite(100, 97, 0.9), np.float32), False),
+        4: (np.array(boite(108, 97, 0.9), np.float32), False),
+    }
+    resultat = relier_trous(list(range(5)), lent, [vide] * 5, [joueur] * 5, PONTS)
+    np.testing.assert_allclose(resultat[2][0][:2] + 3, [105, 97])  # au pied du joueur
+    rapide = {
+        0: (np.array(boite(0, 97, 0.9), np.float32), False),
+        4: (np.array(boite(200, 97, 0.9), np.float32), False),
+    }
+    resultat = relier_trous(list(range(5)), rapide, [vide] * 5, [joueur] * 5, PONTS)
+    np.testing.assert_allclose(resultat[2][0][:2] + 3, [100, 97])  # reste sur la ligne
