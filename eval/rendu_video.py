@@ -23,7 +23,8 @@ sys.path.insert(0, str(RACINE))
 from eval.chargeurs import charger_gsr, infos_extrait, lire_json  # noqa: E402
 
 # Couleurs (BGR)
-COULEURS_EQUIPES = {"home": (60, 60, 230), "away": (230, 200, 40), None: (200, 200, 200)}
+# Mêmes couleurs que dans le rapport : équipe A en bleu, équipe B en orange (ordre BGR)
+COULEURS_EQUIPES = {"home": (255, 150, 60), "away": (40, 120, 255), None: (200, 200, 200)}
 COULEUR_ARBITRE = (0, 230, 255)
 COULEUR_BALLON = (255, 0, 255)
 COULEUR_VERITE = (150, 150, 150)
@@ -135,10 +136,10 @@ def dessiner_actions(terrain, analyse, numero, fps):
 
 
 def nom_court(identifiant, maillots):
-    """Numéro de maillot s'il a été lu, sinon identifiant du suivi entre parenthèses."""
+    """Numéro de maillot s'il a été lu, sinon « ? » et l'identifiant du suivi."""
     if identifiant in maillots:
         return str(maillots[identifiant]["number"])
-    return f"({identifiant.split('_')[-1]})"
+    return f"?{identifiant.split('_')[-1]}"
 
 
 def dessiner_bilan(bas, analyse, numero, fps, maillots):
@@ -312,7 +313,7 @@ def main():
         x0 = (LARGEUR_VIDEO - terrain.shape[1]) // 2
         bas[: terrain.shape[0], x0 : x0 + terrain.shape[1]] = terrain
         legende = f"{metadata['video_id']}  image {numero}  t={numero / metadata['fps']:.1f}s  "
-        legende += "rouge/cyan = equipes, jaune = arbitre, magenta = ballon"
+        legende += "bleu/orange = equipes, jaune = arbitre, magenta = ballon"
         if gsr:
             legende += ", gris = verite GSR"
         cv2.putText(

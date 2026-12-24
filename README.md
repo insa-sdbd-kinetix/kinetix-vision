@@ -79,8 +79,8 @@ python analyser.py resultat.json --rapport rapport.html --csv
 | `events` | `pass`, `carry`, `recovery`, `shot`, `goal` (déduit de l'engagement qui suit), `ball_out`, avec image, joueur, équipe, départ et arrivée en mètres ; `set_piece` d'une passe : `throw_in`, `corner`, `goal_kick` ou vide |
 | `possession`, `on_ball` | morceaux de temps où une équipe, puis un joueur, a le ballon |
 
-Dans le rapport et sur la vidéo, un joueur porte son numéro de maillot s'il a été lu, sinon son
-identifiant de suivi entre parenthèses.
+Dans le rapport et sur la vidéo, un joueur porte son numéro de maillot s'il a été lu, sinon « ? »
+suivi de son identifiant de suivi : « ?8 » n'est pas le numéro 8.
 
 `home` et `away` sont les deux équipes du résultat : le programme ne sait pas laquelle reçoit. Un
 extrait doit tenir dans une seule mi-temps, car le sens d'attaque est supposé fixe.

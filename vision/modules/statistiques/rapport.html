@@ -78,8 +78,8 @@ svg .axe { fill: var(--texte-2); font-weight: 400; }
     <h2>Les deux équipes</h2>
     <p>Possession, distances et forme du bloc sont fiables. Environ quatre passes sur cinq sont justes ;
       récupérations et tirs sont à prendre comme des indications. Les remises en jeu affichées sont
-      presque toujours justes, mais il en manque. Un numéro entre parenthèses est celui du suivi : le
-      numéro du maillot n'a pas pu être lu.</p>
+      presque toujours justes, mais il en manque. Un joueur noté « ?8 » a un maillot qui n'a pas pu
+      être lu : 8 est son rang dans le suivi, pas son numéro.</p>
     <div class="defile"><table id="equipes"></table></div>
   </section>
 
@@ -128,8 +128,8 @@ const pourcent = (v) => v == null ? "–" : nombre(v * 100) + " %";
 const couleur = (equipe) => `var(--${equipe})`;
 const minutes = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 const joueurs = Object.fromEntries(A.players.map((j) => [j.id, j]));
-// Numéro de maillot s'il a été lu, sinon identifiant du suivi entre parenthèses
-const numero = (id) => joueurs[id]?.shirt_number ?? `(${id.split("_").pop()})`;
+// Numéro de maillot s'il a été lu, sinon « ? » et l'identifiant du suivi
+const numero = (id) => joueurs[id]?.shirt_number ?? `?${id.split("_").pop()}`;
 
 function terrain(contenu, etiquette) {
   const s = 16.5, b = 5.5, m = W / 2;
