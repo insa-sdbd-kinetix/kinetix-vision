@@ -37,6 +37,8 @@ from vision.modules.ballon.ballon import (
     sur_un_joueur,
     zone_a_fouiller,
 )
+from vision.modules.ballon.corners import chercher_corners, place_du_ballon
+from vision.modules.ballon.verificateur import ECARTS, charger_verificateur, verifier
 from vision.modules.equipes.equipes import (
     ARBITRE,
     descripteurs_maillots,
@@ -281,6 +283,7 @@ def adapter_reglages(cfg, hauteur_joueur, largeur_image, fps):
                 valeur = section[cle] * facteur
                 section[cle] = max(1, round(valeur)) if entier else valeur
 
+    ajuster(detecteur, ["pas_avis"], cadence, entier=True)
     vitesse = echelle / cadence
     trajectoire, ponts = ballon.get("trajectoire"), ballon.get("ponts")
     immobiles = ballon.get("immobiles")
@@ -529,7 +532,7 @@ def chemin_cache(args, cfg):
             nom += f"-t{tuiles['taille']}x{tuiles['imgsz']}"
         # Détecteur de l'équipe : plusieurs versions de poids coexistent
         if not cfg["ballon"][methode_ballon(cfg)].get("depot"):
-            for cle in ("fichier", "second"):
+            for cle in ("fichier", "second", "verificateur"):
                 if cfg["ballon"][methode_ballon(cfg)].get(cle):
                     nom += "-" + Path(cfg["ballon"][methode_ballon(cfg)][cle]).stem
         # Le seuil change les candidats gardés : un cache à 0.05 ne sert pas pour 0.01
@@ -659,9 +662,11 @@ def charger_detecteur_ballon(cfg):
         None pour la méthode "coco" (le ballon vient alors du détecteur des personnes).
     classes : dict or None
         {"ballons": numéros des classes de ballon du modèle}.
+    verificateur : torch.nn.Module or None
+        Second avis `verificateur` sur chaque candidat, voir le module `ballon.verificateur`.
     """
     if methode_ballon(cfg) == "coco":
-        return None, None
+        return None, None, None
     from ultralytics import YOLO
 
     reglages = cfg["ballon"][methode_ballon(cfg)]
@@ -684,7 +689,10 @@ def charger_detecteur_ballon(cfg):
     modeles = [modele]
     if reglages.get("second"):
         modeles.append(YOLO(str(Path(reglages["dossier"]) / reglages["second"])))
-    return modeles, {"ballons": ids}
+    verificateur = None
+    if reglages.get("verificateur"):
+        verificateur = charger_verificateur(Path(reglages["dossier"]) / reglages["verificateur"])
+    return modeles, {"ballons": ids}, verificateur
 
 
 def filtre_joueur_ballon(cfg):
@@ -694,39 +702,62 @@ def filtre_joueur_ballon(cfg):
     return cfg["ballon"].get(methode, {}).get("filtre_joueur", commun)
 
 
-def ecart_temporel(cfg):
-    """Écart en images entre les canaux du détecteur de ballon temporel (0 = pas temporel)."""
+def ecarts_lus(cfg):
+    """Écarts en images des voisines à lire : détecteur temporel et vérificateur de ballon."""
     if methode_ballon(cfg) == "coco":
-        return 0
-    return int(cfg["ballon"][methode_ballon(cfg)].get("temporel", 0))
+        return ()
+    reglages = cfg["ballon"][methode_ballon(cfg)]
+    temporel = int(reglages.get("temporel", 0))
+    ecarts = {-temporel, temporel}
+    if reglages.get("verificateur"):
+        ecarts |= set(ecarts_avis(cfg))
+    return tuple(sorted(ecarts - {0}))
 
 
-def lire_images(video, debut, fin, ecart=0, carte=None):
-    """Lit les images de l'extrait, avec celles `ecart` images avant et après.
+def ecarts_avis(cfg):
+    """Images regardées par le vérificateur, espacées comme à 25 images/s (`pas_avis`)."""
+    pas = cfg["ballon"][methode_ballon(cfg)].get("pas_avis", 1)
+    return [ecart * pas for ecart in ECARTS]
 
-    Un détecteur temporel (voir `ballon.empiler_temps`) voit l'image d'avant et celle
-    d'après : on lit donc `ecart` images d'avance. Au bord de l'extrait, l'image voisine
-    manquante est remplacée par l'image elle-même.
+
+def reglages_avis(cfg):
+    """Réglages de `verificateur.verifier` : la vignette suit la taille des tuiles."""
+    reglages = cfg["ballon"][methode_ballon(cfg)]
+    return {"cote": 2 * round(reglages["tuiles"]["taille"] / 10), **reglages.get("avis", {})}
+
+
+def lire_images(video, debut, fin, ecarts=(), carte=None):
+    """Lit les images de l'extrait, chacune avec ses voisines.
+
+    Un détecteur temporel (voir `ballon.empiler_temps`) ou le vérificateur de ballon regardent
+    aussi les images d'avant et d'après, même hors de l'extrait : un extrait découpé entre
+    plusieurs processus donne ainsi le même résultat. Au bord de la vidéo, une voisine manquante
+    est remplacée par l'image elle-même.
 
     Parameters
     ----------
     video : cv2.VideoCapture
-        Vidéo déjà placée sur l'image `debut`.
+        Vidéo ouverte, placée ici sur la première image utile.
     debut, fin : int
         Images [debut, fin).
-    ecart : int, optional
+    ecarts : sequence of int, optional
+        Voisines voulues, par exemple (-2, 2).
     carte : np.ndarray or None, optional
         Voir `camera.redresser_camera`. None = images telles quelles.
 
     Yields
     ------
     numero : int
-    image, avant, apres : np.ndarray
+    image : np.ndarray
+    voisines : dict
+        {écart: image}.
     """
+    avance, retard = max((0, *ecarts)), min((0, *ecarts))
     tampon = {}
-    lue = debut
+    lue = max(debut + retard, 0)
+    video.set(cv2.CAP_PROP_POS_FRAMES, lue)
     for numero in range(debut, fin):
-        while lue <= min(numero + ecart, fin - 1):
+        while lue <= numero + avance:
             ok, image = video.read()
             if not ok:
                 break
@@ -735,8 +766,9 @@ def lire_images(video, debut, fin, ecart=0, carte=None):
         if numero not in tampon:
             return
         image = tampon[numero]
-        yield numero, image, tampon.get(numero - ecart, image), tampon.get(numero + ecart, image)
-        tampon.pop(numero - ecart, None)
+        yield numero, image, {ecart: tampon.get(numero + ecart, image) for ecart in ecarts}
+        for ancienne in [n for n in tampon if n <= numero + retard]:
+            del tampon[ancienne]
 
 
 def chercher_ballons(lecteur, fouiller, reglages, connus=()):
@@ -750,7 +782,7 @@ def chercher_ballons(lecteur, fouiller, reglages, connus=()):
     lecteur : iterator
         Sortie de `lire_images`.
     fouiller : callable
-        `fouiller(image, voisins, zone)` rend les candidats (n, 5) ; `zone` None = partout.
+        `fouiller(image, voisines, zone)` rend les candidats (n, 5) ; `zone` None = partout.
     reglages : dict
         `ballon.fouille` de la config : `pas` (1 = tout fouiller à chaque image), et les réglages
         de `zone_a_fouiller`.
@@ -761,24 +793,26 @@ def chercher_ballons(lecteur, fouiller, reglages, connus=()):
     ------
     numero : int
     image : np.ndarray
+    voisines : dict
     candidats : np.ndarray or None
     """
     limites = {cle: valeur for cle, valeur in reglages.items() if cle != "pas"}
     attente, avant, derniere = [], None, None
     suivante = next(lecteur, None)
     while suivante is not None:
-        (numero, image, *voisins), suivante = suivante, next(lecteur, None)
+        (numero, image, voisines), suivante = suivante, next(lecteur, None)
         if numero in connus and not attente:  # sinon elle sortirait avant celles qui attendent
-            yield numero, image, None
+            yield numero, image, voisines, None
             continue
         entiere = avant is None or suivante is None or numero - derniere >= reglages["pas"]
         if not entiere:
-            attente.append((numero, image, voisins))
+            attente.append((numero, image, voisines))
             continue
-        apres = fouiller(image, voisins, None)
+        apres = fouiller(image, voisines, None)
         for n, im, v in attente:
-            yield n, im, fouiller(im, v, zone_a_fouiller(avant, apres, im.shape[:2], **limites))
-        yield numero, image, apres
+            zone = zone_a_fouiller(avant, apres, im.shape[:2], **limites)
+            yield n, im, v, fouiller(im, v, zone)
+        yield numero, image, voisines, apres
         attente, avant, derniere = [], apres, numero
 
 
@@ -816,7 +850,7 @@ def zones_ballon_pose(table, cfg, coin_m=2.0):
     return np.where(pose, 2, np.where(bord, 1, 0)).astype(np.uint8)
 
 
-def detecter_ballons(modeles, classes, image, cfg, voisins=None, masque=None):
+def detecter_ballons(modeles, classes, image, cfg, voisines=None, masque=None):
     """Candidats ballon du détecteur dédié, sur des tuiles ou sur l'image entière.
 
     Parameters
@@ -829,8 +863,8 @@ def detecter_ballons(modeles, classes, image, cfg, voisins=None, masque=None):
         Image BGR (h, w, 3).
     cfg : dict
         Configuration du sport (section `ballon`).
-    voisins : tuple or None, optional
-        (image d'avant, image d'après), pour un détecteur temporel (`temporel` > 0).
+    voisines : dict or None, optional
+        {écart: image} de `lire_images`, pour un détecteur temporel (`temporel` > 0).
     masque : np.ndarray or None, optional
         Zone utile (h, w), voir `masque_terrain` : les tuiles hors du terrain sont sautées.
 
@@ -840,8 +874,9 @@ def detecter_ballons(modeles, classes, image, cfg, voisins=None, masque=None):
         Candidats (m, 5) : x, y, largeur, hauteur, confiance.
     """
     reglages = cfg["ballon"][methode_ballon(cfg)]
-    if reglages.get("temporel") and voisins is not None:
-        image = empiler_temps(voisins[0], image, voisins[1])
+    if reglages.get("temporel") and voisines is not None:
+        ecart = reglages["temporel"]
+        image = empiler_temps(voisines[-ecart], image, voisines[ecart])
     tuiles = reglages.get("tuiles")
     candidats = []
     for modele in modeles:
@@ -905,6 +940,40 @@ def choisir_ballons_extrait(images, cfg, table, fps):
     for im in images:
         if im["numero"] in trajectoire:
             im["ballon"], im["ballon_interpole"] = trajectoire[im["numero"]]
+
+
+def poser_ballons_corners(images, cfg, table, fps):
+    """Place le ballon au point de corner, du passage du tireur à la frappe.
+
+    Voir `corners.chercher_corners`. Le ballon y est rarement détecté ; un autre objet suivi
+    pendant ce temps est faux. Modifie `images` sur place, comme `choisir_ballons_extrait`.
+    """
+    reglages = dict(cfg["ballon"]["corners"])
+    conf_sure = reglages.pop("conf_sure")
+    bien_vu = np.full((len(images), 2), np.nan)
+    joueurs, tailles = [], []
+    for k, im in enumerate(images):
+        pistes = im["pistes"][im["roles"] != ARBITRE]
+        joueurs.append(projeter(pieds(pistes[:, :4]), table))
+        if im["ballon"] is not None:
+            tailles.append(im["ballon"][2:4])
+            if im["ballon"][4] >= conf_sure and not im["ballon_interpole"]:
+                bien_vu[k] = projeter(pieds(im["ballon"][None, :4]), table)[0]
+    dimensions = (cfg["terrain"]["longueur_m"], cfg["terrain"]["largeur_m"])
+    corners = chercher_corners(joueurs, bien_vu, dimensions, fps, **reglages)
+    for debut, frappe, coin in corners:
+        candidats = [im["candidats_ballon"] for im in images[debut:frappe]]
+        x, y = place_du_ballon(candidats, table, coin, dimensions, reglages["rayon_m"])
+        w, h = np.median(tailles, axis=0) if tailles else (10.0, 10.0)
+        pose = np.array([x - w / 2, y - h / 2, w, h, 0.0])
+        for im in images[debut:frappe]:
+            au_coin = im["ballon"] is not None and (
+                np.linalg.norm(projeter(pieds(im["ballon"][None, :4]), table)[0] - coin)
+                <= reglages["rayon_m"]
+            )
+            if not au_coin:
+                im["ballon"], im["ballon_interpole"] = pose, True
+    return corners
 
 
 def ajouter_pistes_comblees(images, numeros, ids, roles, pistes, reglages):
@@ -1019,18 +1088,18 @@ def detecter_images(args, cfg, modele, temps, cache, detecteur_ballon, carte, zo
     """
     classes = classes_du_modele(modele.names)
     video = cv2.VideoCapture(args.video)
-    video.set(cv2.CAP_PROP_POS_FRAMES, args.debut)
-    lecteur = lire_images(video, args.debut, args.fin, ecart_temporel(cfg), carte)
+    lecteur = lire_images(video, args.debut, args.fin, ecarts_lus(cfg), carte)
+    modeles, classes_ballon, verificateur = detecteur_ballon or (None, None, None)
 
-    def fouiller(image, voisins, ou):
+    def fouiller(image, voisines, ou):
         t = time.perf_counter()
         utile = zone if ou is None else zone & ou
-        candidats = detecter_ballons(*detecteur_ballon, image, cfg, voisins=voisins, masque=utile)
+        candidats = detecter_ballons(modeles, classes_ballon, image, cfg, voisines, utile)
         temps["detection"] += time.perf_counter() - t
         return candidats
 
     if detecteur_ballon is None:
-        images_lues = ((numero, image, None) for numero, image, *_ in lecteur)
+        images_lues = ((*lue, None) for lue in lecteur)
     else:
         images_lues = chercher_ballons(lecteur, fouiller, cfg["ballon"]["fouille"], cache or ())
     while True:
@@ -1038,7 +1107,7 @@ def detecter_images(args, cfg, modele, temps, cache, detecteur_ballon, carte, zo
         suivant = next(images_lues, None)
         if suivant is None:
             break
-        numero, image, ballons = suivant
+        numero, image, voisines, ballons = suivant
         if (numero - args.debut) % max((args.fin - args.debut) // 10, 1) == 0:
             print(f"image {numero - args.debut} sur {args.fin - args.debut}", flush=True)
 
@@ -1061,6 +1130,9 @@ def detecter_images(args, cfg, modele, temps, cache, detecteur_ballon, carte, zo
                 modele, image, args.imgsz, cfg["detection"]["conf"], classes=classes
             )
         if ballons is not None:
+            if verificateur is not None:
+                vues = [voisines.get(ecart, image) for ecart in ecarts_avis(cfg)]
+                ballons = verifier(verificateur, vues, ballons, **reglages_avis(cfg))
             detections["ballons"] = ballons
         if cache is not None:
             cache[numero] = detections
@@ -1355,6 +1427,8 @@ def une_passe(
     if methode_ballon(cfg) != "coco":
         t0 = time.perf_counter()
         choisir_ballons_extrait(images, cfg, table, fps)
+        if cfg["ballon"].get("corners"):
+            poser_ballons_corners(images, cfg, table, fps)
         temps["ballon"] += time.perf_counter() - t0
 
     pistes_arbitres = set()

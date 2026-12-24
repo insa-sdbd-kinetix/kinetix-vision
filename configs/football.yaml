@@ -121,7 +121,10 @@ ballon:
     fenetre_loin: 50    # à plus de `bord_m` des lignes : 2 s, revu sur 1 image sur 5
     part_loin: 0.2
   dehors:               # lent et hors des lignes : ballon de réserve, sauf s'il est le seul
-    malus: 1.0          # à 2, un vrai ballon qui attend la remise en jeu est perdu (24/12)
+    # Avec le second avis, un ballon d'échauffement derrière la touche est aussi bien vu que celui
+    # du match : 1 -> 2 (C2 au pixel : 71 -> 73 justes sur 77, 5 -> 3 faux ; rien ne change
+    # ailleurs). À 3, des passes sont perdues.
+    malus: 2.0
     fenetre: 12
     rayon_px: 4.0
     part: 0.5
@@ -151,6 +154,14 @@ ballon:
     # fois plus de ballons (drapeau du juge de touche). Sans cette ligne : un seul détecteur,
     # moins de calcul.
     second: universel_v8.pt
+    # Second avis sur cinq images (24/12) : écarte chaussures, gants et bouts de ligne, que le
+    # détecteur prend pour un ballon. Appris sur 4 matchs et 31 clips TeamTrack, jugé sur 4 autres
+    # matchs et 17 autres clips. Sans cette ligne : confiance du détecteur telle quelle.
+    verificateur: verificateur.pt
+    pas_avis: 1         # images regardées : t-4 à t+4 à 25 im/s, deux fois plus loin à 50 im/s
+    avis:               # confiance finale = moyenne pondérée des cotes (logits)
+      poids_detecteur: 0.7
+      poids_avis: 0.3
     # Seuil bas (17/12 après-midi) : les candidats faibles (ballon en l'air, flou de bougé)
     # comptent peu dans la trajectoire et servent aux ponts entre deux détections.
     conf: 0.01
@@ -215,6 +226,16 @@ ballon:
     bord_m: 3.0
     pres_m: 5.0
     demi_fenetre: 25    # images
+  corners:              # ballon posé au point de corner, presque jamais détecté (24/12)
+    # Un joueur reste au point de corner pendant que les autres sont dans la surface : 8 corners
+    # sur 8 trouvés et aucun faux sur 98 min de 4 matchs. Avant, ballon montré 13 % du temps.
+    surface_m: [16.5, 40.3]
+    surface_min: 8      # joueurs dans la surface, gardien compris ; 0 à 3 pour une touche
+    rayon_m: 2.5
+    duree_s: 1.5
+    pause_s: 2.0
+    retour_s: 22.0      # du départ du tireur à la frappe
+    conf_sure: 0.5      # un ballon aussi bien vu ailleurs : pas de corner
 
 equipes:
   # SCRUM-203 (17/12) : équipe de chaque détection (k-means à 2 groupes sur la couleur du torse

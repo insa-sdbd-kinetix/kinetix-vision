@@ -44,6 +44,9 @@ class FausseVideo:
         self.images = [np.full((2, 2, 3), k, np.uint8) for k in range(n)]
         self.k = 0
 
+    def set(self, _, k):
+        self.k = k
+
     def read(self):
         if self.k >= len(self.images):
             return False, None
@@ -55,18 +58,41 @@ def test_lire_images_voisins():
     """Avec un écart de 2, chaque image vient avec celles de -2 et +2 (bords : elle-même)."""
     from run import lire_images
 
-    lecteur = lire_images(FausseVideo(6), 0, 6, 2)
-    lues = [(n, a[0, 0, 0], i[0, 0, 0], p[0, 0, 0]) for n, i, a, p in lecteur]
+    lecteur = lire_images(FausseVideo(6), 0, 6, (-2, 2))
+    lues = [(n, v[-2][0, 0, 0], i[0, 0, 0], v[2][0, 0, 0]) for n, i, v in lecteur]
     assert [n for n, *_ in lues] == list(range(6))
     assert lues[0] == (0, 0, 0, 2)
     assert lues[3] == (3, 1, 3, 5)
     assert lues[5] == (5, 3, 5, 5)
 
 
+def test_lire_images_voisines_hors_de_l_extrait():
+    """Un extrait découpé lit les voisines de l'autre côté de la coupure."""
+    from run import lire_images
+
+    lues = list(lire_images(FausseVideo(9), 4, 6, (-4, -2, 2, 4)))
+    assert [n for n, *_ in lues] == [4, 5]
+    assert [int(im[0, 0, 0]) for im in lues[0][2].values()] == [0, 2, 6, 8]
+    assert [int(im[0, 0, 0]) for im in lues[1][2].values()] == [1, 3, 7, 5]
+
+
+def test_vignette_du_verificateur_a_l_echelle_des_tuiles():
+    from run import ecarts_lus, reglages_avis
+
+    kinetix = {"tuiles": {"taille": 448}, "avis": {"poids_avis": 0.4}, "verificateur": "v.pt"}
+    cfg = {"ballon": {"methode": "kinetix", "kinetix": kinetix}}
+    assert reglages_avis(cfg) == {"cote": 90, "poids_avis": 0.4}
+    assert ecarts_lus(cfg) == (-4, -2, 2, 4)
+    kinetix["pas_avis"] = 2  # vidéo à 50 images/s
+    assert ecarts_lus(cfg) == (-8, -4, 4, 8)
+    kinetix["verificateur"] = None
+    assert ecarts_lus(cfg) == ()
+
+
 def test_lire_images_sans_ecart_et_video_courte():
     from run import lire_images
 
-    assert [n for n, *_ in lire_images(FausseVideo(3), 0, 10, 0)] == [0, 1, 2]
+    assert [n for n, *_ in lire_images(FausseVideo(3), 0, 10)] == [0, 1, 2]
 
 
 def test_filtre_joueur_par_detecteur():
@@ -116,6 +142,7 @@ def test_reglages_adaptes_a_la_video():
     assert cfg["ballon"]["kinetix"]["tuiles"]["taille"] == tuile / 2
     assert cfg["ballon"]["trajectoire"]["v_max_px"] == v_max / 4
     assert cfg["ballon"]["ponts"]["trou_max"] == trou * 2
+    assert cfg["ballon"]["kinetix"]["pas_avis"] == 2
     assert cfg["detection"]["imgsz"] == imgsz
 
 
@@ -168,16 +195,16 @@ def test_chercher_ballons_fouille_partout_une_image_sur_pas():
         appels.append(zone is None)
         return candidat
 
-    lecteur = ((n, image, image, image) for n in range(8))
+    lecteur = ((n, image, {}) for n in range(8))
     rendues = list(chercher_ballons(lecteur, fouiller, {"pas": 3, "rayon_px": 5}))
     assert [n for n, *_ in rendues] == list(range(8))
     # Images 0, 3, 6 et la dernière en entier ; les autres une fois leurs voisines connues
     assert appels == [True, True, False, False, True, False, False, True]
     # Cache incomplet : les images sortent quand même dans l'ordre
-    lecteur = ((n, image, image, image) for n in range(6))
+    lecteur = ((n, image, {}) for n in range(6))
     rendues = list(chercher_ballons(lecteur, fouiller, {"pas": 3, "rayon_px": 5}, {2}))
     assert [n for n, *_ in rendues] == list(range(6))
-    lecteur = ((n, image, image, image) for n in range(3))
+    lecteur = ((n, image, {}) for n in range(3))
     assert [b is None for *_, b in chercher_ballons(lecteur, fouiller, {"pas": 1}, {1})] == [
         False,
         True,
@@ -196,3 +223,38 @@ def test_extrait_decoupe_entre_processus():
         assert all((a - debut) % 3 == 0 for a, _ in morceaux)
         tailles = [b - a for a, b in morceaux]
         assert max(tailles) - min(tailles) <= 5
+
+
+def test_ballon_pose_au_corner():
+    """Pendant un corner, le ballon est au point de corner, un faux ballon est remplacé."""
+    from run import poser_ballons_corners
+    from vision.modules.equipes.equipes import ARBITRE
+
+    y, x = np.mgrid[0:690, 0:1060]
+    table = (np.dstack([x, y]) / 10.0).astype(np.float32)  # 10 px par mètre
+    surface = [[50 + 10 * k, 300 + 10 * k, 4, 20] for k in range(10)]
+    images = []
+    for k in range(300):
+        tireur = [5, 655, 4, 20] if 50 <= k < 140 or k >= 200 else [200, 655, 4, 20]
+        juge = [[0, 660, 4, 20]]
+        pistes = np.array([[*b, i, 0.9, 0] for i, b in enumerate([*surface, tireur, *juge])], float)
+        faux = np.array([60.0, 340.0, 8.0, 8.0, 0.2]) if k % 2 else None
+        images.append(
+            {
+                "numero": k,
+                "pistes": pistes,
+                "roles": np.array([0] * 11 + [ARBITRE]),
+                "ballon": faux,
+                "ballon_interpole": False,
+                "candidats_ballon": np.zeros((0, 5)),
+            }
+        )
+    reglages = {"surface_m": [16.5, 40.3], "surface_min": 8, "rayon_m": 2.5, "conf_sure": 0.5}
+    cfg = {
+        "ballon": {"corners": reglages},
+        "terrain": {"longueur_m": 105.0, "largeur_m": 68.0},
+    }
+    assert poser_ballons_corners(images, cfg, table, 25.0) == [(50, 200, (0.0, 68.0))]
+    np.testing.assert_allclose(images[60]["ballon"], [2, 670, 8, 8, 0])
+    assert images[61]["ballon_interpole"] and images[61]["ballon"][1] == 670
+    assert images[40]["ballon"] is None and images[201]["ballon"][1] == 340

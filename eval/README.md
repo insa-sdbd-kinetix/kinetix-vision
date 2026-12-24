@@ -50,6 +50,12 @@ vérifié sur 12 images réparties dans le clip et à l'œil).
 distorsion** (cartes `mapx`, au format OpenCV int16) vers le terrain, dans le repère avec
 l'origine au coin. Elle ne marche pas sur l'image brute.
 
+### SportsMOT (24/12)
+
+[SportsMOT](https://github.com/MCG-NJU/SportsMOT), licence CC BY-NC 4.0 (non commercial) : images télé en
+720p, football, basket et volley, joueurs seulement (**pas de ballon**), au format MOT. Sert à voir
+jusqu'où va le détecteur de joueurs hors d'une caméra fixe (journal du 24/12), jamais à entraîner.
+
 ### TeamTrack (24/12)
 
 [TeamTrack](https://atomscott.github.io/TeamTrack), licence MIT, lu sur le

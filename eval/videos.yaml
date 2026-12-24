@@ -4,6 +4,31 @@
 # `mi_temps` et `debut_clip`, trouvés en cherchant où le ballon annoté suit le nôtre (2 à 4 m
 # d'écart au bon endroit, plus de 30 m ailleurs).
 
+# Vidéos de mesure, jamais apprises : `entrainement/verificateur_ballon.py` les refuse. Le début du
+# nom suffit. TeamTrack : clips regardés pour corriger, puis clips du test aveugle.
+reserves:
+  - "117093"
+  - "128057"
+  - "132831"
+  - "132877"
+  - F_20200220_1_0000
+  - F_20200220_1_0300
+  - F_20200220_1_0570
+  - F_20200220_1_0600
+  - F_20200220_1_0720
+  - F_20220220_1_1170
+  - F_20220220_1_1410
+  - F_20220220_1_1500
+  - F_20220220_1_1680
+  - F_20220220_1_1830
+  - F_20220220_1_1950
+  - F_20200220_1_0540
+  - F_20200220_1_0690
+  - F_20200220_1_0810
+  - F_20220220_1_0990
+  - F_20220220_1_1230
+  - F_20220220_1_1470
+
 matchs:
   "128057":    # M7, match de test du benchmark
     source: donnees/soccertrack_v2/mot/clips/128057.mp4

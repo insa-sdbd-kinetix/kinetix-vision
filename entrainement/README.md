@@ -4,13 +4,14 @@ Scripts d'entraînement et d'export ONNX, exécutés sur un poste avec GPU. Mult
 
 ## Poids à copier à la main
 
-Cinq fichiers, jamais dans Git, à placer sous `donnees/modeles/` sur chaque poste ou VM :
+Six fichiers, jamais dans Git, à placer sous `donnees/modeles/` sur chaque poste ou VM :
 
 | Fichier | Rôle | Script |
 |---|---|---|
 | `joueurs_kinetix/best.pt` | Joueurs, arbitres et staff (YOLO11s, 2 classes) | `jeu_joueurs.py` |
 | `ballon_kinetix/best.pt` | Ballon (YOLO11s sur tuiles) | `entrainer_ballon.py` |
 | `ballon_kinetix/universel_v8.pt` | Ballon, second avis, autres caméras | `entrainer_ballon.py` |
+| `ballon_kinetix/verificateur.pt` | Ballon, second avis sur cinq images (7 Mo) | `verificateur_ballon.py` |
 | `apparence/apparence.pt` | Équipes, identités, non-joueurs (ResNet18) | `apparence_joueurs.py` |
 | `numeros/numeros.pt` | Numéros de maillot (petit réseau, 3 Mo) | `numeros_maillots.py` |
 
@@ -38,5 +39,20 @@ Essayé et **pas retenu** (chiffres dans le [journal](../eval/journal.md)) : jou
 TeamTrack et 7 tailles de tuiles (`jeu_joueurs.py`), ballon affiné sur ses propres erreurs
 (`erreurs_ballon_teamtrack.py`), moyenne des poids de deux modèles.
 
-Les clips TeamTrack de mesure et toutes les images d'Alfheim restent hors de l'entraînement (liste
-dans [eval/README.md](../eval/README.md)).
+## Vérificateur de ballon (24/12)
+
+Le détecteur ne voit qu'une image et prend des chaussures blanches pour le ballon. Un petit réseau
+regarde chaque candidat sur cinq images et corrige sa confiance. Il apprend sur les vraies erreurs du
+détecteur : lancer d'abord `run.py --cache-detections --detections-seules` sur chaque vidéo, avec
+`verificateur` vide dans la config.
+
+```bash
+python entrainement/verificateur_ballon.py --help
+python entrainement/verificateur_ballon.py vignettes <video> <cache .npz> <dossier> [--verite <annotation MOT>]
+python entrainement/verificateur_ballon.py poses <match> <cache .npz> <dossier> --bonnes <images>
+python entrainement/verificateur_ballon.py entrainer <dossier> verificateur.pt --validation 118576
+```
+
+Les 4 matchs de mesure, les clips TeamTrack de mesure et toutes les images d'Alfheim restent hors de
+l'entraînement : liste `reserves` de [eval/videos.yaml](../eval/videos.yaml), que
+`verificateur_ballon.py` refuse d'apprendre.

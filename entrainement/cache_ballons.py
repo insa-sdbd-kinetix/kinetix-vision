@@ -85,16 +85,14 @@ def main():
 
     cache = charger_cache(args.source)
     video = cv2.VideoCapture(videos["matchs"][match]["source"])
-    video.set(cv2.CAP_PROP_POS_FRAMES, extrait["debut"])
-    lecteur = lire_images(video, extrait["debut"], extrait["fin"], args.temporel)
+    ecarts = (-args.temporel, args.temporel) if args.temporel else ()
+    lecteur = lire_images(video, extrait["debut"], extrait["fin"], ecarts)
     vide = np.zeros((0, 5), np.float32)
-    for numero, image, avant, apres in lecteur:
+    for numero, image, voisines in lecteur:
         cache.setdefault(numero, {"personnes": vide, "ballons": vide})
         if ballon is not None:
             classes = {"ballons": ids_ballon(ballon.names)}
-            cache[numero]["ballons"] = detecter_ballons(
-                [ballon], classes, image, cfg, voisins=(avant, apres)
-            )
+            cache[numero]["ballons"] = detecter_ballons([ballon], classes, image, cfg, voisines)
         if joueurs is not None:
             cache[numero]["personnes"] = detecter(
                 joueurs, image, detection["imgsz"], detection["conf"]
