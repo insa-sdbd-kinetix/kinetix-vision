@@ -657,12 +657,23 @@ def confiances_relatives(images, trajectoire):
     return present, np.where(present, confiances, 0.0)
 
 
-def masquer_arrets(images, trajectoire, au_bord, part=0.5, demi_fenetre=25, contact=13):
+def masquer_arrets(
+    images,
+    trajectoire,
+    positions,
+    dimensions,
+    part=0.5,
+    bord_m=3.0,
+    pres_m=5.0,
+    demi_fenetre=25,
+    contact=13,
+):
     """Retire le faux ballon suivi pendant un arrêt de jeu.
 
     Ballon sorti, la trajectoire suit une chaussure, l'arbitre ou un poteau de corner jusqu'à la
     remise en jeu. Un passage peu sûr est retiré si le passage sûr d'avant finit au bord du
-    terrain, ou si celui d'après y commence. En plein jeu, un ballon mal vu est gardé.
+    terrain, ou si celui d'après y commence. En plein jeu, un ballon mal vu est gardé, et aussi
+    près de l'endroit de la sortie ou de la reprise : il y attend souvent la touche.
 
     Parameters
     ----------
@@ -670,10 +681,16 @@ def masquer_arrets(images, trajectoire, au_bord, part=0.5, demi_fenetre=25, cont
         Numéro de chaque image, dans l'ordre.
     trajectoire : dict
         {numéro: (boîte (5,), interpolé)}.
-    au_bord : np.ndarray
-        Booléen (n,) : le ballon de l'image est près d'une ligne de sortie, ou dehors.
+    positions : np.ndarray
+        Position (n, 2) du ballon de chaque image, en mètres, origine au coin, NaN sans ballon.
+    dimensions : array_like
+        Longueur et largeur du terrain, en mètres.
     part : float, optional
         Confiance relative moyenne d'un passage sûr (voir `confiances_relatives`).
+    bord_m : float, optional
+        Distance à une ligne de sortie, en mètres, sous laquelle le ballon est au bord.
+    pres_m : float, optional
+        Distance au lieu de la sortie ou de la reprise où un ballon peu sûr est gardé.
     demi_fenetre : int, optional
         Images de la moyenne, avant ou après l'image : la meilleure des deux compte, pour
         garder le début et la fin d'un passage sûr.
@@ -695,14 +712,20 @@ def masquer_arrets(images, trajectoire, au_bord, part=0.5, demi_fenetre=25, cont
     sur = present & (np.maximum(avant, apres) >= part)
     # Un passage douteux commence et finit aux premières images faibles, pas au bout de la moyenne
     faible = ~present | (confiances < part)
+    au_bord = np.minimum(positions, np.asarray(dimensions) - positions).min(axis=1) <= bord_m
     retires = set()
     for debut, fin in suites(~sur):
         while debut > 0 and faible[debut - 1]:
             debut -= 1
         while fin < n and faible[fin]:
             fin += 1
-        if au_bord[max(debut - contact, 0) : debut].any() or au_bord[fin : fin + contact].any():
-            retires.update(images[debut:fin])
+        sortie = np.flatnonzero(au_bord[:debut] & (rangs[:debut] >= debut - contact))[-1:]
+        reprise = fin + np.flatnonzero(au_bord[fin : fin + contact])[:1]
+        lieux = positions[np.r_[sortie, reprise]]
+        if len(lieux) == 0:
+            continue
+        distances = np.linalg.norm(positions[debut:fin, None] - lieux, axis=2).min(axis=1)
+        retires.update(np.asarray(images)[debut:fin][~(distances <= pres_m)].tolist())
     return {t: valeur for t, valeur in trajectoire.items() if t not in retires}
 
 

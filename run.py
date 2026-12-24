@@ -867,20 +867,6 @@ def detecter_ballons(modeles, classes, image, cfg, voisins=None, masque=None):
     return fusionner_candidats(*candidats, rayon_px=(tuiles or {}).get("taille", 320) / 40)
 
 
-def ballon_au_bord(numeros, trajectoire, table, cfg, fps):
-    """Dit, image par image, si le ballon est à moins de `arrets.bord_m` d'une ligne, ou dehors."""
-    au_bord = np.zeros(len(numeros), dtype=bool)
-    rangs = [k for k, numero in enumerate(numeros) if numero in trajectoire]
-    boites = np.array([trajectoire[numeros[k]][0][:4] for k in rangs])
-    dimensions = np.array([cfg["terrain"]["longueur_m"], cfg["terrain"]["largeur_m"]])
-    positions = positions_ballon(
-        [numeros[k] for k in rangs], projeter(pieds(boites), table), fps, *dimensions
-    )
-    marges = np.minimum(positions, dimensions - positions).min(axis=1)
-    au_bord[rangs] = marges <= cfg["ballon"]["arrets"]["bord_m"]
-    return au_bord
-
-
 def choisir_ballons_extrait(images, cfg, table, fps):
     """Choisit le ballon de chaque image à partir des candidats de tout l'extrait.
 
@@ -904,14 +890,15 @@ def choisir_ballons_extrait(images, cfg, table, fps):
     joueurs = [im["pistes"] for im in images]
     zones = zones_ballon_pose(table, cfg)
     trajectoire = choisir_ballons(numeros, candidats, joueurs, cfg["ballon"], zones)
-    arrets = cfg["ballon"].get("arrets")
-    if arrets and trajectoire:
+    if cfg["ballon"].get("arrets") and trajectoire:
+        dimensions = np.array([cfg["terrain"]["longueur_m"], cfg["terrain"]["largeur_m"]])
+        rangs = [k for k, numero in enumerate(numeros) if numero in trajectoire]
+        vus = [numeros[k] for k in rangs]
+        au_sol = projeter(pieds(np.array([trajectoire[t][0][:4] for t in vus])), table)
+        positions = np.full((len(numeros), 2), np.nan)
+        positions[rangs] = positions_ballon(vus, au_sol, fps, *dimensions)
         trajectoire = masquer_arrets(
-            numeros,
-            trajectoire,
-            ballon_au_bord(numeros, trajectoire, table, cfg, fps),
-            arrets["part"],
-            arrets["demi_fenetre"],
+            numeros, trajectoire, positions, dimensions, **cfg["ballon"]["arrets"]
         )
     for im in images:
         if im["numero"] in trajectoire:

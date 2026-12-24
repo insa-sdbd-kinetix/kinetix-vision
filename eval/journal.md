@@ -1878,6 +1878,17 @@ Coût, sur les images vérifiées au pixel : C1 passe de 76 justes et 4 faux à 
 au lieu de 0,5, 2 m au lieu de 3) donnent le même F1 à 0,003 près. 118575 et 118577 ne changent pas :
 le ballon y est trop mal vu pour distinguer un passage sûr.
 
+**Vérification sur l'autre caméra** (11 extraits TeamTrack, ballon annoté à chaque image) : un
+extrait perdait 12 points de ballons justes, car le ballon attend la touche au bord, peu visible. Un
+ballon peu sûr est donc gardé à moins de 5 m du lieu de la sortie ou de la reprise. C'est la version
+retenue ; le tableau ci-dessus est celui de la première.
+
+| Règle | Images de ballon inventé (9 matchs) | Passes F1 | C1, C2 au pixel (justes / faux) | TeamTrack juste / faux |
+|---|---:|---:|---:|---:|
+| Sans | 3 957 | 0,637 | 76 / 4, 73 / 4 | 77,5 % / 5,5 % |
+| Première version | 1 109 | 0,639 | 75 / 2, 71 / 3 | 75,8 % / 4,1 % |
+| **Gardé à moins de 5 m** | 1 426 | 0,636 | 76 / 2, 72 / 4 | 77,0 % / 4,1 % |
+
 **Vidéo de moindre qualité** : première minute de 117093 réduite, calibration automatique. Joueurs
 trouvés : 93 % en 4096 px, 90 % en 2048, 86 % en 2048 très compressé (IDF1 0,88, 0,85 et 0,72).
 Ballon, comparé aux 462 images où la vidéo d'origine le voit bien : 99 %, 52 % et 34 %. En 1280 px,

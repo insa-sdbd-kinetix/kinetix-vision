@@ -307,11 +307,11 @@ def test_faux_ballon_retire_pendant_un_arret():
     trajectoire = {t: (boite(0.8), False) for t in images}
     for t in list(range(100, 200)) + list(range(400, 500)):
         trajectoire[t] = (boite(0.2), False)
-    au_bord = np.zeros(600, dtype=bool)
-    au_bord[90:100] = True  # le ballon sort juste avant l'image 100
-    gardes = masquer_arrets(images, trajectoire, au_bord)
-    assert not set(range(115, 185)) & set(gardes)
-    assert set(range(95)) | set(range(205, 600)) <= set(gardes)
+    positions = np.full((600, 2), 30.0)
+    positions[90:100] = [30.0, 1.0]  # le ballon sort juste avant l'image 100
+    positions[160:170] = [32.0, 2.0]  # posé pour la touche, près de la sortie
+    gardes = masquer_arrets(images, trajectoire, positions, (105, 68))
+    assert set(gardes) == set(images) - set(range(100, 160)) - set(range(170, 200))
 
 
 def test_zone_a_fouiller_couvre_les_candidats_et_le_trajet():

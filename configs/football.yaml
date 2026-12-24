@@ -206,11 +206,14 @@ ballon:
     demi_fenetre: 3
     court: 12           # baisse courte entre deux images sûres : gardée (pas de clignotement)
   arrets:               # ballon sorti : le suivi prend une chaussure ou l'arbitre (24/12)
-    # Passage peu sûr retiré quand le passage sûr voisin touche le bord du terrain. Sur 9 matchs :
-    # 3 957 images de ballon inventé pendant les arrêts -> 1 109, passes inchangées (F1 0,64).
+    # Passage peu sûr retiré quand le passage sûr voisin touche le bord du terrain, sauf près du
+    # lieu de la sortie (ballon posé pour la touche). Sur 9 matchs : 3 957 images de ballon
+    # inventé pendant les arrêts -> 1 426, passes inchangées (F1 0,64) ; TeamTrack : 5,5 % de
+    # ballons faux -> 4,1 %.
     part: 0.5
-    demi_fenetre: 25    # images
     bord_m: 3.0
+    pres_m: 5.0
+    demi_fenetre: 25    # images
 
 equipes:
   # SCRUM-203 (17/12) : équipe de chaque détection (k-means à 2 groupes sur la couleur du torse
