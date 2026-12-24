@@ -1,10 +1,13 @@
 """Étiquettes ballon guidées par la position annotée, là où le détecteur voit mal (24/12).
 
-`etiquettes_resultat.py` n'étiquette que les ballons déjà trouvés par le pipeline : le détecteur
-n'apprend rien de ceux qu'il rate. SoccerTrack v2 donne la position du ballon en mètres, à quelques
-mètres près : trop imprécis pour une boîte, assez pour savoir où regarder. On cherche donc le ballon
-de près, sur 4 tuiles autour de cette position, avec un seuil très bas ; on ne garde que les
-candidats proches d'elle, et la trajectoire la plus cohérente donne les boîtes.
+Apprendre des ballons que le pipeline trouve déjà n'aide pas pour ceux qu'il rate. SoccerTrack v2
+donne la position du ballon en mètres, à quelques mètres près : trop imprécis pour une boîte, assez
+pour savoir où regarder. On cherche donc le ballon de près, sur 4 tuiles autour de cette position,
+avec un seuil très bas ; on ne garde que les candidats proches d'elle, et la trajectoire la plus
+cohérente donne les boîtes.
+
+Contre-exemples : le candidat le plus net sur le terrain, loin du ballon (point de penalty, ligne,
+chaussure). Derrière les lignes, un candidat net est un ballon de réserve : il est étiqueté ballon.
 
 Exemple :
     python entrainement/etiquettes_guidees.py --match 118575 --resultat m118575.json \
@@ -22,7 +25,6 @@ import yaml
 
 RACINE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RACINE))
-from entrainement.etiquettes_resultat import pire_faux  # noqa: E402
 from entrainement.etiquettes_trajectoire import chaines_sures  # noqa: E402
 from entrainement.jeu_ballon import ecrire_tuile, placer_tuile  # noqa: E402
 from eval.chargeurs import charger_ballon, lire_json  # noqa: E402
@@ -30,6 +32,7 @@ from vision.modules.ballon.ballon import choisir_ballons, fusionner_candidats  #
 from vision.modules.terrain.camera import table_camera  # noqa: E402
 
 TAILLE = 320  # côté d'une tuile, en pixels : la même que run.py
+LOT = 16  # images traitées ensemble
 PAS_TABLE = 4  # la position annotée est cherchée sur un pixel sur 4
 
 
@@ -79,6 +82,44 @@ def coins_autour(centre, largeur, hauteur, ecart=120):
     return coins
 
 
+def au_sol(boites, table):
+    """Points au sol (n, 2), en mètres, sous le milieu du bas des boîtes."""
+    x = (boites[:, 0] + boites[:, 2] / 2).astype(int).clip(0, table.shape[1] - 1)
+    y = (boites[:, 1] + boites[:, 3]).astype(int).clip(0, table.shape[0] - 1)
+    return table[y, x]
+
+
+def separer_autres(candidats, ballon, table, dimensions, conf_faux=0.15, conf_reserve=0.5):
+    """Autres candidats de l'image : ballons de réserve, et pire erreur sur le terrain.
+
+    Parameters
+    ----------
+    candidats : np.ndarray
+        Boîtes (n, 5) avec confiance.
+    ballon : np.ndarray
+        Boîte du ballon en jeu.
+    table : np.ndarray
+        Position au sol de chaque pixel.
+    dimensions : tuple of float
+        Longueur et largeur du terrain.
+    conf_faux, conf_reserve : float, optional
+        Confiance minimale d'une erreur et d'un ballon de réserve.
+
+    Returns
+    -------
+    tuple
+        Boîtes (k, 4) des ballons de réserve, boîte (5,) de l'erreur ou None. L'erreur est à plus
+        d'une tuile du ballon : plus près, c'est peut-être lui.
+    """
+    ecarts = candidats[:, :2] + candidats[:, 2:4] / 2 - ballon[:2] - ballon[2:4] / 2
+    ecarts = np.abs(ecarts).max(axis=1)
+    sol = au_sol(candidats, table)
+    dedans = ((sol >= 0) & (sol <= np.array(dimensions))).all(axis=1)
+    reserves = candidats[~dedans & (candidats[:, 4] >= conf_reserve) & (ecarts > ballon[2:4].max())]
+    faux = candidats[dedans & (candidats[:, 4] >= conf_faux) & (ecarts >= TAILLE)]
+    return reserves[:, :4], faux[faux[:, 4].argmax()] if len(faux) else None
+
+
 def garder_proches(candidats, position, table, rayon_m, cote_max=40, ratio_max=1.6):
     """Candidats (n, 5) ronds, assez petits, et à moins de `rayon_m` de la position annotée.
 
@@ -88,36 +129,32 @@ def garder_proches(candidats, position, table, rayon_m, cote_max=40, ratio_max=1
         return candidats
     cotes = np.sort(candidats[:, 2:4], axis=1)
     candidats = candidats[(cotes[:, 1] <= cote_max) & (cotes[:, 1] <= ratio_max * cotes[:, 0])]
-    x = (candidats[:, 0] + candidats[:, 2] / 2).astype(int).clip(0, table.shape[1] - 1)
-    y = (candidats[:, 1] + candidats[:, 3]).astype(int).clip(0, table.shape[0] - 1)
-    ecarts = np.linalg.norm(table[y, x] - position, axis=1)
-    return candidats[ecarts <= rayon_m]
+    return candidats[np.linalg.norm(au_sol(candidats, table) - position, axis=1) <= rayon_m]
 
 
-def detecter_autour(modeles, image, coins, conf):
-    """Candidats (n, 5) des tuiles, avis des détecteurs réunis, en pixels de l'image."""
-    tuiles = [image[y : y + TAILLE, x : x + TAILLE] for x, y in coins]
+def detecter_autour(modeles, images, coins, conf):
+    """Candidats (n, 5) de chaque image, avis des détecteurs réunis, en pixels de l'image.
+
+    `coins` : coins des tuiles à fouiller, une liste par image.
+    """
+    tuiles = [(k, x, y) for k, autour in enumerate(coins) for x, y in autour]
+    pixels = [images[k][y : y + TAILLE, x : x + TAILLE] for k, x, y in tuiles]
     avis = []
     for modele in modeles:
-        boites = []
-        for (x, y), vues in zip(
-            coins,
-            modele.predict(tuiles, imgsz=640, conf=conf, verbose=False),
-            strict=True,
+        trouves = [[np.zeros((0, 5))] for _ in images]
+        for (k, x, y), vues in zip(
+            tuiles, modele.predict(pixels, imgsz=640, conf=conf, verbose=False), strict=True
         ):
-            b = vues.boxes
-            xyxy = b.xyxy.cpu().numpy()
-            tailles = xyxy[:, 2:] - xyxy[:, :2]
-            boites.append(np.c_[xyxy[:, :2] + [x, y], tailles, b.conf.cpu().numpy()])
-        boites = np.concatenate(boites)
-        if len(boites):
+            xyxy = vues.boxes.xyxy.cpu().numpy()
+            boites = np.c_[xyxy[:, :2] + [x, y], xyxy[:, 2:] - xyxy[:, :2]]
+            trouves[k].append(np.c_[boites, vues.boxes.conf.cpu().numpy()])
+        for k, boites in enumerate(map(np.concatenate, trouves)):
             uniques = cv2.dnn.NMSBoxes(boites[:, :4].tolist(), boites[:, 4].tolist(), conf, 0.3)
-            boites = boites[np.array(uniques).ravel()]
-        avis.append(boites)
-    fusion = avis[0]
-    for autre in avis[1:]:
-        fusion = fusionner_candidats(fusion, autre)
-    return fusion
+            trouves[k] = boites[np.array(uniques, dtype=int).ravel()]
+        avis.append(trouves)
+    if len(avis) == 1:
+        return avis[0]
+    return [fusionner_candidats(a, b) for a, b in zip(*avis, strict=True)]
 
 
 def main():
@@ -134,7 +171,6 @@ def main():
     parseur.add_argument("--longueur-min", type=int, default=8, help="détections par trajectoire")
     parseur.add_argument("--conf-moyenne-min", type=float, default=0.2)
     parseur.add_argument("--pas", type=int, default=3, help="une image sûre sur `pas`")
-    parseur.add_argument("--conf-faux", type=float, default=0.15)
     args = parseur.parse_args()
 
     from ultralytics import YOLO
@@ -158,17 +194,31 @@ def main():
         match["ballon"], match.get("debut_clip", 0), len(frames), dimensions
     )
     video = cv2.VideoCapture(str(RACINE / match["source"]))
-    candidats, joueurs = [], []
-    for frame, position in zip(frames, annotees, strict=True):
-        ok, image = video.read()
-        trouves = np.zeros((0, 5), dtype=np.float32)
-        if ok and np.isfinite(position).all():
-            coins = coins_autour(vers_pixel(position, table), image.shape[1], image.shape[0])
-            trouves = detecter_autour(modeles, image, coins, args.conf)
-            trouves = garder_proches(trouves, position, table, args.rayon_m)
-        candidats.append(trouves)
-        boites = [o["video_bbox_px"] for o in frame["objects"] if o["type"] == "player"]
-        joueurs.append(np.array(boites, dtype=float).reshape(-1, 4))
+    candidats = []
+    for debut in range(0, len(frames), LOT):
+        images, coins = [], []
+        for position in annotees[debut : debut + LOT]:
+            ok, image = video.read()
+            images.append(image)
+            connue = ok and np.isfinite(position).all()
+            coins.append(
+                coins_autour(vers_pixel(position, table), image.shape[1], image.shape[0])
+                if connue
+                else []
+            )
+        trouves = [np.zeros((0, 5))] * len(images)
+        if any(coins):
+            trouves = detecter_autour(modeles, images, coins, args.conf)
+        candidats += [
+            garder_proches(boites, position, table, args.rayon_m)
+            for boites, position in zip(trouves, annotees[debut : debut + LOT], strict=True)
+        ]
+    joueurs = [
+        np.array(
+            [o["video_bbox_px"] for o in f["objects"] if o["type"] == "player"], dtype=float
+        ).reshape(-1, 4)
+        for f in frames
+    ]
     trajectoire = choisir_ballons(list(range(len(frames))), candidats, joueurs, reglages)
     sures = chaines_sures(trajectoire, args.longueur_min, args.conf_moyenne_min)
     gardees = dict(sorted(sures.items())[:: args.pas])
@@ -186,13 +236,13 @@ def main():
         if numero not in gardees:
             continue
         _, image = video.retrieve()
-        ballon, faux = gardees[numero], None
+        ballon, faux, reserves = gardees[numero], None, np.zeros((0, 4))
         if cache is not None:
-            faux = pire_faux(cache[f"b{numero}"], ballon, args.conf_faux, TAILLE)
+            reserves, faux = separer_autres(cache[f"b{numero}"], ballon, table, dimensions)
         for suffixe, boite in [("", ballon)] + ([] if faux is None else [("_faux", faux)]):
             x0, y0 = placer_tuile(boite[:4], TAILLE, image.shape[1], image.shape[0], rng)
             nom = f"g{args.match}_{numero:06d}{suffixe}"
-            ecrire_tuile(image, ballon[None, :4], x0, y0, TAILLE, nom, *dossiers)
+            ecrire_tuile(image, np.vstack([ballon[:4], reserves]), x0, y0, TAILLE, nom, *dossiers)
         n_faux += faux is not None
     video.release()
     deja = {f["frame_index"] for f in frames if any(o["type"] == "ball" for o in f["objects"])}

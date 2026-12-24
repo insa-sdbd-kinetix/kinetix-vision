@@ -13,9 +13,9 @@ from entrainement.etiquettes_guidees import (
     coins_autour,
     garder_proches,
     positions_annotees,
+    separer_autres,
     vers_pixel,
 )
-from entrainement.etiquettes_resultat import ballons_du_resultat, pire_faux
 from entrainement.mesurer_ballon import resumer
 
 
@@ -103,25 +103,20 @@ def test_chaines_sures_garde_les_trajectoires_longues_et_confiantes():
     assert sorted(sures) == [10, 11, 12, 13, 14, 16, 17, 18, 19]
 
 
-def test_pire_faux_ignore_le_vrai_ballon():
+def test_ballon_de_reserve_etiquete_et_erreur_sur_le_terrain():
+    lignes, colonnes = np.mgrid[0:700, 0:1200].astype(float)
+    table = np.stack([colonnes / 10, lignes / 10], axis=2)  # terrain de 100 x 60 m : 1000 x 600 px
     ballon = np.array([100.0, 100.0, 10.0, 10.0, 0.6])
     proche, faible = [104.0, 100.0, 10.0, 10.0, 0.9], [900.0, 100.0, 10.0, 10.0, 0.05]
-    faux = [600.0, 100.0, 10.0, 10.0, 0.4]
-    assert pire_faux(np.array([proche, faible]), ballon, 0.15, 320) is None
-    np.testing.assert_allclose(pire_faux(np.array([proche, faible, faux]), ballon, 0.15, 320), faux)
+    penalty, ligne = [600.0, 100.0, 10.0, 10.0, 0.4], [700.0, 100.0, 10.0, 10.0, 0.2]
+    reserve, flou = [300.0, 650.0, 10.0, 10.0, 0.8], [400.0, 650.0, 10.0, 10.0, 0.3]
 
-
-def test_ballons_du_resultat():
-    ballon = {"type": "ball", "video_bbox_px": [1, 2, 3, 4], "confidence": 0.5}
-    images = [
-        {"frame_index": 7, "objects": [ballon | {"state": "detected"}, {"type": "player"}]},
-        {"frame_index": 8, "objects": [ballon | {"state": "interpolated", "confidence": None}]},
-        {"frame_index": 9, "objects": []},
-    ]
-    trouves = ballons_du_resultat({"frames": images})
-    assert list(trouves) == [7, 8]
-    assert trouves[7][0].tolist() == [1, 2, 3, 4, 0.5] and not trouves[7][1]
-    assert trouves[8][1]
+    reserves, faux = separer_autres(np.array([proche, faible]), ballon, table, (100, 60))
+    assert len(reserves) == 0 and faux is None
+    tous = np.array([proche, ligne, faible, penalty, reserve, flou])
+    reserves, faux = separer_autres(tous, ballon, table, (100, 60))
+    np.testing.assert_allclose(reserves, [reserve[:4]])  # derrière la ligne et net : un ballon
+    np.testing.assert_allclose(faux, penalty)  # le plus confiant sur le terrain, loin du ballon
 
 
 def test_etiquettes_guidees_cherchent_au_bon_endroit(tmp_path):

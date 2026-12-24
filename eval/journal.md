@@ -1788,8 +1788,8 @@ Clips de 4 min de SoccerTrack v2, pipeline complet, mêmes réglages que C1 et C
 |---|---:|---:|---:|---:|
 | 118575 | 52 / 23 | 0,427 | 0,943 | 43 % |
 | 118576 | 47 / 45 | 0,739 | 0,902 | 87 % |
-| 118577 | 33 / 20 | 0,302 | 0,939 | 35 % |
-| 118578 | 53 / 24 | 0,416 | 0,933 | 61 % |
+| 118577 | 33 / 22 | 0,291 | 0,939 | 35 % |
+| 118578 | 53 / 26 | 0,456 | 0,934 | 62 % |
 | 128058 | 51 / 57 | 0,741 | 0,881 | 87 % |
 
 - **Ballon et actions : matchs jamais vus.** Quand la possession est connue, elle est juste à
@@ -1798,7 +1798,10 @@ Clips de 4 min de SoccerTrack v2, pipeline complet, mêmes réglages que C1 et C
   souvent au pied d'un joueur, sans aucun candidat. Le détecteur n'a appris que 2 des 10 matchs.
 - **Joueurs : ces cinq matchs ont servi à entraîner leur détecteur.** Leur suivi (rappel 0,94 à
   0,97, IDF1 0,93 à 0,96) ne prouve rien. Les mesures valables restent C1, C2, 117093 et 132877.
-- **Tirs** : non fiables sur ces matchs (118576 : 3 annotés, 1 trouvé, au mauvais moment).
+- **Tirs** : non fiables hors de C1 et C2. Sur ces cinq matchs, 8 tirs annotés, 1 seul trouvé au bon
+  moment, 2 inventés. Presque toujours, le ballon n'est pas vu à l'instant de la frappe. Essayé, sans
+  suite : retrouver la vitesse du ballon en 3D depuis le pied du tireur. Avec une seule caméra, le
+  mouvement dans l'axe de vue ne se mesure pas, les vitesses trouvées sont absurdes.
 
 **Début des clips.** Un clip ne commence pas toujours au début de la mi-temps. Il est retrouvé en
 comparant le ballon annoté au nôtre, image par image, sur chaque moitié du clip (les deux doivent
@@ -1808,9 +1811,16 @@ Départs : 6 000 (118575), 9 000 (118577 et 132877), 9 000 en 2e mi-temps (11857
 
 **Étiquettes pour ces matchs** (`entrainement/etiquettes_guidees.py`) : apprendre des ballons que le
 pipeline trouve déjà n'aide pas pour ceux qu'il rate. La position annotée, en mètres, dit où regarder ;
-on y cherche le ballon de près avec un seuil très bas, et la trajectoire donne les boîtes. Première
-version : des morceaux de ligne blanche et un joueur entier étiquetés ballon (3 vignettes sur 40).
-Les candidats allongés ou de plus de 40 px sont maintenant écartés.
+on y cherche le ballon de près avec un seuil très bas, et la trajectoire donne les boîtes. Deux
+défauts trouvés en regardant les tuiles, corrigés avant tout entraînement :
+
+- des morceaux de ligne blanche et un joueur entier étiquetés ballon (3 tuiles sur 40) : les
+  candidats allongés ou de plus de 40 px sont écartés ;
+- les 32 tuiles « sans ballon » regardées contenaient toutes un vrai **ballon de réserve**, posé
+  derrière la ligne. Le détecteur aurait appris à ignorer des ballons. Un candidat net hors des
+  lignes est maintenant étiqueté ballon, et les contre-exemples sont pris sur le terrain (point de
+  penalty, ligne, chaussure). `etiquettes_resultat.py`, qui avait le même défaut et n'a servi à
+  aucun entraînement, est retiré.
 
 ### Regarder un résultat
 
