@@ -1809,18 +1809,38 @@ donner le même départ à quelques images près). Le score des passes n'est pas
 Départs : 6 000 (118575), 9 000 (118577 et 132877), 9 000 en 2e mi-temps (118576 et 118578), 5 954
 (128058). Une première mesure de 128058 à 6 000 donnait 0,444 au lieu de 0,741.
 
+**Matchs témoins** (117093 et 132877, tenus à l'écart de l'entraînement des joueurs et du ballon),
+code du 24/12 après-midi :
+
+| Match | Rappel joueurs | Précision | IDF1 | Changements /min | Passes F1 | Possession juste (connue) |
+|---|---:|---:|---:|---:|---:|---:|
+| 117093 | 0,968 | 0,956 | 0,925 | 27,6 | 0,720 (0,571 la veille) | 0,926 (74 %) |
+| 132877 | 0,992 | 0,954 | 0,927 | 4,8 | 0,809 (0,803) | 0,966 (87 %) |
+
 **Étiquettes pour ces matchs** (`entrainement/etiquettes_guidees.py`) : apprendre des ballons que le
 pipeline trouve déjà n'aide pas pour ceux qu'il rate. La position annotée, en mètres, dit où regarder ;
-on y cherche le ballon de près avec un seuil très bas, et la trajectoire donne les boîtes. Deux
+on y cherche le ballon de près avec un seuil très bas, et la trajectoire donne les boîtes. Quatre
 défauts trouvés en regardant les tuiles, corrigés avant tout entraînement :
 
-- des morceaux de ligne blanche et un joueur entier étiquetés ballon (3 tuiles sur 40) : les
-  candidats allongés ou de plus de 40 px sont écartés ;
+- des morceaux de ligne blanche et un joueur entier étiquetés ballon : les candidats allongés ou de
+  plus de 40 px sont écartés ;
 - les 32 tuiles « sans ballon » regardées contenaient toutes un vrai **ballon de réserve**, posé
-  derrière la ligne. Le détecteur aurait appris à ignorer des ballons. Un candidat net hors des
+  derrière la ligne : le détecteur aurait appris à ignorer des ballons. Un candidat net hors des
   lignes est maintenant étiqueté ballon, et les contre-exemples sont pris sur le terrain (point de
   penalty, ligne, chaussure). `etiquettes_resultat.py`, qui avait le même défaut et n'a servi à
-  aucun entraînement, est retiré.
+  aucun entraînement, est retiré ;
+- 12 tuiles sur 100 montraient un objet fixe (matériel derrière le but, objet rouge sur le banc) :
+  le décor est retiré comme dans `run.py` ;
+- têtes, genoux et maillots, toujours peu sûrs : tri mesuré sur les images de C1 et C2 vérifiées au
+  pixel (étiquettes justes / fausses).
+
+| Tri | C1 | C2 | Ballons gardés sur 118575 |
+|---|---:|---:|---:|
+| Aucun | 62 / 6 | 52 / 12 | 3 095 |
+| Confiance d'au moins 0,25 à l'image | 60 / 0 | 51 / 4 | 1 734 |
+| **Pareil, ou sur le trajet entre deux ballons sûrs (12 images, 15 px)** | 62 / 0 | 52 / 7 | 2 344 |
+
+Résultat : 4 207 tuiles avec ballon et 1 743 sans, sur les cinq matchs.
 
 ### Regarder un résultat
 

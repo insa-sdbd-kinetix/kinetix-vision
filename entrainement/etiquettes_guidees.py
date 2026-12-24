@@ -8,6 +8,10 @@ cohérente donne les boîtes.
 
 Contre-exemples : le candidat le plus net sur le terrain, loin du ballon (point de penalty, ligne,
 chaussure). Derrière les lignes, un candidat net est un ballon de réserve : il est étiqueté ballon.
+Une tuile qui montre un objet douteux derrière les lignes n'est pas gardée.
+
+Les candidats sont gardés dans `<sortie>/candidats.npz` : relancer après un changement de tri prend
+une minute au lieu de dix.
 
 Exemple :
     python entrainement/etiquettes_guidees.py --match 118575 --resultat m118575.json \
@@ -26,9 +30,14 @@ import yaml
 RACINE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RACINE))
 from entrainement.etiquettes_trajectoire import chaines_sures  # noqa: E402
-from entrainement.jeu_ballon import ecrire_tuile, placer_tuile  # noqa: E402
+from entrainement.jeu_ballon import boites_dans_tuile, ecrire_tuile, placer_tuile  # noqa: E402
 from eval.chargeurs import charger_ballon, lire_json  # noqa: E402
-from vision.modules.ballon.ballon import choisir_ballons, fusionner_candidats  # noqa: E402
+from run import zones_ballon_pose  # noqa: E402
+from vision.modules.ballon.ballon import (  # noqa: E402
+    choisir_ballons,
+    fusionner_candidats,
+    retirer_decor,
+)
 from vision.modules.terrain.camera import table_camera  # noqa: E402
 
 TAILLE = 320  # côté d'une tuile, en pixels : la même que run.py
@@ -89,6 +98,46 @@ def au_sol(boites, table):
     return table[y, x]
 
 
+def garder_sures(ballons, conf_min=0.25, trou_max=12, ecart_px=15.0):
+    """Ballons sûrs, et ballons peu sûrs placés sur le trajet entre deux ballons sûrs proches.
+
+    Les ballons peu sûrs sont ceux que le détecteur doit apprendre, mais beaucoup sont faux.
+    Mesuré sur les images vérifiées au pixel : 62 étiquettes justes et 0 fausse sur C1, 52 et 7 sur
+    C2 (sans ce tri : 62 et 6, 52 et 12).
+
+    Parameters
+    ----------
+    ballons : dict
+        {image: boîte (5,)}.
+    conf_min : float, optional
+        Confiance d'un ballon sûr.
+    trou_max : int, optional
+        Écart maximal, en images, entre les deux ballons sûrs.
+    ecart_px : float, optional
+        Distance maximale à la ligne droite entre eux.
+
+    Returns
+    -------
+    dict
+        Les ballons gardés.
+    """
+    centres = {k: b[:2] + b[2:4] / 2 for k, b in ballons.items()}
+    surs = np.array(sorted(k for k, b in ballons.items() if b[4] >= conf_min))
+    gardes = {}
+    for k, boite in ballons.items():
+        if boite[4] < conf_min:
+            rang = np.searchsorted(surs, k)
+            if rang in (0, len(surs)) or surs[rang] - surs[rang - 1] > trou_max:
+                continue
+            avant, apres = surs[rang - 1], surs[rang]
+            part = (k - avant) / (apres - avant)
+            attendu = centres[avant] + (centres[apres] - centres[avant]) * part
+            if np.linalg.norm(centres[k] - attendu) > ecart_px:
+                continue
+        gardes[k] = boite
+    return gardes
+
+
 def separer_autres(candidats, ballon, table, dimensions, conf_faux=0.15, conf_reserve=0.5):
     """Autres candidats de l'image : ballons de réserve, et pire erreur sur le terrain.
 
@@ -108,16 +157,19 @@ def separer_autres(candidats, ballon, table, dimensions, conf_faux=0.15, conf_re
     Returns
     -------
     tuple
-        Boîtes (k, 4) des ballons de réserve, boîte (5,) de l'erreur ou None. L'erreur est à plus
-        d'une tuile du ballon : plus près, c'est peut-être lui.
+        Boîtes (k, 4) des ballons de réserve, boîtes (d, 4) des objets douteux derrière les lignes,
+        boîte (5,) de l'erreur ou None. L'erreur est à plus d'une tuile du ballon : plus près,
+        c'est peut-être lui.
     """
     ecarts = candidats[:, :2] + candidats[:, 2:4] / 2 - ballon[:2] - ballon[2:4] / 2
     ecarts = np.abs(ecarts).max(axis=1)
     sol = au_sol(candidats, table)
     dedans = ((sol >= 0) & (sol <= np.array(dimensions))).all(axis=1)
-    reserves = candidats[~dedans & (candidats[:, 4] >= conf_reserve) & (ecarts > ballon[2:4].max())]
+    ailleurs = candidats[~dedans & (ecarts > ballon[2:4].max())]
+    net = ailleurs[:, 4] >= conf_reserve
+    douteux = ailleurs[~net & (ailleurs[:, 4] >= conf_faux / 2)]
     faux = candidats[dedans & (candidats[:, 4] >= conf_faux) & (ecarts >= TAILLE)]
-    return reserves[:, :4], faux[faux[:, 4].argmax()] if len(faux) else None
+    return ailleurs[net, :4], douteux[:, :4], faux[faux[:, 4].argmax()] if len(faux) else None
 
 
 def garder_proches(candidats, position, table, rayon_m, cote_max=40, ratio_max=1.6):
@@ -157,13 +209,33 @@ def detecter_autour(modeles, images, coins, conf):
     return [fusionner_candidats(a, b) for a, b in zip(*avis, strict=True)]
 
 
+def chercher(source, annotees, table, modeles, conf):
+    """Candidats (n, 5) de chaque image de la vidéo, autour de la position annotée."""
+    video = cv2.VideoCapture(source)
+    candidats = []
+    for debut in range(0, len(annotees), LOT):
+        images, coins = [], []
+        for position in annotees[debut : debut + LOT]:
+            ok, image = video.read()
+            images.append(image)
+            autour = []
+            if ok and np.isfinite(position).all():
+                hauteur, largeur = image.shape[:2]
+                autour = coins_autour(vers_pixel(position, table), largeur, hauteur)
+            coins.append(autour)
+        if any(coins):
+            candidats += detecter_autour(modeles, images, coins, conf)
+        else:
+            candidats += [np.zeros((0, 5))] * len(images)
+    video.release()
+    return candidats
+
+
 def main():
     parseur = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parseur.add_argument("--match", required=True, help="match de eval/videos.yaml")
     parseur.add_argument("--resultat", required=True, help="result.json : joueurs et calibration")
-    parseur.add_argument(
-        "--detections", help="cache de run.py --cache-detections, pour les tuiles sans ballon"
-    )
+    parseur.add_argument("--detections", required=True, help="cache de run.py --cache-detections")
     parseur.add_argument("--sortie", required=True)
     parseur.add_argument("--config", default=str(RACINE / "configs/football.yaml"))
     parseur.add_argument("--rayon-m", type=float, default=6.0)
@@ -176,7 +248,8 @@ def main():
     from ultralytics import YOLO
 
     with open(args.config, encoding="utf-8") as f:
-        reglages = copy.deepcopy(yaml.safe_load(f)["ballon"])
+        cfg = yaml.safe_load(f)
+    reglages = copy.deepcopy(cfg["ballon"])
     poids = reglages["kinetix"]
     modeles = [
         YOLO(str(RACINE / poids["dossier"] / nom)) for nom in (poids["fichier"], poids["second"])
@@ -193,26 +266,25 @@ def main():
     annotees = positions_annotees(
         match["ballon"], match.get("debut_clip", 0), len(frames), dimensions
     )
-    video = cv2.VideoCapture(str(RACINE / match["source"]))
-    candidats = []
-    for debut in range(0, len(frames), LOT):
-        images, coins = [], []
-        for position in annotees[debut : debut + LOT]:
-            ok, image = video.read()
-            images.append(image)
-            connue = ok and np.isfinite(position).all()
-            coins.append(
-                coins_autour(vers_pixel(position, table), image.shape[1], image.shape[0])
-                if connue
-                else []
-            )
-        trouves = [np.zeros((0, 5))] * len(images)
-        if any(coins):
-            trouves = detecter_autour(modeles, images, coins, args.conf)
-        candidats += [
-            garder_proches(boites, position, table, args.rayon_m)
-            for boites, position in zip(trouves, annotees[debut : debut + LOT], strict=True)
-        ]
+    source = str(RACINE / match["source"])
+    memoire = Path(args.sortie) / "candidats.npz"
+    if memoire.exists():
+        with np.load(memoire) as gardes:
+            autour = [gardes[f"c{k}"] for k in range(len(frames))]
+    else:
+        autour = chercher(source, annotees, table, modeles, args.conf)
+        memoire.parent.mkdir(parents=True, exist_ok=True)
+        np.savez(memoire, **{f"c{k}": boites for k, boites in enumerate(autour)})
+    with np.load(args.detections) as cache:
+        partout = [cache[f"b{k}"] for k in range(len(frames))]
+    # Un objet du décor n'est cherché de près que par moments : c'est dans les détections de tout
+    # l'extrait qu'on voit qu'il ne bouge jamais.
+    tous = [np.vstack([a, b]) for a, b in zip(autour, partout, strict=True)]
+    tous = retirer_decor(tous, zones_ballon_pose(table, cfg), **reglages["decor"])
+    candidats = [
+        garder_proches(boites, position, table, args.rayon_m)
+        for boites, position in zip(tous, annotees, strict=True)
+    ]
     joueurs = [
         np.array(
             [o["video_bbox_px"] for o in f["objects"] if o["type"] == "player"], dtype=float
@@ -221,35 +293,39 @@ def main():
     ]
     trajectoire = choisir_ballons(list(range(len(frames))), candidats, joueurs, reglages)
     sures = chaines_sures(trajectoire, args.longueur_min, args.conf_moyenne_min)
+    sures = garder_sures(sures)
     gardees = dict(sorted(sures.items())[:: args.pas])
 
     dossiers = [Path(args.sortie) / genre / "train" for genre in ("images", "labels")]
     for dossier in dossiers:
         dossier.mkdir(parents=True, exist_ok=True)
+        for ancienne in dossier.glob(f"g{args.match}_*"):
+            ancienne.unlink()
     rng = np.random.default_rng(0)
-    video.set(cv2.CAP_PROP_POS_FRAMES, 0)
-    n_faux = 0
-    cache = np.load(args.detections) if args.detections else None
+    video = cv2.VideoCapture(source)
+    comptes = {"": 0, "_faux": 0}
     for numero in range(len(frames)):
         if not video.grab():
             break
         if numero not in gardees:
             continue
         _, image = video.retrieve()
-        ballon, faux, reserves = gardees[numero], None, np.zeros((0, 4))
-        if cache is not None:
-            reserves, faux = separer_autres(cache[f"b{numero}"], ballon, table, dimensions)
+        ballon = gardees[numero]
+        reserves, douteux, faux = separer_autres(partout[numero], ballon, table, dimensions)
+        boites = np.vstack([ballon[:4], reserves])
         for suffixe, boite in [("", ballon)] + ([] if faux is None else [("_faux", faux)]):
             x0, y0 = placer_tuile(boite[:4], TAILLE, image.shape[1], image.shape[0], rng)
+            if len(boites_dans_tuile(douteux, x0, y0, TAILLE)):
+                continue
             nom = f"g{args.match}_{numero:06d}{suffixe}"
-            ecrire_tuile(image, np.vstack([ballon[:4], reserves]), x0, y0, TAILLE, nom, *dossiers)
-        n_faux += faux is not None
+            ecrire_tuile(image, boites, x0, y0, TAILLE, nom, *dossiers)
+            comptes[suffixe] += 1
     video.release()
     deja = {f["frame_index"] for f in frames if any(o["type"] == "ball" for o in f["objects"])}
     print(
         f"{args.match} : ballon sûr sur {len(sures)} images sur {len(frames)}, dont "
         f"{len(set(sures) - deja)} où le pipeline ne montrait rien ; "
-        f"{len(gardees)} tuiles avec ballon, {n_faux} sans -> {args.sortie}"
+        f"{comptes['']} tuiles avec ballon, {comptes['_faux']} sans -> {args.sortie}"
     )
 
 

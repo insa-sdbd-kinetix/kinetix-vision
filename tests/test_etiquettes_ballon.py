@@ -12,6 +12,7 @@ from entrainement.etiquettes_ballon import (
 from entrainement.etiquettes_guidees import (
     coins_autour,
     garder_proches,
+    garder_sures,
     positions_annotees,
     separer_autres,
     vers_pixel,
@@ -103,6 +104,22 @@ def test_chaines_sures_garde_les_trajectoires_longues_et_confiantes():
     assert sorted(sures) == [10, 11, 12, 13, 14, 16, 17, 18, 19]
 
 
+def test_garder_sures_garde_le_ballon_faible_sur_le_trajet():
+    def ballon(x, conf):
+        return np.array([x, 100.0, 10.0, 10.0, conf])
+
+    ballons = {
+        0: ballon(0, 0.8),
+        5: ballon(52, 0.05),  # sur le trajet de 0 à 100 : gardé
+        6: ballon(200, 0.1),  # loin du trajet
+        10: ballon(100, 0.6),
+        20: ballon(100, 0.1),  # trou trop long autour
+        40: ballon(100, 0.7),
+        41: ballon(100, 0.1),  # rien de sûr après
+    }
+    assert sorted(garder_sures(ballons)) == [0, 5, 10, 40]
+
+
 def test_ballon_de_reserve_etiquete_et_erreur_sur_le_terrain():
     lignes, colonnes = np.mgrid[0:700, 0:1200].astype(float)
     table = np.stack([colonnes / 10, lignes / 10], axis=2)  # terrain de 100 x 60 m : 1000 x 600 px
@@ -111,11 +128,12 @@ def test_ballon_de_reserve_etiquete_et_erreur_sur_le_terrain():
     penalty, ligne = [600.0, 100.0, 10.0, 10.0, 0.4], [700.0, 100.0, 10.0, 10.0, 0.2]
     reserve, flou = [300.0, 650.0, 10.0, 10.0, 0.8], [400.0, 650.0, 10.0, 10.0, 0.3]
 
-    reserves, faux = separer_autres(np.array([proche, faible]), ballon, table, (100, 60))
-    assert len(reserves) == 0 and faux is None
+    reserves, douteux, faux = separer_autres(np.array([proche, faible]), ballon, table, (100, 60))
+    assert len(reserves) == len(douteux) == 0 and faux is None
     tous = np.array([proche, ligne, faible, penalty, reserve, flou])
-    reserves, faux = separer_autres(tous, ballon, table, (100, 60))
+    reserves, douteux, faux = separer_autres(tous, ballon, table, (100, 60))
     np.testing.assert_allclose(reserves, [reserve[:4]])  # derrière la ligne et net : un ballon
+    np.testing.assert_allclose(douteux, [flou[:4]])  # pas assez net pour décider
     np.testing.assert_allclose(faux, penalty)  # le plus confiant sur le terrain, loin du ballon
 
 
