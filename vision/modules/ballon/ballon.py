@@ -621,6 +621,91 @@ def defavoriser_dehors(candidats, zones, malus=1.0, fenetre=12, rayon_px=4.0, pa
     return corriges
 
 
+def suites(marque):
+    """Suites d'images marquées : liste de (début, fin exclue)."""
+    bords = np.flatnonzero(np.diff(np.r_[False, marque, False].astype(int)))
+    return list(zip(bords[::2], bords[1::2], strict=True))
+
+
+def confiances_relatives(images, trajectoire):
+    """Confiance du ballon à chaque image, 1 = comme les images les mieux vues (90e centile).
+
+    Relative, elle vaut aussi pour une caméra où le détecteur est moins sûr de lui. Une image
+    interpolée prend la confiance des détections qui l'encadrent.
+
+    Parameters
+    ----------
+    images : list of int
+        Numéro de chaque image, dans l'ordre.
+    trajectoire : dict
+        {numéro: (boîte (5,), interpolé)}.
+
+    Returns
+    -------
+    present : np.ndarray
+        Booléen (n,) : un ballon est donné sur l'image.
+    confiances : np.ndarray
+        Confiance (n,), 0 sans ballon.
+    """
+    present = np.array([t in trajectoire for t in images], dtype=bool)
+    detecte = np.array([t in trajectoire and not trajectoire[t][1] for t in images], dtype=bool)
+    if not detecte.any():
+        return present, np.zeros(len(images))
+    rangs = np.arange(len(images))
+    vues = np.array([trajectoire[images[k]][0][4] for k in rangs[detecte]], dtype=float)
+    confiances = np.interp(rangs, rangs[detecte], vues) / np.percentile(vues, 90)
+    return present, np.where(present, confiances, 0.0)
+
+
+def masquer_arrets(images, trajectoire, au_bord, part=0.5, demi_fenetre=25, contact=13):
+    """Retire le faux ballon suivi pendant un arrêt de jeu.
+
+    Ballon sorti, la trajectoire suit une chaussure, l'arbitre ou un poteau de corner jusqu'à la
+    remise en jeu. Un passage peu sûr est retiré si le passage sûr d'avant finit au bord du
+    terrain, ou si celui d'après y commence. En plein jeu, un ballon mal vu est gardé.
+
+    Parameters
+    ----------
+    images : list of int
+        Numéro de chaque image, dans l'ordre.
+    trajectoire : dict
+        {numéro: (boîte (5,), interpolé)}.
+    au_bord : np.ndarray
+        Booléen (n,) : le ballon de l'image est près d'une ligne de sortie, ou dehors.
+    part : float, optional
+        Confiance relative moyenne d'un passage sûr (voir `confiances_relatives`).
+    demi_fenetre : int, optional
+        Images de la moyenne, avant ou après l'image : la meilleure des deux compte, pour
+        garder le début et la fin d'un passage sûr.
+    contact : int, optional
+        Images du passage sûr voisin où l'on cherche le bord.
+
+    Returns
+    -------
+    dict
+        Même forme que `trajectoire`.
+    """
+    present, confiances = confiances_relatives(images, trajectoire)
+    n = len(images)
+    cumul = np.r_[0.0, np.cumsum(confiances)]
+    rangs = np.arange(n)
+    bas, haut = np.maximum(rangs - demi_fenetre, 0), np.minimum(rangs + demi_fenetre + 1, n)
+    avant = (cumul[rangs + 1] - cumul[bas]) / (rangs + 1 - bas)
+    apres = (cumul[haut] - cumul[rangs]) / (haut - rangs)
+    sur = present & (np.maximum(avant, apres) >= part)
+    # Un passage douteux commence et finit aux premières images faibles, pas au bout de la moyenne
+    faible = ~present | (confiances < part)
+    retires = set()
+    for debut, fin in suites(~sur):
+        while debut > 0 and faible[debut - 1]:
+            debut -= 1
+        while fin < n and faible[fin]:
+            fin += 1
+        if au_bord[max(debut - contact, 0) : debut].any() or au_bord[fin : fin + contact].any():
+            retires.update(images[debut:fin])
+    return {t: valeur for t, valeur in trajectoire.items() if t not in retires}
+
+
 def masquer_incertains(images, trajectoire, part=0.2, demi_fenetre=3, court=12):
     """Retire le ballon là où il est trop peu sûr pour être montré.
 
@@ -635,8 +720,7 @@ def masquer_incertains(images, trajectoire, part=0.2, demi_fenetre=3, court=12):
     trajectoire : dict
         {numéro: (boîte (5,), interpolé)}.
     part : float, optional
-        Confiance minimale, en part de celle des images les mieux vues (90e centile). Relative :
-        elle vaut aussi pour une caméra où le détecteur est moins sûr de lui.
+        Confiance relative minimale, voir `confiances_relatives`.
     demi_fenetre : int, optional
         Images de chaque côté dans la moyenne.
     court : int, optional
@@ -647,21 +731,14 @@ def masquer_incertains(images, trajectoire, part=0.2, demi_fenetre=3, court=12):
     dict
         Même forme que `trajectoire`.
     """
-    present = np.array([t in trajectoire for t in images], dtype=bool)
-    detecte = np.array([t in trajectoire and not trajectoire[t][1] for t in images], dtype=bool)
-    if not detecte.any():
-        return trajectoire
-    rangs = np.arange(len(images))
-    vues = np.array([trajectoire[images[k]][0][4] for k in rangs[detecte]], dtype=float)
-    confiances = np.where(present, np.interp(rangs, rangs[detecte], vues), 0.0)
+    present, confiances = confiances_relatives(images, trajectoire)
     noyau = np.ones(2 * demi_fenetre + 1)
     lissees = np.convolve(confiances, noyau)[demi_fenetre : demi_fenetre + len(images)]
     lissees /= np.convolve(np.ones(len(images)), noyau)[demi_fenetre : demi_fenetre + len(images)]
-    sur = present & (lissees >= part * np.percentile(vues, 90))
+    sur = present & (lissees >= part)
 
-    bords = np.flatnonzero(np.diff(np.r_[False, present & ~sur, False].astype(int)))
     masque = np.zeros(len(images), dtype=bool)
-    for debut, fin in zip(bords[::2], bords[1::2], strict=True):
+    for debut, fin in suites(present & ~sur):
         encadre = debut > 0 and fin < len(images) and sur[debut - 1] and sur[fin]
         masque[debut:fin] = not (encadre and fin - debut <= court)
     return {

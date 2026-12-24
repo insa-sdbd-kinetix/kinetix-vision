@@ -180,3 +180,17 @@ def test_soccertrack_compte_les_22_joueurs():
     ]
     mesures = evaluer_soccertrack({"metadata": {"fps": 25.0}, "frames": frames}, mot)
     assert mesures["rappel"] == mesures["precision"] == mesures["idf1"] == 1.0
+
+
+def test_ballon_invente_pendant_un_arret():
+    from eval.evaluer_actions import ballon_invente
+
+    evenements = [
+        {"image": 0, "label": "PASS"},
+        {"image": 100, "label": "OUT"},
+        {"image": 300, "label": "THROW IN"},
+    ]
+    vraies = {100: np.array([50.0, 0.0]), 300: np.array([52.0, 0.0])}
+    positions = {i: (50.0, 40.0) for i in range(150)}  # faux pendant 25 images d'arrêt
+    positions.update({i: (51.0, 1.0) for i in range(150, 300)})  # posé pour la touche
+    assert ballon_invente(positions, evenements, vraies, 25, (105, 68)) == (150, 25)

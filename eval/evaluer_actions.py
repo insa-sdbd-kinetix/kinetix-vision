@@ -8,6 +8,8 @@
 - Possession : équipe qui a le ballon, image par image, entre deux actions de la même équipe.
 - Récupérations : première action d'une équipe après l'autre, à 2 s près.
 - Forme du bloc (`gsr/`) : écart moyen de largeur, de profondeur et de hauteur de la défense.
+- Ballon inventé : images d'arrêt de jeu où un ballon est montré sur le terrain, loin de l'endroit
+  de la sortie et de celui de la reprise. C'est un maximum : un joueur peut rapporter le ballon.
 - Physique (`gsr/`) : distance et vitesse de chaque joueur, sur les images où il est suivi.
 
 Sans fichier GSR pour le match, le joueur et la physique ne sont pas mesurés.
@@ -185,6 +187,46 @@ def possession_vraie(evenements, n, fps):
     return resultat
 
 
+def ballon_invente(positions, evenements, vraies, fps, dimensions, loin_m=10.0):
+    """Ballon montré pendant les arrêts de jeu, loin de la sortie et de la reprise.
+
+    Parameters
+    ----------
+    positions : dict
+        {image: (x, y)} du ballon montré, en mètres, origine au coin.
+    evenements : list of dict
+        Événements annotés (`image`, `label`), dans l'ordre, images du clip.
+    vraies : dict
+        {image: (x, y)} du ballon annoté, en mètres, origine au coin.
+    fps : float
+        Images par seconde.
+    dimensions : tuple of float
+        Longueur et largeur du terrain, en mètres.
+    loin_m : float, optional
+        Distance au-delà de laquelle le ballon montré n'est pas celui du match.
+
+    Returns
+    -------
+    tuple of int
+        Images d'arrêt (à plus de 1 s de la sortie et de la reprise), et images où le ballon
+        montré est inventé.
+    """
+    arret = inventees = 0
+    for sortie, reprise in zip(evenements, evenements[1:], strict=False):
+        debut, fin = sortie["image"], reprise["image"]
+        lieux = [vraies[i] for i in (debut, fin) if i in vraies]
+        if sortie["label"] not in ("OUT", "GOAL") or fin - debut <= 4 * fps or not lieux:
+            continue
+        for image in range(debut + round(fps), fin - round(fps)):
+            arret += 1
+            if image not in positions:
+                continue
+            place = np.asarray(positions[image])
+            dedans = (place >= 0).all() and (place <= dimensions).all()
+            inventees += bool(dedans and np.linalg.norm(place - lieux, axis=1).min() > loin_m)
+    return arret, inventees
+
+
 def evaluer(resultat, verite, cfg, tolerance_s=1.0):
     """Toutes les mesures d'un résultat.
 
@@ -253,6 +295,26 @@ def evaluer(resultat, verite, cfg, tolerance_s=1.0):
     mesures["possession_connue"] = round(float(deux.sum() / max((vraie >= 0).sum(), 1)), 3)
     mesures["possession_gauche_vraie"] = round(float((vraie[deux] == 0).mean()), 3)
     mesures["possession_gauche"] = round(float((notre[deux] == 0).mean()), 3)
+
+    ballon = charger_ballon(verite["ballon"])
+    vus = ballon["status"] != -1
+    places = np.column_stack([ballon["x_m"], ballon["y_m"]]) + centre
+    # Clip coupé en plein arrêt : seules ses images comptent
+    decales = [{**e, "image": int(np.clip(e["image"] - debut, 0, n))} for e in evenements]
+    arret, inventees = ballon_invente(
+        {
+            f["frame_index"]: o["position_m"]
+            for f in resultat["frames"]
+            for o in f["objects"]
+            if o["type"] == "ball"
+        },
+        decales,
+        dict(zip((ballon["image"][vus] - debut).tolist(), places[vus], strict=True)),
+        fps,
+        dimensions,
+    )
+    mesures["ballon_invente"] = round(inventees / max(arret, 1), 3)
+    mesures["ballon_invente_images"] = f"{inventees} sur {arret} images d'arrêt"
 
     siennes = [a["image"] for a in jeu["actions"] if a["type"] == "recuperation"]
     vraies_recup = recuperations_vraies(dans_extrait)

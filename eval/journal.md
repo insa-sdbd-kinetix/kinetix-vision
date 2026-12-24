@@ -1847,6 +1847,42 @@ défauts trouvés en regardant les tuiles, corrigés avant tout entraînement :
 
 Résultat : 4 207 tuiles avec ballon et 1 743 sans, sur les cinq matchs.
 
+### Ballon inventé pendant les arrêts de jeu
+
+Sur 117093, le ballon sort à l'image 730 et le corner est tiré à 1613 : pendant 35 s, le résultat
+montrait un « ballon » sur une chaussure, l'arbitre ou une ombre. Aucune mesure ne le comptait, car
+toutes portent sur les images d'événements. `evaluer_actions.py` donne maintenant `ballon_invente` :
+part des images d'arrêt (sortie ou but, jusqu'à la reprise, à 1 s près) où un ballon est montré sur
+le terrain à plus de 10 m du lieu de la sortie et de celui de la reprise. C'est un maximum : un joueur
+peut rapporter le vrai ballon. Sur 87 images regardées, presque toutes sont fausses.
+
+Règle ajoutée (`masquer_arrets`) : un passage où la confiance reste basse pendant 1 s est retiré si le
+passage sûr d'avant finit à moins de 3 m d'une ligne, ou si celui d'après y commence. Retirer partout
+les passages peu sûrs, sans regarder le bord, faisait perdre des passes (F1 moyen 0,637 à 0,620).
+
+| Match | Ballon inventé avant | après | Passes F1 avant | après |
+|---|---:|---:|---:|---:|
+| C1 | 23 % | 9 % | 0,774 | 0,796 |
+| C2 | 35 % | 15 % | 0,775 | 0,759 |
+| 117093 | 48 % | 0 % | 0,720 | 0,687 |
+| 132877 | 15 % | 0 % | 0,809 | 0,809 |
+| 118575 | 31 % | 31 % | 0,427 | 0,427 |
+| 118576 | 49 % | 9 % | 0,739 | 0,764 |
+| 118577 | 51 % | 51 % | 0,291 | 0,291 |
+| 118578 | 77 % | 0 % | 0,456 | 0,468 |
+| 128058 | 21 % | 4 % | 0,741 | 0,748 |
+| Moyenne | 39 % | 13 % | 0,637 | 0,639 |
+
+Coût, sur les images vérifiées au pixel : C1 passe de 76 justes et 4 faux à 75 et 2 (sur 83), C2 de
+73 et 4 à 71 et 3 (sur 77). Le réglage a été choisi sur ces neuf matchs ; les valeurs voisines (0,45
+au lieu de 0,5, 2 m au lieu de 3) donnent le même F1 à 0,003 près. 118575 et 118577 ne changent pas :
+le ballon y est trop mal vu pour distinguer un passage sûr.
+
+**Vidéo de moindre qualité** : première minute de 117093 réduite, calibration automatique. Joueurs
+trouvés : 93 % en 4096 px, 90 % en 2048, 86 % en 2048 très compressé (IDF1 0,88, 0,85 et 0,72).
+Ballon, comparé aux 462 images où la vidéo d'origine le voit bien : 99 %, 52 % et 34 %. En 1280 px,
+les lignes ne sont plus reconnues et le programme demande des points. Il faut donc filmer en 4K.
+
 ### Regarder un résultat
 
 - `eval/rendu_video.py --zoom` : vue agrandie qui suit le ballon. Sur l'image entière ramenée à

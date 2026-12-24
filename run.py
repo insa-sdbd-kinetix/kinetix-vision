@@ -31,6 +31,7 @@ from vision.modules.ballon.ballon import (
     dans_zone,
     empiler_temps,
     fusionner_candidats,
+    masquer_arrets,
     sur_un_joueur,
     zone_a_fouiller,
 )
@@ -296,6 +297,7 @@ def adapter_reglages(cfg, hauteur_joueur, largeur_image, fps):
     ajuster(ponts, ["trou_max"], cadence, entier=True)
     ajuster(immobiles, ["fenetre"], cadence, entier=True)
     ajuster(ballon.get("incertain"), ["demi_fenetre", "court"], cadence, entier=True)
+    ajuster(ballon.get("arrets"), ["demi_fenetre"], cadence, entier=True)
     ajuster(identites, ["marge_croisement", "morceau_min", "combler_max"], cadence, entier=True)
     ajuster(identites.get("apparence"), ["pas"], cadence, entier=True)
     return {"echelle": round(float(echelle), 3), "cadence": round(float(cadence), 3)}
@@ -865,7 +867,21 @@ def detecter_ballons(modeles, classes, image, cfg, voisins=None, masque=None):
     return fusionner_candidats(*candidats, rayon_px=(tuiles or {}).get("taille", 320) / 40)
 
 
-def choisir_ballons_extrait(images, cfg, zones=None):
+def ballon_au_bord(numeros, trajectoire, table, cfg, fps):
+    """Dit, image par image, si le ballon est à moins de `arrets.bord_m` d'une ligne, ou dehors."""
+    au_bord = np.zeros(len(numeros), dtype=bool)
+    rangs = [k for k, numero in enumerate(numeros) if numero in trajectoire]
+    boites = np.array([trajectoire[numeros[k]][0][:4] for k in rangs])
+    dimensions = np.array([cfg["terrain"]["longueur_m"], cfg["terrain"]["largeur_m"]])
+    positions = positions_ballon(
+        [numeros[k] for k in rangs], projeter(pieds(boites), table), fps, *dimensions
+    )
+    marges = np.minimum(positions, dimensions - positions).min(axis=1)
+    au_bord[rangs] = marges <= cfg["ballon"]["arrets"]["bord_m"]
+    return au_bord
+
+
+def choisir_ballons_extrait(images, cfg, table, fps):
     """Choisit le ballon de chaque image à partir des candidats de tout l'extrait.
 
     Voir `ballon.choisir_ballons` (candidats immobiles retirés, trajectoire la plus
@@ -878,13 +894,25 @@ def choisir_ballons_extrait(images, cfg, zones=None):
         Sortie de `une_passe`, avec la clé `candidats_ballon`.
     cfg : dict
         Configuration du sport (section `ballon`).
-    zones : np.ndarray or None, optional
-        Où un ballon peut être posé (h, w), voir `ballon.retirer_decor`.
+    table : np.ndarray
+        Table pixel -> mètres (h, w, 2), origine au coin.
+    fps : float
+        Images par seconde.
     """
     candidats = [im["candidats_ballon"] for im in images]
     numeros = [im["numero"] for im in images]
     joueurs = [im["pistes"] for im in images]
+    zones = zones_ballon_pose(table, cfg)
     trajectoire = choisir_ballons(numeros, candidats, joueurs, cfg["ballon"], zones)
+    arrets = cfg["ballon"].get("arrets")
+    if arrets and trajectoire:
+        trajectoire = masquer_arrets(
+            numeros,
+            trajectoire,
+            ballon_au_bord(numeros, trajectoire, table, cfg, fps),
+            arrets["part"],
+            arrets["demi_fenetre"],
+        )
     for im in images:
         if im["numero"] in trajectoire:
             im["ballon"], im["ballon_interpole"] = trajectoire[im["numero"]]
@@ -1270,7 +1298,7 @@ def une_passe(
     # Ballon choisi sur la trajectoire de tout l'extrait, avec les pistes (repli sur le joueur)
     if methode_ballon(cfg) != "coco":
         t0 = time.perf_counter()
-        choisir_ballons_extrait(images, cfg, zones_ballon_pose(table, cfg))
+        choisir_ballons_extrait(images, cfg, table, fps)
         temps["ballon"] += time.perf_counter() - t0
 
     pistes_arbitres = set()

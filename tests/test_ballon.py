@@ -5,6 +5,7 @@ from vision.modules.ballon.ballon import (
     choisir_ballon,
     choisir_ballons,
     fusionner_candidats,
+    masquer_arrets,
     masquer_incertains,
     retirer_immobiles,
     sur_un_joueur,
@@ -294,6 +295,23 @@ def test_ballon_incertain_masque():
     assert set(range(118)) <= set(gardes)
     assert not set(range(124, 166)) & set(gardes)
     assert set(range(172, 200)) <= set(gardes)
+
+
+def test_faux_ballon_retire_pendant_un_arret():
+    """Passage peu sûr : retiré après une sortie du ballon, gardé en plein jeu."""
+
+    def boite(confiance):
+        return np.array([10.0, 10.0, 8.0, 8.0, confiance])
+
+    images = list(range(600))
+    trajectoire = {t: (boite(0.8), False) for t in images}
+    for t in list(range(100, 200)) + list(range(400, 500)):
+        trajectoire[t] = (boite(0.2), False)
+    au_bord = np.zeros(600, dtype=bool)
+    au_bord[90:100] = True  # le ballon sort juste avant l'image 100
+    gardes = masquer_arrets(images, trajectoire, au_bord)
+    assert not set(range(115, 185)) & set(gardes)
+    assert set(range(95)) | set(range(205, 600)) <= set(gardes)
 
 
 def test_zone_a_fouiller_couvre_les_candidats_et_le_trajet():
