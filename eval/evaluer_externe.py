@@ -6,9 +6,14 @@ vérité (voir eval/README.md) :
 - TeamTrack : fichier MOT, pistes 0 à 21 = joueurs (11 par équipe), piste 22 = ballon ;
 - Alfheim : « image x y » du ballon, en pixels.
 
+Avec `--soccertrack`, mesure aussi les joueurs des clips de SoccerTrack v2 sans positions GSR
+(`evaluer.py` en a besoin) : pistes 1 à 22 = joueurs, pas de ballon, IoU d'au moins 0,5 comme dans
+le protocole.
+
 Exemple :
     python eval/evaluer_externe.py resultat.json --mot F_20220220_1_1500_1530.txt
     python eval/evaluer_externe.py resultat.json --ballon ballon.txt
+    python eval/evaluer_externe.py resultat.json --soccertrack donnees/soccertrack_v2/mot/117093.txt
 """
 
 import argparse
@@ -97,17 +102,54 @@ def evaluer_mot(resultat, mot, tolerance_px):
     return mesures
 
 
+def evaluer_soccertrack(resultat, mot):
+    """Joueurs contre un fichier MOT de SoccerTrack v2, avec le protocole d'`evaluer.py`.
+
+    Parameters
+    ----------
+    resultat : dict
+        Contenu du result.json.
+    mot : np.ndarray
+        Lignes image (à partir de 0), piste, x, y, largeur, hauteur. Toutes les pistes sont des
+        joueurs : la piste 22, ballon de TeamTrack, est ici le 22e joueur.
+
+    Returns
+    -------
+    dict
+        Voir `mesures.mesures_suivi_pixels`.
+    """
+    images = [frame["frame_index"] for frame in resultat["frames"]]
+    boites = {}
+    for image in images:
+        lignes = mot[mot[:, 0] == image]
+        boites[image] = (lignes[:, 1].astype(int), lignes[:, 2:6])
+    joueurs = lire_predictions(resultat, np.zeros(2))["joueurs"]
+    mesures, _ = mesures_suivi_pixels(boites, joueurs, images, resultat["metadata"]["fps"])
+    return mesures
+
+
+def lire_mot(chemin):
+    """Lignes d'un fichier MOT, images ramenées à partir de 0."""
+    mot = charger_mot(chemin)
+    mot[:, 0] -= mot[:, 0].min()
+    return mot
+
+
 def main():
     parseur = argparse.ArgumentParser(description=__doc__)
     parseur.add_argument("resultat")
     parseur.add_argument("--mot", help="vérité MOT (TeamTrack)")
     parseur.add_argument("--ballon", help="vérité « image x y » du ballon (Alfheim)")
+    parseur.add_argument("--soccertrack", help="vérité MOT (SoccerTrack v2), joueurs seulement")
     parseur.add_argument("--tolerance", type=float, default=20.0, help="écart ballon, en pixels")
     args = parseur.parse_args()
     resultat = lire_json(args.resultat)
-    if args.mot:
-        mot = charger_mot(args.mot)
-        mot[:, 0] -= mot[:, 0].min()  # images numérotées à partir de 1 au format MOT
+    if args.soccertrack:
+        mesures = evaluer_soccertrack(resultat, lire_mot(args.soccertrack))
+    elif args.mot:
+        mot = lire_mot(args.mot)
+        if 0 not in mot[:, 1]:
+            raise SystemExit("Pas de piste 0 : fichier SoccerTrack v2 ? Utiliser --soccertrack.")
         mesures = evaluer_mot(resultat, mot, args.tolerance)
     else:
         lignes = np.loadtxt(args.ballon, ndmin=2)

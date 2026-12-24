@@ -155,3 +155,28 @@ def test_photo_du_joueur_isole_le_plus_grand():
     photos = photographier_equipes(frames, Video())
     assert set(photos) == {"home", "away"}
     assert all(photo.shape[0] == 130 and (photo == 9).all() for photo in photos.values())
+
+
+def test_soccertrack_compte_les_22_joueurs():
+    from evaluer_externe import evaluer_soccertrack
+
+    mot = np.array([[t, p, 50.0 * p, 10, 20, 40] for t in range(3) for p in range(1, 23)])
+    frames = [
+        {
+            "frame_index": t,
+            "objects": [
+                {
+                    "id": f"player_{p}",
+                    "type": "player",
+                    "team": "home",
+                    "video_bbox_px": [50.0 * p, 10, 20, 40],
+                    "position_m": [1.0, 1.0],
+                    "state": "detected",
+                }
+                for p in range(1, 23)
+            ],
+        }
+        for t in range(3)
+    ]
+    mesures = evaluer_soccertrack({"metadata": {"fps": 25.0}, "frames": frames}, mot)
+    assert mesures["rappel"] == mesures["precision"] == mesures["idf1"] == 1.0

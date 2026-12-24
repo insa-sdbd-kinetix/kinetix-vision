@@ -1797,7 +1797,7 @@ Clips de 4 min de SoccerTrack v2, pipeline complet, mêmes réglages que C1 et C
   Sur 118575, le ballon n'est montré que sur 63 % des images ; sur 24 manques regardés, il se voit
   souvent au pied d'un joueur, sans aucun candidat. Le détecteur n'a appris que 2 des 10 matchs.
 - **Joueurs : ces cinq matchs ont servi à entraîner leur détecteur.** Leur suivi (rappel 0,94 à
-  0,97, IDF1 0,93 à 0,96) ne prouve rien. Les mesures valables restent C1, C2, 117093 et 132877.
+  0,97, IDF1 0,95 à 0,98) ne prouve rien. Les mesures valables restent C1, C2, 117093 et 132877.
 - **Tirs** : non fiables hors de C1 et C2. Sur ces cinq matchs, 8 tirs annotés, 1 seul trouvé au bon
   moment, 2 inventés. Presque toujours, le ballon n'est pas vu à l'instant de la frappe. Essayé, sans
   suite : retrouver la vitesse du ballon en 3D depuis le pied du tireur. Avec une seule caméra, le
@@ -1814,8 +1814,13 @@ code du 24/12 après-midi :
 
 | Match | Rappel joueurs | Précision | IDF1 | Changements /min | Passes F1 | Possession juste (connue) |
 |---|---:|---:|---:|---:|---:|---:|
-| 117093 | 0,968 | 0,956 | 0,925 | 27,6 | 0,720 (0,571 la veille) | 0,926 (74 %) |
-| 132877 | 0,992 | 0,954 | 0,927 | 4,8 | 0,809 (0,803) | 0,966 (87 %) |
+| 117093 | 0,963 | 0,996 | 0,943 | 42,4 | 0,720 (0,571 la veille) | 0,926 (74 %) |
+| 132877 | 0,991 | 0,999 | 0,950 | 8,3 | 0,809 (0,803) | 0,966 (87 %) |
+
+**Correction** : une première version de ce tableau donnait 0,956 et 0,954 de précision, 27,6 et 4,8
+changements par minute. `evaluer_externe.py`, écrit pour TeamTrack où la piste 22 est le ballon,
+retirait ici le 22e joueur et appariait à IoU 0,3. L'option `--soccertrack` compte les 22 joueurs à
+IoU 0,5 ; elle redonne les chiffres officiels de C1 et C2 (0,889 et 0,916 d'IDF1).
 
 **Étiquettes pour ces matchs** (`entrainement/etiquettes_guidees.py`) : apprendre des ballons que le
 pipeline trouve déjà n'aide pas pour ceux qu'il rate. La position annotée, en mètres, dit où regarder ;
