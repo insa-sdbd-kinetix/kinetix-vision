@@ -2007,6 +2007,150 @@ détections du match était refaite à chaque image. Calculée une fois : 0,1 s 
 minutes de match, mêmes gardiens. Toutes les étapes d'après-détection sont maintenant proportionnelles
 à la durée (vérifié en répétant un extrait 8 fois).
 
+### Moins d'erreurs sur le ballon : un second avis sur cinq images
+
+Au départ, un corner de C1 (2:41) où le ballon n'est jamais montré. En regardant une planche des
+ballons affichés avec peu de confiance, les faux sont presque tous des chaussures et des shorts
+blancs, des gants, des têtes. Le détecteur ne voit qu'une image : il ne peut pas faire la différence.
+
+`verificateur.py` regarde donc chaque candidat une seconde fois, dans une vignette de 64 px prise sur
+cinq images (t-4 à t+4). Petit réseau de 1,7 M de paramètres, appris en 6 minutes sur 195 000
+vignettes : 4 matchs de SoccerTrack v2 et 31 clips TeamTrack (un match et 5 clips de plus pour le
+surveiller), aucun des 15 extraits de jugement. La
+confiance finale mélange les deux avis (0,7 et 0,3 sur les cotes).
+
+- Une première version, apprise surtout sur des pieds pris au hasard, montrait trois fois plus de faux
+  ballons sur TeamTrack. Apprendre sur les **vraies erreurs du détecteur** a tout changé.
+- Une deuxième version avait appris 9 clips TeamTrack réservés à la mesure (dont les 6 du test
+  aveugle). Entraînement refait sans eux : mêmes résultats à l'erreur de mesure près. C'est ce modèle
+  propre qui est gardé et mesuré ici. `verificateur_ballon.py` refuse désormais ces vidéos (liste
+  `reserves` de `videos.yaml`).
+- Dosages essayés sur la deuxième version : 0,7 / 0,3 avec et sans décalage de -0,5, et 0,6 / 0,5 avec.
+  Le retenu (0,7 / 0,3 sans décalage) est le seul qui faisait monter les passes sur les 4 matchs.
+
+| Extraits de 4 min, mêmes détections | Passes F1 | Ballon inventé aux arrêts | Pixel : juste, faux, absent |
+|---|---:|---:|---:|
+| 117093, avant -> après | 0,708 -> 0,722 | 0,211 -> 0 | |
+| 128057 (C1) | 0,796 -> 0,826 | 0,102 -> 0,037 | 76, 3, 4 -> 77, 0, 6 (sur 83) |
+| 132831 (C2) | 0,766 -> 0,750 | 0,232 -> **0,396** | 72, 4, 1 -> 73, 4, 0 (sur 77) |
+| 132877 | 0,815 -> 0,833 | 0 -> 0 | |
+
+**Test aveugle** : 6 clips TeamTrack jamais appris ni regardés, analyse complète avant et après :
+
+| Clip | Ballon juste | Ballon faux |
+|---|---:|---:|
+| 0540_0570 | 0,727 -> 0,809 | 0,035 -> 0,065 |
+| 0690_0720 | 0,756 -> 0,860 | 0,068 -> 0,081 |
+| 0810_0840 | 0,988 -> 0,980 | 0,012 -> 0,020 |
+| 0990_1020 | 0,851 -> 0,875 | 0,049 -> 0,012 |
+| 1230_1260 | 0,981 -> 0,989 | 0,019 -> 0,011 |
+| 1470_1500 | 0,959 -> 0,960 | 0,009 -> 0,009 |
+| **Moyenne** | **0,877 -> 0,912** | 0,032 -> 0,033 |
+
+Les 11 clips de réglage gagnent moins : juste 0,791 -> 0,800, faux 0,030 -> 0,040. En regardant les images :
+
+- ballons justes perdus : dans les bras du gardien (0000, 126 images) et posé tout au bord de l'image, très
+  étiré (1500, 92 images). Trop rares dans les vignettes : prochaine piste d'apprentissage ;
+- faux restants : de courts sauts sur une chaussure quand le ballon est caché dans un duel. Sur 0780, 35
+  des 94 images comptées fausses sont justes : c'est l'annotation qui est décalée ;
+- contre l'intuition, les ballons rapides y gagnent (10 à 15 px par image : 0,865 -> 0,960 juste avec la
+  deuxième version). Ce sont les ballons presque immobiles qui perdent.
+
+**C2** montre plus de ballons pendant les arrêts. Les 12 plus longs passages, regardés un par un (396
+images, deuxième version) : 9 montrent un vrai ballon (345 images), celui du match ramené au centre
+après le but, ceux de l'échauffement, celui laissé dans le but ; 1 est faux (le bras d'un joueur, 18
+images), 2 au pied d'un joueur (33 images) restent douteux. Au fond à gauche, le contour calibré passe
+quelques pixels au-dessus de la vraie ligne : les ballons d'échauffement sont projetés 3 m à l'intérieur
+du terrain, donc jamais pénalisés. La calibration automatique ne fait pas mieux ici (accord 0,29) : la
+vidéo est un collage de deux caméras. Sur C1 elle marche, à 0,5 m de l'autre (médiane).
+
+La pénalité des ballons lents hors des lignes passe de 1 à 2 (`dehors.malus`) : le second avis
+reconnaît aussi bien les ballons des remplaçants qui s'échauffent derrière la touche.
+
+Essayé, pas gardé (15 vidéos) : cacher plus vite un ballon peu sûr (`incertain` : part 0,3 ou trous de 5
+images). Les faux de TeamTrack passent de 0,040 à 0,021 au mieux, mais on perd 3 points de ballon juste
+et des passes. Relier en ligne droite les trous courts : ballon du gardien retrouvé (0000 : 0,58 ->
+0,72), mais plus de faux ailleurs.
+
+### Le ballon au point de corner
+
+Sur les 7 corners annotés des 4 matchs, le ballon posé n'était montré que 13 % du temps dans les 6 s
+avant la frappe. Il fait 3 à 5 px, gris sur une ligne blanche : ni le détecteur ni le second avis ne
+le voient. Les joueurs, si : l'un d'eux reste au point de corner pendant qu'au moins 8 autres sont
+dans la surface. `corners.py` place alors le ballon à cet endroit, de l'arrivée du tireur à la frappe
+(son dernier retour au point de corner).
+
+- 98 minutes de 4 matchs : 8 corners sur 8, aucun faux. Frappe trouvée à 1 à 4 s près pour 7 ; 16 s trop
+  tôt pour le dernier, à cause d'un faux ballon.
+- Une touche près du poteau (0 à 4 joueurs dans la surface) et une célébration ne déclenchent rien.
+- Seuils choisis en regardant ces mêmes 8 corners : à confirmer sur d'autres matchs.
+- Une image annotée à la main était fausse (C1, 3992) : le point était le fanion du juge de touche. Le
+  ballon est au corner, position corrigée dans `verite_ballon/128057.json`.
+
+### Le ballon dans les mains du gardien : pas résolu
+
+Sur C1, juste après ce corner (2:43 à 2:58), le gardien tient le ballon et rien n'est montré. Deux essais,
+pas gardés :
+
+- réentraîner en insistant sur les ballons annotés que le réseau refuse : sur 12 055 ballons appris il n'en
+  refuse que 15, des erreurs d'annotation. Il ne manque pas d'insistance mais d'exemples ;
+- placer le ballon sur le gardien quand le ballon disparaît puis reparaît près de lui : sur 98 minutes, une
+  dizaine de cas justes (23 s), presque autant de douteux, et le passage de C1 n'en fait pas partie.
+
+Il faudra des vignettes de ballons tenus, prises dans des mi-temps entières des matchs d'entraînement.
+
+### Résultat
+
+Analyse complète de deux mi-temps de 45 min, jamais apprises et jamais réglées :
+
+| Mesure (45 min) | 117093, avant -> après | 132877, avant -> après |
+|---|---:|---:|
+| Passes : F1 | 0,713 -> 0,713 | 0,773 -> 0,780 |
+| Possession juste | 0,950 -> 0,951 | 0,966 -> 0,962 |
+| Ballon inventé aux arrêts | 0,144 -> 0,089 | 0,133 -> 0,114 |
+| Tirs : justes à 5 s, annoncés, vrais | 11, 17, 17 -> 10, 14, 17 | 6, 11, 13 -> 6, 12, 13 |
+| Buts : trouvés, vrais | 2, 2 -> 2, 2 | 2, 2 -> 2, 2 |
+
+C1 et C2, analyse complète :
+
+| Mesure (4 min) | C1, avant -> après | C2, avant -> après |
+|---|---:|---:|
+| Ballon au pixel : juste, faux, absent | 76, 3, 4 -> 77, 0, 6 (sur 83) | 72, 4, 1 -> 73, 4, 0 (sur 77) |
+| Passes : F1 | 0,796 -> 0,826 | 0,766 -> 0,750 |
+| Possession juste | 0,953 -> 0,945 | 0,934 -> 0,929 |
+| Ballon inventé aux arrêts | 0,102 -> 0,037 | 0,232 -> 0,396 |
+| Tirs : justes, annoncés, vrais | 1, 2, 1 -> 1, 1, 1 | 1, 1, 1 -> 1, 1, 1 |
+| Temps, énergie (10 processus, 2 cartes) | 466 s, 55 Wh -> 526 s, 64 Wh | 655 s, 79 Wh -> 706 s, 85 Wh |
+
+- Joueurs inchangés : rappel 0,953 et 0,947, précision 0,998 et 0,986, IDF1 0,889 et 0,916.
+- Le gain est net sur les faux ballons et sur les clips jamais vus, **presque nul sur les statistiques de
+  45 minutes** : passes et possession bougent de moins d'un point.
+- Ce qui recule : passes et ballon aux arrêts sur C2, possession de C1, un tir juste de moins sur 117093.
+- Le 2e but de 117093 est maintenant daté 18 s trop tard, comme le 1er de 132877 (21 s).
+- Temps et énergie : une seule exécution, serveur occupé par d'autres calculs. Ordre de grandeur.
+
+### SportsMOT
+
+[SportsMOT](https://github.com/MCG-NJU/SportsMOT) (Cui et al., ICCV 2023), licence CC BY-NC 4.0 : usage
+non commercial. 45 vidéos de validation, images télé en 720p, caméra qui bouge. **Le ballon n'y est
+pas annoté**, seulement les joueurs. Nos poids tels quels, ByteTrack, IoU ≥ 0,5 :
+
+| Sport (15 vidéos chacun) | Détecteur | Rappel | Précision | IDF1 |
+|---|---|---:|---:|---:|
+| Football | le nôtre, 640 px | 0,859 | 0,839 | 0,536 |
+| Football | YOLO11s COCO, 1280 px | 0,913 | 0,826 | 0,550 |
+| Basket | le nôtre, 640 px | 0,007 | 0,108 | 0,007 |
+| Basket | YOLO11s COCO, 1280 px | 0,905 | 0,342 | 0,229 |
+| Volley | le nôtre, 960 px | 0,063 | 0,503 | 0,050 |
+| Volley | YOLO11s COCO, 1280 px | 0,848 | 0,491 | 0,406 |
+
+- Sur le foot télé, notre détecteur marche sans avoir jamais vu ce type d'image, un peu moins bien que
+  le modèle généraliste. Sur les autres sports il ne trouve rien : il a appris les joueurs de foot vus
+  de loin. Le 2e sport demandera son propre entraînement.
+- La précision est comptée contre les seuls joueurs annotés : arbitres et public comptent faux.
+- Pas de projection sur le terrain ni de statistiques : elles demandent une caméra fixe.
+- Des poids appris sur SportsMOT ne pourraient pas servir dans un produit payant. Non fait.
+
 ### Regarder un résultat
 
 - `eval/rendu_video.py --zoom` : vue agrandie qui suit le ballon. Sur l'image entière ramenée à
