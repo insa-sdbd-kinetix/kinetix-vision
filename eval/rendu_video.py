@@ -4,6 +4,7 @@ Exemple :
     python eval/rendu_video.py eval/resultats/<essai>.json [--verite] [--sortie x.mp4]
 
 --verite ajoute sur le terrain les positions GSR (points gris) pour comparer.
+--analyse ajoute le porteur du ballon, les passes et la possession (voir analyser.py).
 La vidéo contient des images du dataset : elle reste dans donnees/rendus/ (ignoré par Git),
 on ne la diffuse pas.
 """
@@ -33,6 +34,8 @@ LARGEUR_VIDEO = 1920  # largeur de la vidéo produite, en pixels
 ECHELLE = 12  # pixels par mètre sur le terrain 2D
 MARGE = 40  # pixels autour du terrain
 TRAINE = 25  # longueur de la traîne sur le terrain, en images (1 s)
+NOMS_EQUIPES = {"home": "Equipe A", "away": "Equipe B"}  # police d'OpenCV sans accents
+NOMS_ACTIONS = {"pass": "passe", "shot": "TIR", "recovery": "recuperation", "ball_out": "sortie"}
 
 
 def couleur_objet(objet):
@@ -103,11 +106,64 @@ def dessiner_terrain(longueur, largeur):
     return terrain
 
 
+def ecrire_texte(image, texte, position, taille=0.5, couleur=(255, 255, 255)):
+    """Écrit une ligne de texte, coin bas gauche en `position`."""
+    cv2.putText(image, texte, position, cv2.FONT_HERSHEY_SIMPLEX, taille, couleur, 1, cv2.LINE_AA)
+
+
+def dessiner_actions(terrain, analyse, numero, fps):
+    """Flèche des passes et des tirs des 2 dernières secondes, pointillé absent si ratée."""
+    for action in analyse["events"]:
+        age = numero - action["frame_index"]
+        if not 0 <= age <= 2 * fps or action["type"] not in ("pass", "shot"):
+            continue
+        couleur = COULEURS_EQUIPES[action["team"]]
+        depart = vers_pixels(*action["position_m"])
+        if action["type"] == "shot":
+            cv2.circle(terrain, depart, 16, BLANC, 3, cv2.LINE_AA)
+        elif numero >= action["end_frame_index"] or age > 0.4 * fps:
+            epaisseur = 3 if action["completed"] else 1
+            arrivee = vers_pixels(*action["end_position_m"])
+            cv2.arrowedLine(terrain, depart, arrivee, couleur, epaisseur, cv2.LINE_AA, 0, 0.05)
+
+
+def dessiner_bilan(bas, analyse, numero, fps):
+    """Possession et passes depuis le début (à gauche), dernières actions (à droite)."""
+    images = {"home": 0, "away": 0}
+    for morceau in analyse["possession"]:
+        duree = min(numero, morceau["end_frame"]) - morceau["start_frame"] + 1
+        images[morceau["team"]] += max(duree, 0)
+    passees = [e for e in analyse["events"] if e["frame_index"] <= numero]
+    total = max(sum(images.values()), 1)
+    for rang, equipe in enumerate(("home", "away")):
+        y, couleur = 60 + 150 * rang, COULEURS_EQUIPES[equipe]
+        passes = [e for e in passees if e["type"] == "pass" and e["team"] == equipe]
+        reussies = sum(e["completed"] for e in passes)
+        part = images[equipe] / total
+        ecrire_texte(bas, NOMS_EQUIPES[equipe], (20, y), 0.7, couleur)
+        ecrire_texte(bas, f"possession {part:.0%}", (20, y + 30))
+        cv2.rectangle(bas, (20, y + 40), (20 + int(230 * part), y + 52), couleur, -1)
+        ecrire_texte(bas, f"passes {reussies}/{len(passes)}", (20, y + 78))
+    notees = [e for e in passees if e["type"] in NOMS_ACTIONS][-12:]
+    for rang, action in enumerate(reversed(notees)):
+        secondes = action["frame_index"] / fps
+        texte = f"{int(secondes // 60)}:{int(secondes % 60):02d} {NOMS_ACTIONS[action['type']]}"
+        if action["type"] == "pass":
+            texte += f" {action['player'].split('_')[-1]} > {action['receiver'].split('_')[-1]}"
+            texte += "" if action["completed"] else " (ratee)"
+        elif action["player"]:
+            texte += f" {action['player'].split('_')[-1]}"
+        couleur = COULEURS_EQUIPES[action["team"]]
+        ecrire_texte(bas, texte, (bas.shape[1] - 270, 60 + 28 * rang), 0.5, couleur)
+
+
 def main():
     parseur = argparse.ArgumentParser()
     parseur.add_argument("resultat")
     parseur.add_argument("--video", help="vidéo source (par défaut : celle de eval/videos.yaml)")
     parseur.add_argument("--verite", action="store_true", help="ajoute les positions GSR")
+    parseur.add_argument("--analyse", help="<essai>.analyse.json : actions et possession")
+    parseur.add_argument("--fin", type=int, help="nombre d'images à rendre (défaut : toutes)")
     parseur.add_argument("--sortie")
     args = parseur.parse_args()
 
@@ -128,7 +184,13 @@ def main():
         sortie = RACINE / "donnees/rendus" / (Path(args.resultat).stem + ".mp4")
     sortie.parent.mkdir(parents=True, exist_ok=True)
 
-    frames = resultat["frames"]
+    analyse = lire_json(args.analyse) if args.analyse else None
+    porteurs = {}  # {image: joueur qui a le ballon}
+    for possession in analyse["on_ball"] if analyse else []:
+        for numero in range(possession["start_frame"], possession["end_frame"] + 1):
+            porteurs[numero] = possession["player"]
+
+    frames = resultat["frames"][: args.fin]
     debut = frames[0]["frame_index"]
     fin = frames[-1]["frame_index"] + 1
     gsr = {}
@@ -175,6 +237,10 @@ def main():
             # Boîte sur l'image du match
             x, y, w, h = np.array(objet["video_bbox_px"]) * echelle_video
             cv2.rectangle(haut, (int(x), int(y)), (int(x + w), int(y + h)), couleur, 1)
+            porte = porteurs.get(numero) == objet["id"]
+            if porte:
+                pieds = (int(x + w / 2), int(y + h))
+                cv2.ellipse(haut, pieds, (int(w), int(w / 2)), 0, 0, 360, BLANC, 2, cv2.LINE_AA)
             numero_piste = objet["id"].split("_")[-1]
             if not est_ballon:
                 cv2.putText(
@@ -204,6 +270,8 @@ def main():
                 rayon = 8
             cv2.circle(terrain, traine[-1], rayon, couleur, -1)
             cv2.circle(terrain, traine[-1], rayon, (0, 0, 0), 1)
+            if porte:
+                cv2.circle(terrain, traine[-1], 13, BLANC, 2, cv2.LINE_AA)
             if not est_ballon:
                 position_texte = (traine[-1][0] + 9, traine[-1][1] - 6)
                 cv2.putText(
@@ -221,6 +289,9 @@ def main():
             if identifiant not in vus:
                 del traines[identifiant]
 
+        if analyse:
+            dessiner_actions(terrain, analyse, numero, metadata["fps"])
+            dessiner_bilan(bas, analyse, numero, metadata["fps"])
         x0 = (LARGEUR_VIDEO - terrain.shape[1]) // 2
         bas[: terrain.shape[0], x0 : x0 + terrain.shape[1]] = terrain
         legende = f"{metadata['video_id']}  image {numero}  t={numero / metadata['fps']:.1f}s  "

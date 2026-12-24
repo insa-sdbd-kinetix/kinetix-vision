@@ -1,13 +1,14 @@
 """Analyse de match à partir d'un result.json : statistiques des joueurs, des équipes et actions.
 
-    python analyser.py eval/resultats/<essai>.json [--rapport rapport.html] [--config ...]
+    python analyser.py eval/resultats/<essai>.json [--rapport rapport.html] [--csv]
 
 Ne relit pas la vidéo : quelques secondes par extrait. Écrit à côté du résultat un
-`<essai>.analyse.json` (format décrit dans README.md, « Analyse de match »), et avec --rapport une
-page web autonome à ouvrir dans un navigateur.
+`<essai>.analyse.json` (format décrit dans README.md, « Analyse de match »), avec --rapport une
+page web autonome, avec --csv deux tables à ouvrir dans un tableur.
 """
 
 import argparse
+import csv
 import json
 from pathlib import Path
 
@@ -172,7 +173,7 @@ def analyser(resultat, cfg):
     Returns
     -------
     dict
-        `metadata`, `teams`, `players`, `events`, `possession`.
+        `metadata`, `teams`, `players`, `events`, `possession`, `on_ball`.
     """
     meta = resultat["metadata"]
     fps = meta["fps"]
@@ -237,6 +238,14 @@ def analyser(resultat, cfg):
         "players": joueurs,
         "events": [decrire_action(a, t, fps) for a in jeu["actions"]],
         "possession": morceaux_possession(au_ballon, t["images"]),
+        "on_ball": [
+            {
+                "player": t["ids"][j],
+                "start_frame": int(t["images"][debut]),
+                "end_frame": int(t["images"][fin]),
+            }
+            for debut, fin, j in jeu["possessions"]
+        ],
     }
 
 
@@ -247,12 +256,41 @@ def ecrire_rapport(analyse, chemin):
     Path(chemin).write_text(page, encoding="utf-8")
 
 
+def ecrire_csv(lignes, chemin):
+    """Écrit une table pour tableur : séparateur « ; » et virgule décimale, comme Excel en français.
+
+    Les colonnes qui ne tiennent pas dans une case (carte de présence) sont laissées de côté, les
+    positions prennent deux colonnes.
+    """
+    plates = []
+    for ligne in lignes:
+        plate = {}
+        for cle, valeur in ligne.items():
+            if cle.endswith("position_m"):
+                plate[cle + "_x"], plate[cle + "_y"] = valeur or (None, None)
+            elif not isinstance(valeur, list):
+                plate[cle] = valeur
+        plates.append(plate)
+    colonnes = list(dict.fromkeys(cle for plate in plates for cle in plate))
+    with open(chemin, "w", encoding="utf-8-sig", newline="") as f:
+        table = csv.DictWriter(f, colonnes, delimiter=";")
+        table.writeheader()
+        for plate in plates:
+            table.writerow(
+                {
+                    cle: str(v).replace(".", ",") if isinstance(v, float) else v
+                    for cle, v in plate.items()
+                }
+            )
+
+
 def main():
     """Lit le résultat, écrit l'analyse et affiche un résumé."""
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("resultat", help="result.json écrit par run.py")
     parser.add_argument("--sortie", help="par défaut : <resultat>.analyse.json")
     parser.add_argument("--rapport", help="page web à écrire")
+    parser.add_argument("--csv", action="store_true", help="tables joueurs et actions pour tableur")
     parser.add_argument("--config", default="configs/football.yaml")
     args = parser.parse_args()
     with open(args.resultat, encoding="utf-8") as f:
@@ -269,6 +307,11 @@ def main():
             f"/{equipe['passes']}, tirs {equipe['shots']}, distance {equipe['distance_m']:.0f} m"
         )
     print(f"-> {sortie}")
+    if args.csv:
+        for cle, nom in (("players", "joueurs"), ("events", "actions")):
+            table = Path(sortie).with_suffix(f".{nom}.csv")
+            ecrire_csv(analyse[cle], table)
+            print(f"-> {table}")
     if args.rapport:
         ecrire_rapport(analyse, args.rapport)
         print(f"-> {args.rapport}")

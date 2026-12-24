@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 import yaml
 
-from analyser import analyser
+from analyser import analyser, ecrire_csv
 from vision.modules.statistiques.statistiques import (
     compter_courses,
     forme,
@@ -150,3 +150,15 @@ def test_analyse_complete():
     assert maison["attacks_towards"] == "right"
     assert maison["pass_network"] == [{"from": "player_2", "to": "player_3", "count": 1}]
     assert analyse["possession"][0]["team"] == "home"
+
+
+def test_table_pour_tableur(tmp_path):
+    """Virgule décimale, position sur deux colonnes, listes laissées de côté."""
+    chemin = tmp_path / "joueurs.csv"
+    ligne = {"id": "player_1", "distance_m": 12.5, "average_position_m": [1.0, 2.5], "carte": [[1]]}
+    ecrire_csv([ligne, {"id": "player_2", "average_position_m": None}], chemin)
+    assert chemin.read_text(encoding="utf-8-sig").splitlines() == [
+        "id;distance_m;average_position_m_x;average_position_m_y",
+        "player_1;12,5;1,0;2,5",
+        "player_2;;;",
+    ]

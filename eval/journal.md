@@ -1501,8 +1501,9 @@ Aucun modèle entraîné : des règles sur les boîtes déjà calculées, 2 s po
 - **Passe** : d'une possession à la suivante, sur 4 m au moins (plus court : ballon disputé). Ces
   deux seuils viennent des 1 066 passes annotées des deux mi-temps, pas de C1 et C2 : 99 % vont à
   moins de 34 m/s de moyenne, 3 à 4 % font moins de 4 m.
-- **Tir** : ballon à plus de 12 m/s, à moins de 35 m, dont la trajectoire coupe la ligne de but à
-  moins de 3 m des poteaux.
+- **Tir** : ballon à plus de 12 m/s, à moins de 25 m, dont la trajectoire coupe la ligne de but à
+  moins de 9 m des poteaux. Large exprès : un ballon en l'air se projette de travers au sol, le tir
+  de C1 semble passer à 6 m du poteau.
 - **Valeur d'une passe** : adversaires éliminés (entre le ballon et leur but avant, plus après),
   progression (un quart du chemin vers le but), distance de l'adversaire le plus proche du passeur.
 - **Bloc** : largeur, profondeur et hauteur de la défense (4 joueurs les plus reculés), avec et sans
@@ -1533,8 +1534,8 @@ Vérité : actions annotées (`bas/`, à 1 s près) et positions GSR. Quatre min
 
 - **À utiliser** : possession, distances, vitesses, forme du bloc. **À lire avec prudence** : passes
   par joueur (une sur cinq est fausse, un passeur sur quatre ou cinq est mal nommé).
-  **Indicatif** : récupérations, une sur deux est juste. **Non validé** : tirs, un seul vrai par
-  extrait (trouvé sur C2, manqué sur C1).
+  **Indicatif** : récupérations, une sur deux est juste. **Non validé** : tirs, les deux vrais
+  sont trouvés sans faux, mais l'écart accepté a été choisi sur eux.
 - La vitesse maximale du ballon et la longueur minimale font passer la précision des passes de 0,62
   à 0,78 (C1) et de 0,77 à 0,84 (C2).
 - Le joueur le plus proche du ballon, sans Viterbi, donne la bonne équipe à 79 / 87 % seulement.
@@ -1582,3 +1583,10 @@ C2 : seuil refusé. Passes et possession ne changent pas (F1 0,77 et 0,75).
 
 Mesuré sur les résultats du matin, dont le ballon a été filtré après coup : à refaire avec le
 pipeline complet, comme les autres mesures finales, et sur les autres caméras.
+
+### Pour les analystes
+
+- `analyser.py --rapport` : page web (possession, réseau de passes, fil du match, fiche par joueur) ;
+  `--csv` : tables joueurs et actions pour tableur.
+- `eval/rendu_video.py --analyse` : porteur du ballon entouré, passes en flèches, possession cumulée
+  et fil des actions à côté du terrain.

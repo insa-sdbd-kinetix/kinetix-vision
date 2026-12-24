@@ -65,8 +65,11 @@ Les poids à copier sont listés dans [entrainement/README.md](entrainement/READ
 4 minutes) et obtenir une page web à montrer à un entraîneur :
 
 ```bash
-python analyser.py resultat.json --rapport rapport.html
+python analyser.py resultat.json --rapport rapport.html --csv
 ```
+
+`--csv` ajoute deux tables pour tableur (joueurs, actions). Pour voir l'analyse sur la vidéo :
+`python eval/rendu_video.py resultat.json --video match.mp4 --analyse resultat.analyse.json`.
 
 | Clé | Contenu |
 |---|---|
@@ -74,7 +77,7 @@ python analyser.py resultat.json --rapport rapport.html
 | `teams.home`, `teams.away` | sens d'attaque, possession, passes (nombre, réussite, longueur, progression, adversaires éliminés, pression), tirs, récupérations, distance, sprints, ballon par tiers de terrain, forme du bloc avec et sans ballon, gardien, réseau de passes |
 | `players` | par joueur suivi au moins 10 s : distance, distance par minute, distance au-dessus de 20 km/h, sprints, vitesse de pointe, position moyenne, ballons joués, passes, récupérations, tirs, `heatmap_s` (secondes par case de 5 m) |
 | `events` | `pass`, `carry`, `recovery`, `shot`, `ball_out`, avec image, joueur, équipe, départ et arrivée en mètres |
-| `possession` | morceaux de temps où une équipe a le ballon |
+| `possession`, `on_ball` | morceaux de temps où une équipe, puis un joueur, a le ballon |
 
 `home` et `away` sont les deux équipes du résultat : le programme ne sait pas laquelle reçoit. Un
 extrait doit tenir dans une seule mi-temps, car le sens d'attaque est supposé fixe.

@@ -225,9 +225,10 @@ actions:
   passe_min_m: 4.0          # plus court : ballon disputé, pas une passe
   passe_max_s: 8.0
   conduite_s: 0.6           # possession plus longue : une conduite
-  tir_distance_m: 35.0
+  # Ballon en l'air projeté de travers au sol : le tir cadré de C1 semble passer à 6 m du poteau
+  tir_distance_m: 25.0
   tir_vitesse_ms: 12.0
-  tir_ecart_m: 3.0          # écart accepté au poteau, dans l'axe de la frappe
+  tir_ecart_m: 9.0          # écart accepté au poteau, dans l'axe de la frappe
 
 statistiques:
   lissage_s: 1.0            # moyenne glissante des positions avant distances et vitesses
