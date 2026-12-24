@@ -13,6 +13,7 @@ pourcentage d'erreurs sur une nouvelle vidéo : on juge à l'œil, et avec les r
 """
 
 import argparse
+import os
 import shutil
 import subprocess
 import sys
@@ -61,6 +62,13 @@ def bilan(resultat, analyse):
     ]
 
 
+def processus_conseilles():
+    """4 processus de détection par carte graphique, si le processeur suit ; 1 sans carte."""
+    import torch
+
+    return max(1, min(4 * torch.cuda.device_count(), (os.cpu_count() or 1) // 3))
+
+
 def lancer(*commande):
     """Lance une étape dans le même Python ; s'arrête à la première qui échoue."""
     if subprocess.run([sys.executable, *map(str, commande)]).returncode:
@@ -77,7 +85,8 @@ def main():
     dossier = Path(args.dossier) / video.stem
     dossier.mkdir(parents=True, exist_ok=True)
     chemin, analyse = dossier / "resultat.json", dossier / "resultat.analyse.json"
-    lancer("run.py", video, "--sortie", chemin, "--captures", dossier)
+    processus = processus_conseilles()
+    lancer("run.py", video, "--sortie", chemin, "--captures", dossier, "--processus", processus)
     lancer("analyser.py", chemin, "--rapport", dossier / "rapport.html")
     brut = dossier / "video_brute.mp4"
     lancer(

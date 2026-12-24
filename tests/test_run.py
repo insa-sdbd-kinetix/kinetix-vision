@@ -183,3 +183,16 @@ def test_chercher_ballons_fouille_partout_une_image_sur_pas():
         True,
         False,
     ]
+
+
+def test_extrait_decoupe_entre_processus():
+    """Tout l'extrait, une seule fois, chaque morceau sur une image fouillée en entier."""
+    from run import decouper_extrait
+
+    for debut, fin, processus in ((0, 5976, 10), (400, 1150, 4), (0, 7, 5), (0, 100, 1)):
+        morceaux = decouper_extrait(debut, fin, processus, 3)
+        assert len(morceaux) <= processus
+        assert [k for a, b in morceaux for k in range(a, b)] == list(range(debut, fin))
+        assert all((a - debut) % 3 == 0 for a, _ in morceaux)
+        tailles = [b - a for a, b in morceaux]
+        assert max(tailles) - min(tailles) <= 5

@@ -15,6 +15,8 @@ import os
 import platform
 import resource
 import statistics
+import subprocess
+import sys
 import time
 import zlib
 from datetime import datetime
@@ -996,85 +998,33 @@ def numeros_maillots(lectures, rangs, images, ids, roles, fps, cfg):
     }
 
 
-def une_passe(
-    args,
-    cfg,
-    modele,
-    table,
-    images_a_capturer,
-    cache=None,
-    detecteur_ballon=None,
-    modele_apparence=None,
-    carte=None,
-    lecteur_numeros=None,
-):
-    """Fait passer toute la vidéo dans le pipeline, une fois.
-
-    Trois temps : (1) lecture de la vidéo, détection, filtre hors terrain et couleur des
-    maillots, image par image ; (2) équipe de chaque détection, par un k-means sur tout
-    l'extrait ; (3) suivi avec l'équipe, rôles (gardiens, arbitres) et équipe lissée par piste.
-    Le suivi vient après le k-means pour que le tracker évite de relier deux joueurs
-    d'équipes différentes (journal du 17/12).
+def detecter_images(args, cfg, modele, temps, cache, detecteur_ballon, carte, zone):
+    """Lit l'extrait et détecte joueurs et ballons, image par image.
 
     Parameters
     ----------
-    args : argparse.Namespace
-        Arguments de la ligne de commande.
-    cfg : dict
-        Configuration du sport.
-    modele : ultralytics.YOLO
-        Détecteur déjà chargé.
-    table : np.ndarray
-        Table pixel -> mètres.
-    images_a_capturer : set of int
-        Numéros des images à garder pour les captures.
-    cache : dict or None, optional
-        Détections déjà calculées, {numéro d'image: détections}. Une image absente du cache
-        passe dans YOLO, et ses détections y sont ajoutées. None = pas de cache.
-    detecteur_ballon : tuple or None, optional
-        (modèle, classes) du détecteur de ballon dédié, voir `charger_detecteur_ballon`.
-        None = ballons du détecteur des personnes (méthode "coco").
-    modele_apparence : torch.nn.Module or None, optional
-        Modèle de `apparence.charger_modele`. None = pistes de ByteTrack telles quelles.
-    carte : np.ndarray or None, optional
-        Vue redressée, voir `charger_vue`. `table` et `cache` sont alors ceux de la vue.
-    lecteur_numeros : torch.nn.Module or None, optional
-        Modèle de `numeros.charger_lecteur`. None = numéros de maillot non lus.
-
-    Returns
-    -------
-    images : list of dict
-        Une entrée par image : pistes, rôles, ballon, nombre de détections.
+    args, cfg, modele, cache, detecteur_ballon, carte
+        Voir `une_passe`. Les images absentes de `cache` y sont ajoutées.
     temps : dict
-        Temps total de chaque étape, en secondes.
-    infos_equipes : dict
-        Taille des groupes, réglages, pistes d'arbitres, numéros de maillot.
-    captures : dict
-        {numéro d'image: image BGR}.
-    """
-    temps = {}
-    for etape in ETAPES:
-        temps[etape] = 0.0
-    images = []
-    captures = {}
-    zone = charger_zone_ballon(cfg, table)
-    # Apparence : une image sur quelques-unes suffit. `rangs` = ligne de chaque détection dans
-    # `apparences`, -1 si elle n'a pas de vignette.
-    apparences, autre, rangs, lectures, n_vignettes = [], [], [], [], 0
-    reglages_apparence = cfg["identites"]["apparence"]
-    classes = classes_du_modele(modele.names)
+        Temps de `lecture` et de `detection`, en secondes, complétés sur place.
+    zone : np.ndarray
+        Voir `charger_zone_ballon` : les tuiles du ballon hors de cette zone sont sautées.
 
+    Yields
+    ------
+    numero : int
+    image : np.ndarray
+    detections : dict
+        "personnes" (n, 5), "ballons" (m, 5) et "autres" (k, 5).
+    """
+    classes = classes_du_modele(modele.names)
     video = cv2.VideoCapture(args.video)
     video.set(cv2.CAP_PROP_POS_FRAMES, args.debut)
     lecteur = lire_images(video, args.debut, args.fin, ecart_temporel(cfg), carte)
-    masque = None
-    if detecteur_ballon is not None:
-        # Tuiles ballon sautées si elles ne touchent ni le terrain ni l'air au-dessus
-        masque = zone
 
     def fouiller(image, voisins, ou):
         t = time.perf_counter()
-        utile = masque if ou is None or masque is None else masque & ou
+        utile = zone if ou is None else zone & ou
         candidats = detecter_ballons(*detecteur_ballon, image, cfg, voisins=voisins, masque=utile)
         temps["detection"] += time.perf_counter() - t
         return candidats
@@ -1114,7 +1064,130 @@ def une_passe(
             detections["ballons"] = ballons
         if cache is not None:
             cache[numero] = detections
+        temps["lecture"] += t1 - t0
+        temps["detection"] += time.perf_counter() - t1
+        yield numero, image, detections
+    video.release()
 
+
+def decouper_extrait(debut, fin, processus, pas):
+    """Morceaux [(debut, fin), ...] de tailles proches, un par processus.
+
+    Chaque morceau commence sur une image fouillée en entier (une sur `pas`), comme sans découpage.
+    """
+    groupes = -(-(fin - debut) // pas)
+    bords = [debut + pas * (groupes * k // processus) for k in range(processus)] + [fin]
+    return [(a, b) for a, b in zip(bords, bords[1:], strict=False) if a < b]
+
+
+def detecter_en_parallele(args, cfg):
+    """Détections de l'extrait, réparties entre `args.processus` processus et toutes les cartes.
+
+    Une image se détecte sans les autres : seuls la lecture et le modèle comptent. Un processus seul
+    n'occupe la carte qu'à 60 %. Le suivi se fait ensuite en une fois, sur tout l'extrait.
+
+    Returns
+    -------
+    dict
+        Voir `charger_cache`.
+    """
+    import torch
+
+    cartes = os.environ.get("CUDA_VISIBLE_DEVICES")
+    cartes = cartes.split(",") if cartes else [str(k) for k in range(torch.cuda.device_count())]
+    pas = cfg["ballon"]["fouille"]["pas"]
+    lances = []
+    for k, (debut, fin) in enumerate(decouper_extrait(args.debut, args.fin, args.processus, pas)):
+        commande = [sys.executable, __file__, *sys.argv[1:], "--processus", "1"]
+        commande += ["--debut", str(debut), "--fin", str(fin), "--detections-seules"]
+        environnement = dict(os.environ)
+        if cartes:
+            environnement["CUDA_VISIBLE_DEVICES"] = cartes[k % len(cartes)]
+        morceau = argparse.Namespace(**{**vars(args), "debut": debut, "fin": fin})
+        lances.append((subprocess.Popen(commande, env=environnement), chemin_cache(morceau, cfg)))
+    codes = [processus.wait() for processus, _ in lances]
+    if any(codes):
+        sys.exit(f"détection : {sum(map(bool, codes))} processus en échec sur {len(codes)}")
+    detections = {}
+    for _, chemin in lances:
+        detections.update(charger_cache(chemin))
+        chemin.unlink()
+    return detections
+
+
+def une_passe(
+    args,
+    cfg,
+    modele,
+    table,
+    images_a_capturer,
+    cache=None,
+    detecteur_ballon=None,
+    modele_apparence=None,
+    carte=None,
+    lecteur_numeros=None,
+    fps=25.0,
+):
+    """Fait passer toute la vidéo dans le pipeline, une fois.
+
+    Trois temps : (1) lecture de la vidéo, détection, filtre hors terrain et couleur des
+    maillots, image par image ; (2) équipe de chaque détection, par un k-means sur tout
+    l'extrait ; (3) suivi avec l'équipe, rôles (gardiens, arbitres) et équipe lissée par piste.
+    Le suivi vient après le k-means pour que le tracker évite de relier deux joueurs
+    d'équipes différentes (journal du 17/12).
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Arguments de la ligne de commande.
+    cfg : dict
+        Configuration du sport.
+    modele : ultralytics.YOLO
+        Détecteur déjà chargé.
+    table : np.ndarray
+        Table pixel -> mètres.
+    images_a_capturer : set of int
+        Numéros des images à garder pour les captures.
+    cache : dict or None, optional
+        Détections déjà calculées, {numéro d'image: détections}. Une image absente du cache
+        passe dans YOLO, et ses détections y sont ajoutées. None = pas de cache.
+    detecteur_ballon : tuple or None, optional
+        (modèle, classes) du détecteur de ballon dédié, voir `charger_detecteur_ballon`.
+        None = ballons du détecteur des personnes (méthode "coco").
+    modele_apparence : torch.nn.Module or None, optional
+        Modèle de `apparence.charger_modele`. None = pistes de ByteTrack telles quelles.
+    carte : np.ndarray or None, optional
+        Vue redressée, voir `charger_vue`. `table` et `cache` sont alors ceux de la vue.
+    lecteur_numeros : torch.nn.Module or None, optional
+        Modèle de `numeros.charger_lecteur`. None = numéros de maillot non lus.
+    fps : float, optional
+        Images par seconde de la vidéo.
+
+    Returns
+    -------
+    images : list of dict
+        Une entrée par image : pistes, rôles, ballon, nombre de détections.
+    temps : dict
+        Temps total de chaque étape, en secondes.
+    infos_equipes : dict
+        Taille des groupes, réglages, pistes d'arbitres, numéros de maillot.
+    captures : dict
+        {numéro d'image: image BGR}.
+    """
+    temps = {}
+    for etape in ETAPES:
+        temps[etape] = 0.0
+    images = []
+    captures = {}
+    zone = charger_zone_ballon(cfg, table)
+    # Apparence : une image sur quelques-unes suffit. `rangs` = ligne de chaque détection dans
+    # `apparences`, -1 si elle n'a pas de vignette.
+    apparences, autre, rangs, lectures, n_vignettes = [], [], [], [], 0
+    reglages_apparence = cfg["identites"]["apparence"]
+
+    for numero, image, detections in detecter_images(
+        args, cfg, modele, temps, cache, detecteur_ballon, carte, zone
+    ):
         t2 = time.perf_counter()
         # Joueurs et, avec le détecteur à 2 classes, arbitres et staff (« autres ») : suivis
         # ensemble, la classe sert ensuite de vote par piste (rôles_et_equipes)
@@ -1176,12 +1249,8 @@ def une_passe(
         )
         if numero in images_a_capturer:
             captures[numero] = image
-        temps["lecture"] += t1 - t0
-        temps["detection"] += t2 - t1
         temps["projection_filtre"] += t3 - t2
         temps["equipes"] += t4 - t3
-    fps = video.get(cv2.CAP_PROP_FPS) or 25.0
-    video.release()
 
     t0 = time.perf_counter()
     reglages_equipes = cfg["equipes"]
@@ -1294,7 +1363,7 @@ def une_passe(
     infos_equipes = {
         "taille_groupes": np.bincount(etiquettes, minlength=2).tolist(),
         "reglages": dict(reglages_equipes),
-        "classes_detecteur": classes,
+        "classes_detecteur": classes_du_modele(modele.names),
         "pistes_arbitres": sorted(pistes_arbitres),
         "maillots": maillots,
     }
@@ -1616,6 +1685,13 @@ def lire_arguments():
         action="store_true",
         help="réutilise les détections YOLO gardées dans donnees/cache/detections/",
     )
+    parseur.add_argument(
+        "--processus",
+        type=int,
+        default=1,
+        help="processus de détection en parallèle, répartis sur les cartes (4 par RTX A4500)",
+    )
+    parseur.add_argument("--detections-seules", action="store_true", help=argparse.SUPPRESS)
     parseur.add_argument("--etiquette", default="", help="ajoutée au nom de l'essai")
     parseur.add_argument("--sortie", default=None)
     parseur.add_argument("--captures", default="eval/captures")
@@ -1697,6 +1773,12 @@ def main():
     detecteur_ballon = None
     if methode_ballon(cfg) != "coco":
         detecteur_ballon = charger_detecteur_ballon(cfg)
+    if args.detections_seules:  # lancé par `detecter_en_parallele`
+        cache, temps, zone = {}, dict.fromkeys(ETAPES, 0.0), charger_zone_ballon(cfg, table)
+        for _ in detecter_images(args, cfg, modele, temps, cache, detecteur_ballon, carte, zone):
+            pass
+        sauver_cache(cache, chemin_cache(args, cfg))
+        return
     modele_apparence = None
     poids_apparence = Path(cfg["identites"]["apparence"]["modele"])
     if not cfg["identites"]["actif"]:
@@ -1737,6 +1819,10 @@ def main():
         if energie is not None:
             energie.start()
         t0 = time.perf_counter()
+        en_parallele = args.processus > 1 and not detections_en_cache
+        if en_parallele:
+            cache = detecter_en_parallele(args, cfg)
+        attente = time.perf_counter() - t0
         images, temps, infos_equipes, captures = une_passe(
             args,
             cfg,
@@ -1748,7 +1834,9 @@ def main():
             modele_apparence,
             carte,
             lecteur_numeros,
+            fps,
         )
+        temps["detection"] += attente
         totaux.append(time.perf_counter() - t0)
         if energie is not None:
             energie.stop()
@@ -1756,7 +1844,7 @@ def main():
             energies.append(kwh * 1000)
         temps_par_repetition.append(temps)
 
-    if cache is not None and not detections_en_cache:
+    if args.cache_detections and not detections_en_cache:
         sauver_cache(cache, chemin_cache(args, cfg))
 
     resultat = construire_resultat(
@@ -1816,6 +1904,7 @@ def main():
         # Détections relues dans le cache : le temps de détection ne compte pas YOLO
         "detections_en_cache": detections_en_cache,
         "repetitions": args.repetitions,
+        "processus": args.processus,
         "temps_chargement_s": round(temps_chargement, 2),
         "temps_total_s": round(statistics.median(totaux), 2),
         "temps_total_s_reps": arrondir(totaux, 2),

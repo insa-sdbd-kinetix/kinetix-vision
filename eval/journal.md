@@ -1939,6 +1939,18 @@ attendent juste derrière la ligne, à 15,8 m au lieu de 16,5 avec l'erreur de p
 Résultat sur les neuf clips : 8 tirs trouvés sur 13 (à 2 s près), 6 faux. Sur 117093, 3 sur 3 au lieu
 de 0. Deux des faux viennent d'une passe forte vers le but ; aucune règle ajoutée pour deux cas.
 
+### Détection répartie entre plusieurs processus
+
+Un seul programme n'occupe la carte qu'à 60 %. Une image se détecte sans les autres : `run.py
+--processus N` découpe la vidéo, détecte en parallèle sur toutes les cartes, puis fait le suivi en une
+fois sur l'ensemble. Les identités restent donc continues. `tester.py` choisit 4 processus par carte.
+
+- Vérifié sur 600 images de 132877, avec 1 et 6 processus : 599 images strictement identiques, mêmes
+  identités, aucun ballon déplacé de plus de 5 px. L'image restante est à la limite de deux morceaux.
+- Énergie sur cet extrait : 6,5 Wh au lieu de 8,4, car la carte attend moins.
+- C1 entier (4 min), 10 processus sur deux RTX A4500 : 7 min 46 s et 55 Wh, une seule mesure.
+  La RAM notée dans l'essai est celle du programme principal seul, pas la somme des processus.
+
 ### Regarder un résultat
 
 - `eval/rendu_video.py --zoom` : vue agrandie qui suit le ballon. Sur l'image entière ramenée à
