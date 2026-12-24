@@ -233,6 +233,7 @@ def analyser(resultat, cfg):
             },
             "goals": sum(a["type"] == "but" for a in siennes),
             "shots": sum(a["type"] == "tir" for a in siennes),
+            "shots_inferred": sum(a.get("deduit", False) for a in siennes),
             "balls_recovered": sum(a["type"] == "recuperation" for a in siennes),
             "distance_m": round(sum(f["distance_m"] for f in joueurs if f["team"] == nom), 1),
             "sprints": sum(f["sprints"] for f in joueurs if f["team"] == nom),

@@ -1951,6 +1951,62 @@ fois sur l'ensemble. Les identités restent donc continues. `tester.py` choisit 
 - C1 entier (4 min), 10 processus sur deux RTX A4500 : 7 min 46 s et 55 Wh, une seule mesure.
   La RAM notée dans l'essai est celle du programme principal seul, pas la somme des processus.
 
+### Une mi-temps entière, sur des matchs jamais appris
+
+Première mi-temps complète (45 min) de deux matchs tenus à l'écart de tout entraînement et de tout
+réglage, analysée en une fois avec 10 processus sur deux RTX A4500.
+
+| Mesure (45 min) | 117093 | 132877 |
+|---|---:|---:|
+| Passes : F1 | 0,713 | 0,773 |
+| Passes : trouvées, vraies | 526, 624 | 601, 651 |
+| Possession juste (part du temps connue) | 0,950 (0,80) | 0,966 (0,90) |
+| Tirs : justes à 5 s, annoncés, vrais | 11, 17, 17 | 6, 11, 13 |
+| Buts : trouvés, vrais | 2, 2 | 2, 2 |
+| Identités données, pour des joueurs réels | 47 pour 23 | 40 pour 22 |
+| IDF1 en mètres sur 45 min | 0,823 | 0,865 |
+| Ballon inventé pendant les arrêts | 0,144 | 0,133 |
+| Temps, énergie | 107 min, 882 Wh | 106 min, 781 Wh |
+
+- Un des buts de 132877 est daté 20 s trop tard ; les trois autres à une demi-seconde près.
+
+- L'annotation en pixels ne couvre que 4 minutes. Les identités sur 45 minutes sont donc comparées
+  aux positions annotées en mètres (GSR), une image sur 5, à moins de 5 m. Mesure hors protocole,
+  à lire comme un ordre de grandeur.
+- 117093, 4 minutes annotées prises dans l'analyse de 45 minutes : rappel 0,952, précision 0,996,
+  IDF1 0,840 (0,943 quand ces 4 minutes sont analysées seules). La durée coûte donc un peu en
+  identités, rien en détection.
+- « Ballon inventé » est trop sévère : sur les images, c'est souvent un vrai ballon (ballon de réserve
+  posé dans le but de C2, ballons derrière la touche) ou les chaussures blanches du gardien (117093).
+
+### Tirs arrêtés par le gardien
+
+Même idée que pour le six mètres : si la défense garde le ballon au moins 6 s dans sa surface juste
+après une action de l'attaque à moins de 30 m du but, on déduit un tir (`tir_garde_s`). Sur 20
+mi-temps annotées, c'est vrai dans 73 % des cas. Réglé sur les annotations seules, jugé ensuite sur
+les deux matchs ci-dessus :
+
+| Tirs justes à 5 s / annoncés / vrais | Sans la règle | Avec |
+|---|---:|---:|
+| 117093 | 9 / 15 / 17 | 11 / 17 / 17 |
+| 132877 | 3 / 7 / 13 | 6 / 11 / 13 |
+
+Gardée. Sur C1, elle ajoute un faux tir, et le F1 des passes passe de 0,804 à 0,796. Le rapport et le
+bilan disent toujours combien de tirs sont déduits.
+
+### Essayé, pas gardé
+
+Retirer un ballon vu au même endroit pendant une demi-minute, même très sûr (ballon de réserve dans
+le but de C2) : passes de C2 de 0,766 à 0,789, mais de 0,708 à 0,696 sur 117093, et rien sur les 13
+autres vidéos. Trop peu pour une règle de plus.
+
+### Une étape 100 fois trop lente
+
+L'analyse de 45 minutes passait 15 minutes à chercher les gardiens : une somme sur toutes les
+détections du match était refaite à chaque image. Calculée une fois : 0,1 s au lieu de 21 s sur 16
+minutes de match, mêmes gardiens. Toutes les étapes d'après-détection sont maintenant proportionnelles
+à la durée (vérifié en répétant un extrait 8 fois).
+
 ### Regarder un résultat
 
 - `eval/rendu_video.py --zoom` : vue agrandie qui suit le ballon. Sur l'image entière ramenée à

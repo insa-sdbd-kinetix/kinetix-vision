@@ -287,11 +287,13 @@ def gardiens(
         if autres is not None and min(x_piste, longueur - x_piste) < 2.0:
             recul[dans_piste] = recul_autre_m * autres[dans_piste].mean()
     profond = np.zeros(len(images), dtype=bool)
+    # Calculé avant la boucle : refait à chaque image, il prenait 15 minutes sur une mi-temps
+    a_gauche, a_droite = x + recul, x - recul
     for groupe in groupes_par_image(images):
         groupe = groupe[centrale[groupe]]
         if len(groupe):
-            profond[groupe[np.argmin((x + recul)[groupe])]] = True
-            profond[groupe[np.argmax((x - recul)[groupe])]] = True
+            profond[groupe[np.argmin(a_gauche[groupe])]] = True
+            profond[groupe[np.argmax(a_droite[groupe])]] = True
     resultat = set()
     for piste in np.unique(ids):
         dans_piste = ids == piste

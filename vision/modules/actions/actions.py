@@ -592,11 +592,11 @@ def buts(liste, trouvees, equipes, positions, sens, dimensions, fps, reglages):
 
 
 def tirs_deduits(liste, genres, trouvees, equipes, positions, sens, dimensions, fps, reglages):
-    """Tirs non vus, déduits du six mètres ou du corner qui les suit.
+    """Tirs non vus, déduits de ce qui les suit : six mètres, corner ou ballon gardé par le gardien.
 
     Le ballon est rarement vu à la frappe. Mais sur 20 mi-temps annotées, un six mètres suit un tir
-    73 % du temps quand la dernière action de l'attaque est à moins de 30 m du but, un corner 67 %.
-    Ces deux signes couvrent 95 des 229 tirs.
+    73 % du temps quand la dernière action de l'attaque est à moins de 30 m du but, un corner 67 %,
+    un ballon gardé 6 s par la défense dans sa surface 73 %. Au mieux, 141 des 229 tirs.
 
     Parameters
     ----------
@@ -617,11 +617,17 @@ def tirs_deduits(liste, genres, trouvees, equipes, positions, sens, dimensions, 
     longueur, largeur = dimensions
     resultat = list(trouvees)
     for k, genre in enumerate(genres):
-        if genre not in ("six_metres", "corner"):
-            continue
-        debut, _, joueur = liste[k]
+        debut, lache, joueur = liste[k]
         attaque = int(equipes[joueur]) if genre == "corner" else 1 - int(equipes[joueur])
         avant = [n for n in range(k) if liste[n][2] != joueur]
+        if genre not in ("six_metres", "corner"):  # sinon, un tir arrêté par le gardien ?
+            if genre or not avant or equipes[liste[avant[-1]][2]] != attaque:
+                continue
+            x, y = positions[lache, joueur]
+            du_but = longueur - x if sens[attaque] > 0 else x
+            garde = lache - liste[avant[-1]][1] >= reglages["tir_garde_s"] * fps
+            if not (garde and du_but < 16.5 and abs(y - largeur / 2) < 20.16):
+                continue
         siennes = [n for n in avant if equipes[liste[n][2]] == attaque]
         if not siennes:
             continue

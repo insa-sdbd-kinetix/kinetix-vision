@@ -262,3 +262,15 @@ def test_tir_deduit_du_six_metres(reglages):
     assert tirs_deduits(liste, genres, [tir], *autour) == [tir]
     positions[:, 1] = 60.0, 34.0
     assert tirs_deduits(liste, genres, [passe], *autour) == [passe]
+
+
+def test_tir_deduit_du_ballon_garde_par_la_defense(reglages):
+    """Attaque à 15 m du but, puis le gardien garde le ballon 8 s dans sa surface : tir arrêté."""
+    positions = np.repeat(JOUEURS[None], 600, axis=0)
+    positions[:, 1] = 90.0, 34.0
+    autour = (EQUIPES, positions, {0: 1, 1: -1}, TERRAIN, FPS, reglages)
+    longue, courte = [(80, 100, 1), (120, 300, 3)], [(80, 100, 1), (120, 180, 3)]
+    assert [a["image"] for a in tirs_deduits(longue, [None, None], [], *autour)] == [100]
+    assert tirs_deduits(courte, [None, None], [], *autour) == []  # relancé aussitôt
+    positions[:, 3] = 80.0, 34.0
+    assert tirs_deduits(longue, [None, None], [], *autour) == []  # hors de sa surface

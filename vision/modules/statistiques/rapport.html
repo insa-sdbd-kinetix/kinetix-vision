@@ -190,7 +190,7 @@ function fil() {
   // Les buts après les tirs : le cercle du but entoure le point du tir qui l'a donné
   for (const type of ["shot", "goal"]) for (const e of A.events.filter((e) => e.type === type)) {
     const but = type === "goal", auteur = e.player ? `, joueur ${numero(e.player)}` : "";
-    svg += `<g data-bulle="${but ? "But" : "Tir"} de ${NOMS[e.team]}${auteur}, à ${minutes(e.timestamp_s)}">
+    svg += `<g data-bulle="${but ? "But" : e.inferred ? "Tir déduit" : "Tir"} de ${NOMS[e.team]}${auteur}, à ${minutes(e.timestamp_s)}">
       ${but ? `<circle cx="${x(e.timestamp_s)}" cy="${y[e.team] + 2.5}" r="2" fill="var(--surface)" stroke="var(--texte)" stroke-width=".4"/>` : ""}
       <circle cx="${x(e.timestamp_s)}" cy="${y[e.team] + 2.5}" r="1.1" fill="var(--texte)" stroke="var(--surface)" stroke-width=".3"/></g>`;
   }
@@ -266,7 +266,7 @@ function montrer(id) {
     const [x, y] = e.position_m || [0, 0];
     const rond = `<circle cx="${x}" cy="${y}" r="${e.type === "shot" ? 1.6 : 1}" fill="${e.type === "shot" ?
       "var(--texte)" : couleur(j.team)}" stroke="var(--terrain)" stroke-width=".4"/>`;
-    if (e.type === "shot") return `<g data-bulle="Tir à ${minutes(e.timestamp_s)}">${rond}</g>`;
+    if (e.type === "shot") return `<g data-bulle="Tir${e.inferred ? " déduit" : ""} à ${minutes(e.timestamp_s)}">${rond}</g>`;
     const [u, v] = e.end_position_m || [x, y];
     return `<g data-bulle="${minutes(e.timestamp_s)} : passe de ${nombre(e.length_m)} m vers ${e.receiver ? numero(e.receiver) : "la touche"}, ${e.completed ? "réussie" : "ratée"}">
       <line x1="${x}" y1="${y}" x2="${u}" y2="${v}" stroke="transparent" stroke-width="2.5"/>
@@ -277,10 +277,12 @@ function montrer(id) {
 }
 
 const tirs = A.events.filter((e) => e.type === "shot").length;
+const deduits = A.events.filter((e) => e.type === "shot" && e.inferred).length;
 const score = Object.entries(A.teams).map(([e, t]) => `${NOMS[e]} ${t.goals}`).join(", ");
 $("titre").textContent = "Analyse de match";
 $("resume").textContent = `Extrait de ${minutes(A.metadata.duration_s)}. ${A.players.length} joueurs, ` +
-  `${A.events.filter((e) => e.type === "pass").length} passes, ${tirs} tir${tirs > 1 ? "s" : ""}. Buts dans l'extrait : ${score}. ` +
+  `${A.events.filter((e) => e.type === "pass").length} passes, ${tirs} tir${tirs > 1 ? "s" : ""}` +
+  `${deduits ? ` (dont ${deduits} non vu${deduits > 1 ? "s" : ""}, déduit${deduits > 1 ? "s" : ""} de la suite du jeu)` : ""}. Buts dans l'extrait : ${score}. ` +
   `Le ballon est bien vu sur ${pourcent(A.metadata.ball_seen)} des images : les passes et la possession sont estimées sur ce temps-là.`;
 $("possession-note").textContent = `Sur les ${pourcent(A.metadata.possession_known)} du temps où l'on sait qui a le ballon.`;
 $("possession").innerHTML = Object.entries(A.teams).filter(([, t]) => t.possession).map(([e, t]) =>

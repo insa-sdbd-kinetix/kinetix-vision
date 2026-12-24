@@ -51,13 +51,14 @@ def bilan(resultat, analyse):
 
     identites = len({nom for noms in joueurs for nom in noms})
     reussies = bleus["passes_completed"] + oranges["passes_completed"]
+    deduits = bleus["shots_inferred"] + oranges["shots_inferred"]
     return [
         f"Joueurs : {sum(map(len, joueurs)) / n:.1f} par image, {identites} identités "
         "(attendu : 22 et 22, sans remplacement)",
         f"Ballon : montré sur {part(ballon / n)} des images",
         f"Passes : {compte('passes')}, dont {reussies} réussies",
         f"Possession : bleus {part(bleus['possession'])}, oranges {part(oranges['possession'])}",
-        f"Tirs : {compte('shots')}",
+        f"Tirs : {compte('shots')}, dont {deduits} déduits de la suite du jeu",
         f"Buts : {compte('goals')}",
     ]
 
