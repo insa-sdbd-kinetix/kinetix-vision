@@ -284,6 +284,7 @@ def adapter_reglages(cfg, hauteur_joueur, largeur_image, fps):
     ajuster(trajectoire, ["trou_max"], cadence, entier=True)
     ajuster(ponts, ["trou_max"], cadence, entier=True)
     ajuster(immobiles, ["fenetre"], cadence, entier=True)
+    ajuster(ballon.get("incertain"), ["demi_fenetre", "court"], cadence, entier=True)
     ajuster(identites, ["marge_croisement", "morceau_min", "combler_max"], cadence, entier=True)
     ajuster(identites.get("apparence"), ["pas"], cadence, entier=True)
     return {"echelle": round(float(echelle), 3), "cadence": round(float(cadence), 3)}

@@ -621,6 +621,54 @@ def defavoriser_dehors(candidats, zones, malus=1.0, fenetre=12, rayon_px=4.0, pa
     return corriges
 
 
+def masquer_incertains(images, trajectoire, part=0.2, demi_fenetre=3, court=12):
+    """Retire le ballon là où il est trop peu sûr pour être montré.
+
+    Quand le vrai ballon est caché, la trajectoire suit de faibles fausses détections. La
+    confiance moyenne autour de l'image les distingue. Une image comblée par un pont prend la
+    confiance des détections qui l'encadrent : un tir relié entre deux détections sûres reste.
+
+    Parameters
+    ----------
+    images : list of int
+        Numéro de chaque image, dans l'ordre.
+    trajectoire : dict
+        {numéro: (boîte (5,), interpolé)}.
+    part : float, optional
+        Confiance minimale, en part de celle des images les mieux vues (90e centile). Relative :
+        elle vaut aussi pour une caméra où le détecteur est moins sûr de lui.
+    demi_fenetre : int, optional
+        Images de chaque côté dans la moyenne.
+    court : int, optional
+        Une baisse au plus aussi longue, entre deux images sûres, est gardée.
+
+    Returns
+    -------
+    dict
+        Même forme que `trajectoire`.
+    """
+    present = np.array([t in trajectoire for t in images], dtype=bool)
+    detecte = np.array([t in trajectoire and not trajectoire[t][1] for t in images], dtype=bool)
+    if not detecte.any():
+        return trajectoire
+    rangs = np.arange(len(images))
+    vues = np.array([trajectoire[images[k]][0][4] for k in rangs[detecte]], dtype=float)
+    confiances = np.where(present, np.interp(rangs, rangs[detecte], vues), 0.0)
+    noyau = np.ones(2 * demi_fenetre + 1)
+    lissees = np.convolve(confiances, noyau)[demi_fenetre : demi_fenetre + len(images)]
+    lissees /= np.convolve(np.ones(len(images)), noyau)[demi_fenetre : demi_fenetre + len(images)]
+    sur = present & (lissees >= part * np.percentile(vues, 90))
+
+    bords = np.flatnonzero(np.diff(np.r_[False, present & ~sur, False].astype(int)))
+    masque = np.zeros(len(images), dtype=bool)
+    for debut, fin in zip(bords[::2], bords[1::2], strict=True):
+        encadre = debut > 0 and fin < len(images) and sur[debut - 1] and sur[fin]
+        masque[debut:fin] = not (encadre and fin - debut <= court)
+    return {
+        t: trajectoire[t] for t, m in zip(images, masque, strict=True) if t in trajectoire and not m
+    }
+
+
 def choisir_ballons(images, candidats, joueurs, reglages, zones=None):
     """Ballon de chaque image de l'extrait, à partir des candidats de toutes les images.
 
@@ -630,7 +678,8 @@ def choisir_ballons(images, candidats, joueurs, reglages, zones=None):
     2. candidats immobiles mis à part (`immobiles`) ;
     3. trajectoires de meilleur score total (`trajectoire`) ;
     4. trous comblés par des ponts entre détections (`ponts`) ou, à défaut, en ligne droite avec
-       repli au pied d'un joueur (`repli_joueur`).
+       repli au pied d'un joueur (`repli_joueur`) ;
+    5. ballon non montré là où il est trop peu sûr (`incertain`).
 
     Parameters
     ----------
@@ -661,9 +710,11 @@ def choisir_ballons(images, candidats, joueurs, reglages, zones=None):
         immobiles = None
     trajectoire = trajectoire_ballon(images, gardes, trajet, immobiles)
     if ponts:
-        return relier_trous(images, trajectoire, gardes, joueurs, ponts)
-    if reglages.get("repli_joueur"):
+        trajectoire = relier_trous(images, trajectoire, gardes, joueurs, ponts)
+    elif reglages.get("repli_joueur"):
         trajectoire = combler_avec_joueurs(images, trajectoire, joueurs, **reglages["repli_joueur"])
+    if reglages.get("incertain"):
+        trajectoire = masquer_incertains(images, trajectoire, **reglages["incertain"])
     return trajectoire
 
 

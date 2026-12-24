@@ -1561,3 +1561,24 @@ Vérité : actions annotées (`bas/`, à 1 s près) et positions GSR. Quatre min
   d'autres matchs. Autour des réglages choisis, le F1 moyen bouge de 0,03 au plus.
 - Une seule mi-temps par extrait (sens d'attaque fixe). Le programme ne sait pas quelle équipe reçoit.
 - Pas de statistiques sur Alfheim : sa licence interdit les profils de joueurs et de clubs.
+
+### Ballon : ne rien montrer plutôt qu'un faux
+
+L'étude des possessions a montré que la confiance moyenne du ballon sépare bien le vrai du faux. Le
+ballon n'est donc plus montré quand sa confiance, moyennée sur 7 images, passe sous 20 % de celle des
+images bien vues (`ballon.incertain`). Un pont entre deux détections sûres reste : les passes et les
+tirs prédits sont gardés. Une baisse d'une demi-seconde au plus aussi, contre le clignotement.
+
+| Ballon | C1 avant | C1 après | C2 avant | C2 après |
+|---|---:|---:|---:|---:|
+| Juste, vérité au pixel | 76 / 83 | 76 / 83 | 74 / 77 | 74 / 77 |
+| Faux | 7 | 4 | 3 | 3 |
+| Images où il est montré | 89 % | 72 % | 96 % | 88 % |
+
+La vérité au pixel ne contient que des images où l'œil a trouvé le ballon : elle ne dit pas ce que
+valent les images cachées. Regardées à l'œil, 41 sur 48 tirées au hasard étaient fausses : chaussure,
+point de penalty, pied du gardien, ballon de réserve. À 30 %, une sur deux environ serait vraie sur
+C2 : seuil refusé. Passes et possession ne changent pas (F1 0,77 et 0,75).
+
+Mesuré sur les résultats du matin, dont le ballon a été filtré après coup : à refaire avec le
+pipeline complet, comme les autres mesures finales, et sur les autres caméras.

@@ -5,6 +5,7 @@ from vision.modules.ballon.ballon import (
     choisir_ballon,
     choisir_ballons,
     fusionner_candidats,
+    masquer_incertains,
     retirer_immobiles,
     sur_un_joueur,
     trajectoire_ballon,
@@ -273,3 +274,22 @@ def test_ballon_de_reserve_defavorise():
         confiance = dict(zip(corriges[:, 1] + corriges[:, 3] / 2, corriges[:, 4], strict=True))
         assert confiance[100] == pytest.approx(1 / (1 + np.e), abs=1e-3)
         assert confiance[200] == confiance[400] == pytest.approx(0.5)
+
+
+def test_ballon_incertain_masque():
+    """Longue suite de faibles détections retirée ; pont et baisse courte gardés."""
+
+    def boite(confiance):
+        return np.array([10.0, 10.0, 8.0, 8.0, confiance])
+
+    trajectoire = {t: (boite(0.8), False) for t in range(200)}
+    for t in range(40, 60):  # pont pendant une passe, entre deux détections sûres
+        trajectoire[t] = (boite(0.0), True)
+    for t in range(80, 86):  # baisse courte
+        trajectoire[t] = (boite(0.01), False)
+    for t in range(120, 170):  # vrai ballon caché : une chaussure est suivie
+        trajectoire[t] = (boite(0.05), False)
+    gardes = masquer_incertains(list(range(200)), trajectoire)
+    assert set(range(118)) <= set(gardes)
+    assert not set(range(124, 166)) & set(gardes)
+    assert set(range(172, 200)) <= set(gardes)

@@ -183,6 +183,12 @@ ballon:
     bonus: 0.05         # gain d'un candidat faible pris dans le pont, en plus de sa confiance
     v_lente_px: 8.0     # en dessous, ballon au pied d'un joueur (pieds à moins de rayon_px)
     rayon_px: 40.0
+  incertain:            # ballon non montré quand la confiance moyenne autour est trop basse (24/12)
+    # Sous 20 % des images bien vues, 41 ballons sur 48 regardés à l'œil sont faux (chaussure,
+    # point de penalty, ballon de réserve) ; entre 20 et 30 %, la moitié sont vrais sur C2.
+    part: 0.2
+    demi_fenetre: 3
+    court: 12           # baisse courte entre deux images sûres : gardée (pas de clignotement)
 
 equipes:
   # SCRUM-203 (17/12) : équipe de chaque détection (k-means à 2 groupes sur la couleur du torse
