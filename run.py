@@ -1074,6 +1074,8 @@ def une_passe(
         if suivant is None:
             break
         numero, image, ballons = suivant
+        if (numero - args.debut) % max((args.fin - args.debut) // 10, 1) == 0:
+            print(f"image {numero - args.debut} sur {args.fin - args.debut}", flush=True)
 
         t1 = time.perf_counter()
         t0 += temps["detection"] - deja  # la recherche du ballon n'est pas de la lecture

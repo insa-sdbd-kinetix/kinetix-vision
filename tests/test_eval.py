@@ -11,7 +11,7 @@ from eval.mesures import (
     part_vitesses_aberrantes,
     taux_ballon,
 )
-from eval.rendu_video import suivre_le_jeu
+from eval.rendu_video import photographier_equipes, suivre_le_jeu
 
 
 def _vt(n=20):
@@ -134,3 +134,24 @@ def test_vue_agrandie_suit_le_ballon_sans_sortir_de_l_image():
     assert (coins >= 0).all() and (coins + taille <= [4000, 1000]).all()
     assert abs(coins[100, 0] + taille[0] / 2 - 1005) < 5
     assert np.abs(np.diff(coins[:, 0])).max() < 60
+
+
+def test_photo_du_joueur_isole_le_plus_grand():
+    class Video:
+        """Fausse vidéo : l'image k est unie, de couleur k."""
+
+        def set(self, _, numero):
+            self.numero = numero
+
+        def read(self):
+            return True, np.full((400, 600, 3), self.numero, np.uint8)
+
+    def joueur(equipe, *boite):
+        return {"type": "player", "team": equipe, "video_bbox_px": boite, "state": "detected"}
+
+    colles = [joueur("home", 100, 100, 60, 160), joueur("away", 120, 110, 60, 150)]
+    seuls = [joueur("home", 100, 100, 30, 80), joueur("away", 300, 100, 20, 50)]
+    frames = [{"frame_index": k, "objects": o} for k, o in ((5, colles), (9, seuls))]
+    photos = photographier_equipes(frames, Video())
+    assert set(photos) == {"home", "away"}
+    assert all(photo.shape[0] == 130 and (photo == 9).all() for photo in photos.values())

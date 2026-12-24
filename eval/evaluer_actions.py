@@ -191,9 +191,10 @@ def evaluer(resultat, verite, cfg, tolerance_s=1.0):
     Parameters
     ----------
     resultat : dict
-        Contenu du result.json, qui commence à la première image de la mi-temps.
+        Contenu du result.json, sur le clip entier.
     verite : dict
         Chemins `evenements`, `ballon` et, si possible, `gsr_compact` (voir `eval/videos.yaml`).
+        `mi_temps` (1 par défaut) et `debut_clip` : mi-temps et image où commence le clip.
     cfg : dict
         Config du sport.
 
@@ -208,8 +209,11 @@ def evaluer(resultat, verite, cfg, tolerance_s=1.0):
     t = tableaux(resultat)
     n = len(t["images"])
     jeu = trouver_actions(t, fps, dimensions, cfg["actions"])
-    evenements = charger_evenements(verite["evenements"])
-    dans_extrait = [e for e in evenements if e["image"] < n]
+    evenements = charger_evenements(verite["evenements"], verite.get("mi_temps", 1))
+    debut = verite.get("debut_clip", 0)
+    dans_extrait = [
+        {**e, "image": e["image"] - debut} for e in evenements if 0 <= e["image"] - debut < n
+    ]
     lancers = [e for e in dans_extrait if e["label"] in LANCERS]
     passes = [a for a in jeu["actions"] if a["type"] in ("passe", "tir")]
     paires = apparier(

@@ -1764,6 +1764,63 @@ règle du décor ne retirait sur le terrain que les candidats sous 0,05 de confi
 | **0,3** | 69,5 % / 3,1 % | 91,6 % / 4,8 % | 82,9 % / 4,7 % |
 | 0,6 | pareil | pareil | pareil |
 
+### Identités de C1 : une partie de l'erreur vient de l'annotation
+
+Morceaux de piste où un joueur porte l'identité d'un autre, pipeline complet du 24/12 :
+
+| | Moins de 1 s | 1 à 3 s | Plus de 3 s | Part des images fausses venant des plus de 3 s |
+|---|---:|---:|---:|---:|
+| C1 | 128 | 21 | 27 | 85 % |
+| C2 | 79 | 12 | 19 | 87 % |
+
+Le plus long de C1 n'est pas à nous : pendant le corner (image 3830), l'annotation échange les
+joueurs 5 et 8. Vignettes regardées : le « joueur 5 » porte le 77 avant, le 30 après ; notre piste
+garde le bon. En remettant ces deux joueurs à leur place, l'IDF1 de C1 passe de 0,889 à **0,919**.
+Le chiffre officiel reste 0,889 : la vérité du dataset n'est pas modifiée. Pas d'erreur de ce genre
+trouvée sur C2. Ce qui reste à nous : les mêlées devant le but et les joueurs collés le long de la
+touche éloignée (57 et 45 échangés pendant 28 s sur C1).
+
+### Cinq matchs de plus : le ballon ne généralise pas encore
+
+Clips de 4 min de SoccerTrack v2, pipeline complet, mêmes réglages que C1 et C2 :
+
+| Match | Passes vraies / trouvées | F1 | Possession juste | Possession connue |
+|---|---:|---:|---:|---:|
+| 118575 | 52 / 23 | 0,427 | 0,943 | 43 % |
+| 118576 | 47 / 45 | 0,739 | 0,902 | 87 % |
+| 118577 | 33 / 20 | 0,302 | 0,939 | 35 % |
+| 118578 | 53 / 24 | 0,416 | 0,933 | 61 % |
+| 128058 | 51 / 57 | 0,741 | 0,881 | 87 % |
+
+- **Ballon et actions : matchs jamais vus.** Quand la possession est connue, elle est juste à
+  88-94 %. Mais sur trois matchs le ballon est perdu une grande partie du temps, et les passes avec.
+  Sur 118575, le ballon n'est montré que sur 63 % des images ; sur 24 manques regardés, il se voit
+  souvent au pied d'un joueur, sans aucun candidat. Le détecteur n'a appris que 2 des 10 matchs.
+- **Joueurs : ces cinq matchs ont servi à entraîner leur détecteur.** Leur suivi (rappel 0,94 à
+  0,97, IDF1 0,93 à 0,96) ne prouve rien. Les mesures valables restent C1, C2, 117093 et 132877.
+- **Tirs** : non fiables sur ces matchs (118576 : 3 annotés, 1 trouvé, au mauvais moment).
+
+**Début des clips.** Un clip ne commence pas toujours au début de la mi-temps. Il est retrouvé en
+comparant le ballon annoté au nôtre, image par image, sur chaque moitié du clip (les deux doivent
+donner le même départ à quelques images près). Le score des passes n'est pas utilisé pour ce choix.
+Départs : 6 000 (118575), 9 000 (118577 et 132877), 9 000 en 2e mi-temps (118576 et 118578), 5 954
+(128058). Une première mesure de 128058 à 6 000 donnait 0,444 au lieu de 0,741.
+
+**Étiquettes pour ces matchs** (`entrainement/etiquettes_guidees.py`) : apprendre des ballons que le
+pipeline trouve déjà n'aide pas pour ceux qu'il rate. La position annotée, en mètres, dit où regarder ;
+on y cherche le ballon de près avec un seuil très bas, et la trajectoire donne les boîtes. Première
+version : des morceaux de ligne blanche et un joueur entier étiquetés ballon (3 vignettes sur 40).
+Les candidats allongés ou de plus de 40 px sont maintenant écartés.
+
+### Regarder un résultat
+
+- `eval/rendu_video.py --zoom` : vue agrandie qui suit le ballon. Sur l'image entière ramenée à
+  1 920 px, un joueur fait 15 px de haut : impossible de juger une boîte à l'œil.
+- La couleur des équipes (bleu, orange) est arbitraire : sur C1, le bleu entoure l'équipe en blanc.
+  La vidéo montre donc la photo d'un joueur de chaque équipe. Essayé d'abord : calculer la couleur
+  du maillot (médiane, moyenne, détections les plus colorées, k-means). Un maillot bleu et blanc
+  sort gris : non retenu.
+
 ### Lecteur de numéros refait avec le script du dépôt
 
 Les poids du matin venaient d'essais. `numeros_maillots.py entrainer` fait maintenant 6 fois plus de

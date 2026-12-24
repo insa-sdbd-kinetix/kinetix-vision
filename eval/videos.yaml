@@ -1,6 +1,8 @@
 # Extraits de mesure et vérité terrain, par match de SoccerTrack v2.
 # Plages d'images 0-indexées, fin exclue, dans le clip MOT du match (4 min). On lit
-# directement le clip : pas de réencodage. Image k du clip = image k de la 1re mi-temps.
+# directement le clip : pas de réencodage. Image k du clip = image k de la 1re mi-temps, sauf
+# `mi_temps` et `debut_clip`, trouvés en cherchant où le ballon annoté suit le nôtre (2 à 4 m
+# d'écart au bon endroit, plus de 30 m ailleurs).
 
 matchs:
   "128057":    # M7, match de test du benchmark
@@ -15,6 +17,51 @@ matchs:
     gsr_compact: donnees/cache/gsr_132831_1st.npy
     ballon: donnees/soccertrack_v2/ball/132831_1st_ball.npz   # status -1 ou 4, positions ramenées dans le terrain
     evenements: donnees/soccertrack_v2/bas/132831/132831_12_class_events.json
+  # Les autres matchs ne servent à aucun réglage des actions : passes, possession et tirs y sont
+  # mesurés sur des clips jamais vus (24/12). Pas de positions GSR en local.
+  "117093":
+    source: donnees/soccertrack_v2/mot/clips/117093.mp4
+    mot: donnees/soccertrack_v2/mot/117093.txt
+    ballon: donnees/soccertrack_v2/ball/117093_1st_ball.npz
+    evenements: donnees/soccertrack_v2/bas/117093/117093_12_class_events.json
+  "118575":
+    source: donnees/soccertrack_v2/mot/clips/118575.mp4
+    mot: donnees/soccertrack_v2/mot/118575.txt
+    ballon: donnees/soccertrack_v2/ball/118575_1st_ball.npz
+    evenements: donnees/soccertrack_v2/bas/118575/118575_12_class_events.json
+    debut_clip: 6000
+  "118576":
+    source: donnees/soccertrack_v2/mot/clips/118576.mp4
+    mot: donnees/soccertrack_v2/mot/118576.txt
+    ballon: donnees/soccertrack_v2/ball/118576_2nd_ball.npz
+    evenements: donnees/soccertrack_v2/bas/118576/118576_12_class_events.json
+    mi_temps: 2
+    debut_clip: 9000
+  "118577":
+    source: donnees/soccertrack_v2/mot/clips/118577.mp4
+    mot: donnees/soccertrack_v2/mot/118577.txt
+    ballon: donnees/soccertrack_v2/ball/118577_1st_ball.npz
+    evenements: donnees/soccertrack_v2/bas/118577/118577_12_class_events.json
+    debut_clip: 9000
+  "118578":
+    source: donnees/soccertrack_v2/mot/clips/118578.mp4
+    mot: donnees/soccertrack_v2/mot/118578.txt
+    ballon: donnees/soccertrack_v2/ball/118578_2nd_ball.npz
+    evenements: donnees/soccertrack_v2/bas/118578/118578_12_class_events.json
+    mi_temps: 2
+    debut_clip: 9000
+  "128058":
+    source: donnees/soccertrack_v2/mot/clips/128058.mp4
+    mot: donnees/soccertrack_v2/mot/128058.txt
+    ballon: donnees/soccertrack_v2/ball/128058_1st_ball.npz
+    evenements: donnees/soccertrack_v2/bas/128058/128058_12_class_events.json
+    debut_clip: 5954
+  "132877":
+    source: donnees/soccertrack_v2/mot/clips/132877.mp4
+    mot: donnees/soccertrack_v2/mot/132877.txt
+    ballon: donnees/soccertrack_v2/ball/132877_1st_ball.npz
+    evenements: donnees/soccertrack_v2/bas/132877/132877_12_class_events.json
+    debut_clip: 9000
 
 videos:
   v1:

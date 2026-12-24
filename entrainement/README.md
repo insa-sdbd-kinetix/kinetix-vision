@@ -28,6 +28,8 @@ python entrainement/preparer_teamtrack.py --help
 python entrainement/tuiles_ballon_teamtrack.py --help
 # Tuiles tirées d'un résultat du pipeline, pour apprendre sur d'autres matchs
 python entrainement/etiquettes_resultat.py --help
+# Match où le ballon est mal vu : tuiles cherchées autour de la position annotée
+python entrainement/etiquettes_guidees.py --help
 # Copies avec un ballon orange, jaune, rose... et un autre éclairage
 python entrainement/varier_ballon.py <train.txt> --sortie <dossier>
 python entrainement/entrainer_ballon.py <data.yaml> --modele <poids de départ> --epochs 8

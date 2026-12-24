@@ -35,6 +35,7 @@ VERT = (40, 110, 40)
 
 LARGEUR_VIDEO = 1920  # largeur de la vidéo produite, en pixels
 HAUTEUR_ZOOM = 640  # hauteur de la vue agrandie, en pixels
+PHOTO_PX = 130  # hauteur de la photo d'un joueur de chaque équipe, en pixels
 JOUEUR_ZOOM = 60  # hauteur médiane d'un joueur dans la vue agrandie, en pixels
 ECHELLE = 12  # pixels par mètre sur le terrain 2D
 MARGE = 40  # pixels autour du terrain
@@ -146,8 +147,44 @@ def nom_court(identifiant, maillots):
     return f"?{identifiant.split('_')[-1]}"
 
 
-def dessiner_bilan(bas, analyse, numero, fps, maillots):
-    """Possession et passes depuis le début (à gauche), dernières actions (à droite)."""
+def photographier_equipes(frames, video):
+    """Photo d'un joueur de chaque équipe : les couleurs des boîtes ne sont pas celles des maillots.
+
+    Parameters
+    ----------
+    frames : list of dict
+        Images du result.json.
+    video : cv2.VideoCapture
+        Vidéo source ; à replacer ensuite sur la première image voulue.
+
+    Returns
+    -------
+    dict
+        {équipe: image BGR haute de `PHOTO_PX`}, le joueur isolé vu en plus grand.
+    """
+    choix = {}
+    for frame in frames[:: max(len(frames) // 200, 1)]:
+        joueurs = [o for o in frame["objects"] if o["type"] == "player"]
+        boites = np.array([o["video_bbox_px"] for o in joueurs], dtype=float).reshape(-1, 4)
+        for objet, (x, y, w, h) in zip(joueurs, boites, strict=True):
+            touche = (boites[:, 0] < x + w) & (boites[:, 0] + boites[:, 2] > x)
+            touche &= (boites[:, 1] < y + h) & (boites[:, 1] + boites[:, 3] > y)
+            entier = min(x, y) >= 0 and objet["state"] == "detected" and w < 0.6 * h
+            if touche.sum() == 1 and entier and h > choix.get(objet["team"], (0,))[0]:
+                choix[objet["team"]] = (h, frame["frame_index"], int(x), int(y), int(w), int(h))
+    photos = {}
+    for equipe, (_, numero, x, y, w, h) in choix.items():
+        video.set(cv2.CAP_PROP_POS_FRAMES, numero)
+        ok, image = video.read()
+        if ok:
+            vignette = image[y : y + h, x : x + w]
+            taille = (max(1, round(vignette.shape[1] * PHOTO_PX / vignette.shape[0])), PHOTO_PX)
+            photos[equipe] = cv2.resize(vignette, taille, interpolation=cv2.INTER_CUBIC)
+    return photos
+
+
+def dessiner_bilan(bas, analyse, numero, fps, maillots, photos):
+    """Photo, possession et passes de chaque équipe (à gauche), dernières actions (à droite)."""
     images = {"home": 0, "away": 0}
     for morceau in analyse["possession"]:
         duree = min(numero, morceau["end_frame"]) - morceau["start_frame"] + 1
@@ -155,7 +192,7 @@ def dessiner_bilan(bas, analyse, numero, fps, maillots):
     passees = [e for e in analyse["events"] if e["frame_index"] <= numero]
     total = max(sum(images.values()), 1)
     for rang, equipe in enumerate(("home", "away")):
-        y, couleur = 60 + 150 * rang, COULEURS_EQUIPES[equipe]
+        y, couleur = 60 + (150 + PHOTO_PX) * rang, COULEURS_EQUIPES[equipe]
         passes = [e for e in passees if e["type"] == "pass" and e["team"] == equipe]
         reussies = sum(e["completed"] for e in passes)
         part = images[equipe] / total
@@ -163,6 +200,9 @@ def dessiner_bilan(bas, analyse, numero, fps, maillots):
         ecrire_texte(bas, f"possession {part:.0%}", (20, y + 30))
         cv2.rectangle(bas, (20, y + 40), (20 + int(230 * part), y + 52), couleur, -1)
         ecrire_texte(bas, f"passes {reussies}/{len(passes)}", (20, y + 78))
+        if equipe in photos:
+            photo = photos[equipe]
+            bas[y + 90 : y + 90 + photo.shape[0], 20 : 20 + photo.shape[1]] = photo
     notees = [e for e in passees if e["type"] in NOMS_ACTIONS][-12:]
     for rang, action in enumerate(reversed(notees)):
         secondes = action["frame_index"] / fps
@@ -285,6 +325,7 @@ def main():
         (LARGEUR_VIDEO, hauteur_haut + hauteur_bas),
     )
 
+    photos = photographier_equipes(frames, video) if analyse else {}
     traines = {}  # {id: dernières positions sur le dessin du terrain}
     video.set(cv2.CAP_PROP_POS_FRAMES, debut)
     for frame, coin in zip(frames, coins, strict=True):
@@ -370,7 +411,7 @@ def main():
 
         if analyse:
             dessiner_actions(terrain, analyse, numero, metadata["fps"])
-            dessiner_bilan(bas, analyse, numero, metadata["fps"], maillots)
+            dessiner_bilan(bas, analyse, numero, metadata["fps"], maillots, photos)
         gauche = (LARGEUR_VIDEO - terrain.shape[1]) // 2
         bas[: terrain.shape[0], gauche : gauche + terrain.shape[1]] = terrain
         legende = f"{metadata['video_id']}  image {numero}  t={numero / metadata['fps']:.1f}s  "

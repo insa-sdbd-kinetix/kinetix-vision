@@ -9,6 +9,12 @@ from entrainement.etiquettes_ballon import (
     placer_tuile,
     taille_ballon_px,
 )
+from entrainement.etiquettes_guidees import (
+    coins_autour,
+    garder_proches,
+    positions_annotees,
+    vers_pixel,
+)
 from entrainement.etiquettes_resultat import ballons_du_resultat, pire_faux
 from entrainement.mesurer_ballon import resumer
 
@@ -116,3 +122,34 @@ def test_ballons_du_resultat():
     assert list(trouves) == [7, 8]
     assert trouves[7][0].tolist() == [1, 2, 3, 4, 0.5] and not trouves[7][1]
     assert trouves[8][1]
+
+
+def test_etiquettes_guidees_cherchent_au_bon_endroit(tmp_path):
+    lignes, colonnes = np.mgrid[0:600, 0:1000].astype(float)
+    table = np.stack([colonnes / 10, lignes / 10], axis=2)  # 10 pixels par mètre
+    np.savez(
+        tmp_path / "b.npz",
+        frame=[101, 102, 103],  # le fichier compte à partir de 1
+        x=[0.0, -20.0, 0.0],
+        y=[0.0, 5.0, 0.0],
+        status=[0, 0, -1],
+    )
+    positions = positions_annotees(str(tmp_path / "b.npz"), 100, 4, (100, 60))
+    np.testing.assert_allclose(positions[:2], [[50, 30], [30, 35]])  # depuis le coin du terrain
+    assert np.isnan(positions[2:]).all()  # sans donnée, puis hors du fichier
+
+    centre = vers_pixel(positions[1], table)
+    np.testing.assert_allclose(centre, [300, 350], atol=4)
+    coins = coins_autour(centre, 1000, 600)
+    assert all(0 <= x <= 1000 - 320 and 0 <= y <= 600 - 320 for x, y in coins)
+    assert all(x <= 300 <= x + 320 for x, _ in coins)
+    # Un ballon, un ballon trop loin, un morceau de ligne, un joueur
+    candidats = np.array(
+        [
+            [305, 340, 10, 10, 0.1],
+            [600, 340, 10, 10, 0.9],
+            [305, 340, 5, 14, 0.4],
+            [290, 290, 50, 60, 0.4],
+        ]
+    )
+    np.testing.assert_allclose(garder_proches(candidats, positions[1], table, 6), candidats[:1])
