@@ -8,7 +8,7 @@ Pas de modèle entraîné : des règles sur les boîtes des joueurs et du ballon
    sur tout l'extrait (Viterbi) : un joueur prend ou lâche plus facilement le ballon à une cassure.
 4. `possessions` : suites d'images d'un même porteur, sans les contacts trop brefs.
 5. `actions` : une possession qui passe à un coéquipier est une passe réussie ; à un adversaire,
-   une passe ratée ou un ballon perdu ; vers le but, un tir.
+   une passe ratée et une récupération ; vers le but, un tir.
 
 Mesures contre les actions annotées de SoccerTrack v2 : `eval/evaluer_actions.py`.
 """
@@ -184,7 +184,38 @@ def suites(porteurs, trou=1):
     return [tuple(possession) for possession in resultat]
 
 
-def possessions(distances, cassure, vu, equipes, fps, reglages):
+def sans_impossibles(liste, positions, fps, vitesse_max, portee_m=2.0):
+    """Retire les possessions que le ballon n'a pas eu le temps d'atteindre.
+
+    Un ballon en l'air passe à l'image devant un joueur bien plus loin sur le terrain : il semble
+    alors faire 20 m en 2 images. Des deux possessions en conflit, la plus courte est la fausse.
+
+    Parameters
+    ----------
+    liste : list of tuple
+        Possessions (début, fin incluse, joueur).
+    positions : np.ndarray
+        Positions (n, m, 2) des joueurs en mètres.
+    vitesse_max : float
+        Vitesse maximale du ballon entre deux joueurs, en m/s.
+    portee_m : float, optional
+        Distance totale à laquelle les deux joueurs peuvent toucher le ballon.
+    """
+    liste = list(liste)
+    while True:
+        pire, rang = vitesse_max, None
+        for k, ((_, fin, a), (debut, _, b)) in enumerate(zip(liste, liste[1:], strict=False)):
+            distance = np.linalg.norm(positions[fin, a] - positions[debut, b]) - portee_m
+            vitesse = distance / max(debut - fin, 1) * fps
+            if a != b and vitesse > pire:
+                pire, rang = vitesse, k
+        if rang is None:
+            return liste
+        durees = [liste[k][1] - liste[k][0] for k in (rang, rang + 1)]
+        del liste[rang if durees[0] < durees[1] else rang + 1]
+
+
+def possessions(distances, cassure, vu, equipes, positions, fps, reglages):
     """Possessions de l'extrait, sans les simples passages du ballon près d'un joueur.
 
     Parameters
@@ -193,12 +224,14 @@ def possessions(distances, cassure, vu, equipes, fps, reglages):
         Voir `porteur`.
     equipes : np.ndarray
         Équipe (m,) de chaque joueur.
+    positions : np.ndarray
+        Positions (n, m, 2) des joueurs en mètres.
     fps : float
         Images par seconde.
     reglages : dict
         Ceux de `porteur`, plus `contact_bref_s` et `cassure_min` (un contact plus bref et sans
-        cassure n'est pas une possession), `trou_s` (perte de vue acceptée au milieu d'une
-        possession).
+        cassure n'est pas une possession), `ballon_max_ms` (voir `sans_impossibles`), `trou_s`
+        (perte de vue acceptée au milieu d'une possession).
 
     Returns
     -------
@@ -227,7 +260,7 @@ def possessions(distances, cassure, vu, equipes, fps, reglages):
         gardees.append((debut, fin, joueur))
 
     porteurs = np.full(len(distances), PERSONNE)
-    for debut, fin, joueur in gardees:
+    for debut, fin, joueur in sans_impossibles(gardees, positions, fps, reglages["ballon_max_ms"]):
         porteurs[debut : fin + 1] = joueur
     return suites(porteurs, trou)
 
@@ -347,8 +380,39 @@ def vitesse_apres(ballon_m, vu, image, fps, duree_s=0.32):
     return (t[:, None] * ballon_m[images]).sum(axis=0) / (t**2).sum() * fps
 
 
+def valeur_passe(depart, arrivee, adversaires, sens, dimensions):
+    """Ce qu'une passe apporte : adversaires éliminés, progression, pression sur le passeur.
+
+    Parameters
+    ----------
+    depart, arrivee : np.ndarray
+        Positions (2,) du passeur et du receveur en mètres.
+    adversaires : np.ndarray
+        Positions (k, 2) des adversaires au départ de la passe, NaN si absents.
+    sens : int
+        1 si l'équipe attaque vers x = longueur, -1 sinon.
+
+    Returns
+    -------
+    dict
+        `elimines` : adversaires entre le ballon et leur but avant la passe et plus après.
+        `progressive` : passe qui rapproche le ballon du but d'au moins un quart de la distance.
+        `pression_m` : distance de l'adversaire le plus proche du passeur, None si inconnue.
+    """
+    longueur, largeur = dimensions
+    but = np.array([longueur if sens > 0 else 0.0, largeur / 2])
+    avant, apres = np.linalg.norm(but - depart), np.linalg.norm(but - arrivee)
+    x = adversaires[:, 0] * sens
+    ecarts = np.linalg.norm(adversaires - depart, axis=1)
+    return {
+        "elimines": int(((x > depart[0] * sens) & (x <= arrivee[0] * sens)).sum()),
+        "progressive": bool(apres <= 0.75 * avant),
+        "pression_m": float(np.nanmin(ecarts)) if np.isfinite(ecarts).any() else None,
+    }
+
+
 def actions(liste, equipes, positions, ballon_m, vu, sens, dimensions, fps, reglages):
-    """Passes, tirs, conduites et sorties, dans l'ordre du temps.
+    """Passes, tirs, conduites, récupérations et sorties, dans l'ordre du temps.
 
     Parameters
     ----------
@@ -372,8 +436,9 @@ def actions(liste, equipes, positions, ballon_m, vu, sens, dimensions, fps, regl
     Returns
     -------
     list of dict
-        `type` (passe, tir, conduite, sortie), `image`, `image_fin`, `joueur`, `equipe`, `depart`,
-        `arrivee` ; pour une passe `receveur`, `reussie`, `longueur_m`, `centre`.
+        `type` (passe, tir, conduite, recuperation, sortie), `image`, `image_fin`, `joueur`,
+        `equipe`, `depart`, `arrivee` ; pour une passe `receveur`, `reussie`, `longueur_m`, `centre`
+        et ceux de `valeur_passe`.
     """
     longueur, largeur = dimensions
     dehors = sorties(ballon_m, vu, dimensions, fps)
@@ -413,7 +478,20 @@ def actions(liste, equipes, positions, ballon_m, vu, sens, dimensions, fps, regl
         if debut_suivant - fin > reglages["passe_max_s"] * fps or receveur == joueur or sorti:
             continue
         arrivee = place(debut_suivant, receveur)
+        if equipes[receveur] != equipe:
+            resultat.append(
+                {
+                    "type": "recuperation",
+                    "image": debut_suivant,
+                    "image_fin": debut_suivant,
+                    "depart": arrivee,
+                    "joueur": receveur,
+                    "equipe": int(equipes[receveur]),
+                }
+            )
         distance = float(np.linalg.norm(arrivee - depart))
+        if distance < reglages["passe_min_m"]:  # ballon disputé, pas une passe
+            continue
         # Centre : parti d'une aile du dernier tiers, arrivé devant le but
         but = longueur if sens[equipe] > 0 else 0.0
         aile = abs(but - depart[0]) < longueur / 4 and abs(depart[1] - largeur / 2) > 16
@@ -429,6 +507,9 @@ def actions(liste, equipes, positions, ballon_m, vu, sens, dimensions, fps, regl
                 "reussie": bool(equipes[receveur] == equipe),
                 "longueur_m": distance,
                 "centre": bool(aile and surface),
+                **valeur_passe(
+                    depart, arrivee, positions[fin, equipes != equipe], sens[equipe], dimensions
+                ),
                 **commun,
             }
         )

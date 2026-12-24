@@ -214,6 +214,9 @@ actions:
   cassure_min: 0.15         # contact bref sans ce changement : le ballon passe à côté
   contact_bref_s: 0.48
   trou_s: 1.5               # même joueur avant et après : une seule possession
+  # Mesurés sur 1 066 passes annotées : 99 % font moins de 34 m/s de moyenne, 3 à 4 % moins de 4 m
+  ballon_max_ms: 35.0       # plus vite entre deux joueurs : l'une des deux possessions est fausse
+  passe_min_m: 4.0          # plus court : ballon disputé, pas une passe
   passe_max_s: 8.0
   conduite_s: 0.6           # possession plus longue : une conduite
   tir_distance_m: 35.0

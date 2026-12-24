@@ -40,7 +40,13 @@ from vision.modules.statistiques.statistiques import (
 
 EQUIPES = ("home", "away")
 MODELE_RAPPORT = Path(__file__).parent / "vision/modules/statistiques/rapport.html"
-TYPES = {"passe": "pass", "tir": "shot", "conduite": "carry", "sortie": "ball_out"}
+TYPES = {
+    "passe": "pass",
+    "tir": "shot",
+    "conduite": "carry",
+    "recuperation": "recovery",
+    "sortie": "ball_out",
+}
 
 
 def tableaux(resultat):
@@ -96,7 +102,7 @@ def trouver_actions(t, fps, dimensions, reglages):
     # Vitesse en tailles par image : ramenée à 25 images par seconde, comme les réglages
     cassure = cassures(t["ballon_px"], taille, max(3, round(0.2 * fps))) * fps / 25
     distances = distances_ballon(t["boites"], t["ballon_px"])
-    liste = possessions(distances, cassure, vu, t["equipes"], fps, reglages)
+    liste = possessions(distances, cassure, vu, t["equipes"], t["positions"], fps, reglages)
     sens = sens_attaque(t["positions"], t["equipes"], dimensions[0])
     trouvees = actions(
         liste, t["equipes"], t["positions"], t["ballon_m"], vu, sens, dimensions, fps, reglages
@@ -128,6 +134,10 @@ def decrire_action(action, t, fps):
         sortie["receiver"] = t["ids"][action["receveur"]]
         sortie["completed"] = action["reussie"]
         sortie["cross"] = action["centre"]
+        sortie["progressive"] = action["progressive"]
+        sortie["opponents_bypassed"] = action["elimines"]
+        pression = action["pression_m"]
+        sortie["nearest_opponent_m"] = None if pression is None else round(pression, 1)
     if "longueur_m" in action and np.isfinite(action["longueur_m"]):
         sortie["length_m"] = round(action["longueur_m"], 1)
     return sortie
@@ -181,7 +191,7 @@ def analyser(resultat, cfg):
         bilan = physique(lissees[:, j], toutes_vitesses[:, j], fps, reglages)
         if bilan is None or presence[j] < reglages["presence_min_s"]:
             continue
-        ballon = avec_ballon(j, jeu["possessions"], jeu["actions"], fps)
+        ballon = avec_ballon(j, jeu["possessions"], jeu["actions"], t["equipes"], fps)
         carte = carte_presence(lissees[:, j], dimensions, fps)
         joueurs.append(
             {"id": nom, "team": EQUIPES[t["equipes"][j]], **bilan, **ballon, "heatmap_s": carte}
@@ -194,17 +204,23 @@ def analyser(resultat, cfg):
             continue
         sens = jeu["sens"][equipe]
         gardien = trouver_gardien(t["positions"], colonnes, sens, dimensions[0])
-        passes = [a for a in jeu["actions"] if a["type"] == "passe" and a["equipe"] == equipe]
+        champ = [j for j in colonnes.tolist() if j != gardien]
+        siennes = [a for a in jeu["actions"] if a.get("equipe") == equipe]
+        passes = [a for a in siennes if a["type"] == "passe"]
         reseau = reseau_de_passes(jeu["actions"], set(colonnes.tolist()))
         equipes[nom] = {
             "attacks_towards": "right" if sens > 0 else "left",
             "possession": parts[equipe],
             **resumer_passes(passes),
-            "shots": sum(a["type"] == "tir" and a["equipe"] == equipe for a in jeu["actions"]),
+            "shots": sum(a["type"] == "tir" for a in siennes),
+            "balls_recovered": sum(a["type"] == "recuperation" for a in siennes),
             "distance_m": round(sum(f["distance_m"] for f in joueurs if f["team"] == nom), 1),
             "sprints": sum(f["sprints"] for f in joueurs if f["team"] == nom),
             "ball_territory": territoire(t["ballon_m"], jeu["vu"], sens, dimensions[0]),
-            "shape": forme(lissees, colonnes.tolist(), gardien),
+            "shape_with_ball": forme(lissees, champ, sens, dimensions[0], au_ballon == equipe),
+            "shape_without_ball": forme(
+                lissees, champ, sens, dimensions[0], au_ballon == 1 - equipe
+            ),
             "goalkeeper": None if gardien is None else t["ids"][gardien],
             "pass_network": [
                 {"from": t["ids"][a], "to": t["ids"][b], "count": nombre} for a, b, nombre in reseau

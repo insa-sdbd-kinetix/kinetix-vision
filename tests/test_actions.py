@@ -12,10 +12,12 @@ from vision.modules.actions.actions import (
     distances_ballon,
     equipe_en_possession,
     possessions,
+    sans_impossibles,
     sens_attaque,
     sorties,
     suites,
     taille_pres_du_ballon,
+    valeur_passe,
 )
 
 FPS = 25.0
@@ -55,7 +57,8 @@ def analyser_scene(etapes, reglages):
     ballon_m, ballon_px, positions, boites = scene(etapes)
     vu = np.ones(len(ballon_m), dtype=bool)
     cassure = cassures(ballon_px, taille_pres_du_ballon(boites, ballon_px))
-    liste = possessions(distances_ballon(boites, ballon_px), cassure, vu, EQUIPES, FPS, reglages)
+    distances = distances_ballon(boites, ballon_px)
+    liste = possessions(distances, cassure, vu, EQUIPES, positions, FPS, reglages)
     sens = sens_attaque(positions, EQUIPES, TERRAIN[0])
     return liste, actions(liste, EQUIPES, positions, ballon_m, vu, sens, TERRAIN, FPS, reglages)
 
@@ -148,3 +151,22 @@ def test_suites_reunit_les_trous_courts():
     porteurs = np.array([PERSONNE, 3, 3, PERSONNE, PERSONNE, 3, 1])
     assert suites(porteurs) == [(1, 2, 3), (5, 5, 3), (6, 6, 1)]
     assert suites(porteurs, trou=3) == [(1, 5, 3), (6, 6, 1)]
+
+
+def test_possession_impossible_retiree():
+    """Le ballon ne fait pas 40 m en 3 images : la possession la plus courte est fausse."""
+    positions = np.repeat(JOUEURS[None], 100, axis=0)
+    liste = [(0, 30, 1), (33, 37, 3), (60, 90, 2)]
+    assert sans_impossibles(liste, positions, FPS, 35.0) == [(0, 30, 1), (60, 90, 2)]
+    lente = [(0, 30, 1), (90, 95, 3)]
+    assert sans_impossibles(lente, positions, FPS, 35.0) == lente
+
+
+def test_valeur_d_une_passe():
+    """Deux adversaires éliminés sur trois, passeur pressé à 2 m ; en arrière, personne."""
+    adversaires = np.array([[42.0, 30.0], [55.0, 40.0], [90.0, 34.0], [np.nan, np.nan]])
+    depart, arrivee = np.array([40.0, 30.0]), np.array([70.0, 34.0])
+    valeur = valeur_passe(depart, arrivee, adversaires, 1, TERRAIN)
+    assert valeur == {"elimines": 2, "progressive": True, "pression_m": 2.0}
+    retour = valeur_passe(depart, arrivee, adversaires, -1, TERRAIN)
+    assert (retour["elimines"], retour["progressive"]) == (0, False)

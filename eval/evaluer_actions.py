@@ -6,6 +6,8 @@
   touche, un coup franc, une tête) tombe à moins de 1 s, une seule fois chacune. Puis, parmi les
   justes : bonne équipe, bon joueur, bon résultat (réussie ou non).
 - Possession : équipe qui a le ballon, image par image, entre deux actions de la même équipe.
+- Récupérations : première action d'une équipe après l'autre, à 2 s près.
+- Forme du bloc (`gsr/`) : écart moyen de largeur, de profondeur et de hauteur de la défense.
 - Physique (`gsr/`) : distance et vitesse de chaque joueur, sur les images où il est suivi.
 
 Sans fichier GSR pour le match, le joueur et la physique ne sont pas mesurés.
@@ -25,7 +27,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from analyser import tableaux, trouver_actions  # noqa: E402
 from eval.chargeurs import charger_ballon, charger_evenements  # noqa: E402
 from vision.modules.actions.actions import PERSONNE, equipe_en_possession  # noqa: E402
-from vision.modules.statistiques.statistiques import lisser, vitesses  # noqa: E402
+from vision.modules.statistiques.statistiques import (  # noqa: E402
+    forme,
+    lisser,
+    trouver_gardien,
+    vitesses,
+)
 
 LANCERS = ("PASS", "HIGH PASS", "CROSS", "SHOT", "FREE KICK", "THROW IN", "HEADER", "GOAL")
 COTES = {"left": 0, "right": 1}
@@ -129,6 +136,40 @@ def mesurer_physique(positions, vraies, liens, fps, reglages):
     }
 
 
+def mesurer_formes(t, notre, sens, vraies, equipes_vraies, vraie, fps, longueur):
+    """Écart moyen (m) de largeur, profondeur et hauteur de défense, avec et sans ballon."""
+    cles = ("average_width_m", "average_depth_m", "defensive_line_m")
+    ecarts = {cle: [] for cle in cles}
+    for equipe in (0, 1):
+        s = sens[equipe]
+        cote = 0 if s > 0 else 1
+        for possession in (0, 1):  # sans, avec le ballon
+            formes = []
+            for positions, equipes, numero, au_ballon in (
+                (t["positions"], t["equipes"], equipe, notre),
+                (vraies, equipes_vraies, cote, vraie),
+            ):
+                colonnes = np.flatnonzero(equipes == numero)
+                gardien = trouver_gardien(positions, colonnes, s, longueur)
+                champ = [j for j in colonnes.tolist() if j != gardien]
+                qui = cote if possession else 1 - cote
+                formes.append(forme(lisser(positions, fps), champ, s, longueur, au_ballon == qui))
+            if None not in formes:
+                for cle in cles:
+                    ecarts[cle].append(abs(formes[0][cle] - formes[1][cle]))
+    noms = ("largeur_bloc_ecart_m", "profondeur_bloc_ecart_m", "defense_ecart_m")
+    return {nom: round(float(np.mean(ecarts[cle])), 1) for nom, cle in zip(noms, cles, strict=True)}
+
+
+def recuperations_vraies(evenements):
+    """Images où une équipe joue le ballon juste après l'autre, sans sortie entre les deux."""
+    return [
+        apres["image"]
+        for avant, apres in zip(evenements, evenements[1:], strict=False)
+        if "OUT" not in (avant["label"], apres["label"]) and avant["team"] != apres["team"]
+    ]
+
+
 def possession_vraie(evenements, n, fps):
     """Équipe annotée (n,) : connue entre deux actions proches de la même équipe, sans sortie."""
     resultat = np.full(n, PERSONNE)
@@ -209,6 +250,12 @@ def evaluer(resultat, verite, cfg, tolerance_s=1.0):
     mesures["possession_gauche_vraie"] = round(float((vraie[deux] == 0).mean()), 3)
     mesures["possession_gauche"] = round(float((notre[deux] == 0).mean()), 3)
 
+    siennes = [a["image"] for a in jeu["actions"] if a["type"] == "recuperation"]
+    vraies_recup = recuperations_vraies(dans_extrait)
+    justes = len(apparier(siennes, vraies_recup, 2 * tolerance_s * fps))
+    mesures["recuperations_precision"] = round(justes / max(len(siennes), 1), 3)
+    mesures["recuperations_rappel"] = round(justes / max(len(vraies_recup), 1), 3)
+
     for type_, etiquettes in (("tir", ("SHOT", "GOAL")), ("sortie", ("OUT",))):
         siens = [a["image"] for a in jeu["actions"] if a["type"] == type_]
         vrais = [e["image"] for e in dans_extrait if e["label"] in etiquettes]
@@ -217,7 +264,7 @@ def evaluer(resultat, verite, cfg, tolerance_s=1.0):
 
     if verite.get("gsr_compact") and Path(verite["gsr_compact"]).exists():
         images = t["images"]
-        vraies, _, numeros = positions_gsr(verite["gsr_compact"], images, centre)
+        vraies, equipes_vraies, numeros = positions_gsr(verite["gsr_compact"], images, centre)
         liens = relier(t["positions"], vraies)
         numero_de = joueurs_des_actions(evenements, verite["ballon"], verite["gsr_compact"], centre)
         bons = []
@@ -230,6 +277,9 @@ def evaluer(resultat, verite, cfg, tolerance_s=1.0):
             vus = vus[vus >= 0]
             bons.append(len(vus) > 0 and numeros[np.bincount(vus).argmax()] == numero)
         mesures["passes_bon_joueur"] = round(float(np.mean(bons)), 3)
+        mesures |= mesurer_formes(
+            t, notre, jeu["sens"], vraies, equipes_vraies, vraie, fps, dimensions[0]
+        )
         mesures |= mesurer_physique(t["positions"], vraies, liens, fps, cfg["statistiques"])
     return mesures
 

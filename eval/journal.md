@@ -1496,8 +1496,17 @@ Aucun modèle entraîné : des règles sur les boîtes déjà calculées, 2 s po
   brusquement de vitesse.
 - **Ballon peu sûr ignoré** : les fausses possessions ont une confiance de moins de 0,2, les vraies
   de 0,4 à 0,9. Le seuil est la moitié du 90e centile de la vidéo, pour rester valable ailleurs.
-- **Passe** : d'une possession à la suivante. **Tir** : ballon à plus de 12 m/s, à moins de 35 m,
-  dont la trajectoire coupe la ligne de but à moins de 3 m des poteaux.
+- **Vitesse du ballon** : si deux possessions demandent plus de 35 m/s au ballon, la plus courte est
+  retirée. Un ballon en l'air passe à l'image devant un joueur bien plus loin sur le terrain.
+- **Passe** : d'une possession à la suivante, sur 4 m au moins (plus court : ballon disputé). Ces
+  deux seuils viennent des 1 066 passes annotées des deux mi-temps, pas de C1 et C2 : 99 % vont à
+  moins de 34 m/s de moyenne, 3 à 4 % font moins de 4 m.
+- **Tir** : ballon à plus de 12 m/s, à moins de 35 m, dont la trajectoire coupe la ligne de but à
+  moins de 3 m des poteaux.
+- **Valeur d'une passe** : adversaires éliminés (entre le ballon et leur but avant, plus après),
+  progression (un quart du chemin vers le but), distance de l'adversaire le plus proche du passeur.
+- **Bloc** : largeur, profondeur et hauteur de la défense (4 joueurs les plus reculés), avec et sans
+  le ballon, sans le gardien.
 - **Distances et vitesses** : moyenne glissante sur 1 s.
 
 ### Résultats
@@ -1506,13 +1515,16 @@ Vérité : actions annotées (`bas/`, à 1 s près) et positions GSR. Quatre min
 
 | Mesure | C1 | C2 |
 |---|---:|---:|
-| Passes trouvées, précision / rappel | 0,62 / 0,77 | 0,77 / 0,73 |
-| F1 | 0,69 | 0,75 |
-| Bonne équipe, parmi les justes | 0,86 | 0,93 |
-| Bon joueur | 0,78 | 0,84 |
-| Bon résultat (réussie ou non) | 0,75 | 0,88 |
+| Passes trouvées, précision / rappel | 0,78 / 0,77 | 0,84 / 0,68 |
+| F1 | 0,77 | 0,75 |
+| Bonne équipe, parmi les justes | 0,83 | 0,90 |
+| Bon joueur | 0,75 | 0,81 |
+| Bon résultat (réussie ou non) | 0,72 | 0,88 |
 | Équipe en possession, images justes | 0,95 | 0,93 |
-| Possession de l'équipe de gauche, trouvée / vraie | 47 / 49 % | 89 / 90 % |
+| Possession de l'équipe de gauche, trouvée / vraie | 46 / 49 % | 89 / 90 % |
+| Récupérations, précision / rappel | 0,44 / 0,56 | 0,60 / 0,50 |
+| Largeur / profondeur du bloc, écart moyen | 3,3 / 1,3 m | 1,3 / 1,6 m |
+| Hauteur de la défense, écart moyen | 2,3 m | 1,7 m |
 | Distance par joueur, écart médian / maximal | 1,7 / 9,0 % | 1,8 / 5,9 % |
 | Vitesse de pointe, écart médian | 0,17 m/s | 0,19 m/s |
 | Distance totale couverte par le suivi | 94 % | 94 % |
@@ -1520,8 +1532,11 @@ Vérité : actions annotées (`bas/`, à 1 s près) et positions GSR. Quatre min
 ### Lecture
 
 - **À utiliser** : possession, distances, vitesses, forme du bloc. **À lire avec prudence** : passes
-  par joueur (une passe trouvée sur trois est fausse sur C1). **Non validé** : tirs, un seul vrai
-  par extrait (trouvé sur C2, manqué sur C1).
+  par joueur (une sur cinq est fausse, un passeur sur quatre ou cinq est mal nommé).
+  **Indicatif** : récupérations, une sur deux est juste. **Non validé** : tirs, un seul vrai par
+  extrait (trouvé sur C2, manqué sur C1).
+- La vitesse maximale du ballon et la longueur minimale font passer la précision des passes de 0,62
+  à 0,78 (C1) et de 0,77 à 0,84 (C2).
 - Le joueur le plus proche du ballon, sans Viterbi, donne la bonne équipe à 79 / 87 % seulement.
 - Fausses passes : arrêts de jeu, ballon qui survole un joueur, contacts brefs. Passes manquées :
   touches et têtes, ballon en l'air.
@@ -1530,9 +1545,19 @@ Vérité : actions annotées (`bas/`, à 1 s près) et positions GSR. Quatre min
   l'autre. Les trajets sont maintenant coupés au-dessus de 12 m/s et les bords ignorés : 30 km/h au
   plus, et l'écart sur C2 passe de 0,55 à 0,19 m/s. La vitesse maximale est ajoutée aux mesures.
 
+### Essayé, non retenu
+
+- **Nom du dispositif** (4-4-2, 4-3-3...) par comparaison à 11 schémas, sur les positions vraies des
+  deux mi-temps : 3 à 6 fenêtres de 5 minutes sur 8 donnent le même nom. Trop instable pour être
+  affiché. Les positions moyennes et la forme du bloc le remplacent.
+- **Arrêts de jeu par la vitesse moyenne des joueurs** (moins de 1,2 m/s sur 6 s) : 48 et 9 % des
+  arrêts trouvés, aucun gain sur les passes.
+- **Récupération confirmée** seulement si l'équipe garde le ballon : retire autant de vraies
+  récupérations que de fausses.
+
 ### Limites
 
 - Réglé et mesuré sur les mêmes deux extraits : les chiffres sont un peu optimistes. À refaire sur
-  d'autres matchs. Autour des réglages choisis, le F1 moyen reste entre 0,70 et 0,73.
+  d'autres matchs. Autour des réglages choisis, le F1 moyen bouge de 0,03 au plus.
 - Une seule mi-temps par extrait (sens d'attaque fixe). Le programme ne sait pas quelle équipe reçoit.
 - Pas de statistiques sur Alfheim : sa licence interdit les profils de joueurs et de clubs.

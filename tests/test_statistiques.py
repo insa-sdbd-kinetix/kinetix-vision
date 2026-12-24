@@ -64,17 +64,22 @@ def test_compter_courses():
     assert compter_courses(vitesse, 7.0, FPS) == 2
 
 
-def test_forme_sans_le_gardien():
-    """Largeur et profondeur du bloc : le gardien, loin derrière, ne compte pas."""
+def test_forme_du_bloc():
+    """Largeur, profondeur et hauteur de la défense, vues de chaque sens d'attaque."""
     positions = np.zeros((10, 3, 2))
     positions[:, 1] = 40.0, 10.0
     positions[:, 2] = 60.0, 50.0
-    bloc = forme(positions, [0, 1, 2], gardien=0)
+    images = np.arange(10) < 5
+    positions[5:] += 20.0  # hors des images demandées
+    bloc = forme(positions, [1, 2], 1, 105.0, images)
     assert bloc == {
         "average_centre_m": [50.0, 30.0],
         "average_width_m": 40.0,
         "average_depth_m": 20.0,
+        "defensive_line_m": 50.0,
     }
+    assert forme(positions, [1, 2], -1, 105.0, images)["defensive_line_m"] == 55.0
+    assert forme(positions, [1, 2], 1, 105.0, np.zeros(10, bool)) is None
 
 
 def test_territoire_vu_de_chaque_equipe():

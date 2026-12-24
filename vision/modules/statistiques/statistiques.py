@@ -8,6 +8,9 @@ import numpy as np
 
 from vision.modules.actions.actions import PERSONNE
 
+# Adversaire à moins de 3 m du passeur : passe sous pression
+PRESSION_M = 3.0
+
 
 def morceaux(positions, fps, trou_s=0.5, vitesse_max=12.0):
     """Suites d'images où un joueur est suivi sans long trou ni saut.
@@ -149,8 +152,17 @@ def physique(lissees, vitesse, fps, reglages):
     }
 
 
-def avec_ballon(joueur, liste, actions, fps):
-    """Jeu avec le ballon d'un joueur (colonne `joueur`)."""
+def avec_ballon(joueur, liste, actions, equipes, fps):
+    """Jeu avec le ballon d'un joueur (colonne `joueur`).
+
+    Un ballon récupéré vient d'un adversaire, un ballon perdu va à un adversaire, par une passe
+    ratée ou dans un duel.
+    """
+    recuperes = perdus = 0
+    for (_, _, avant), (_, _, apres) in zip(liste, liste[1:], strict=False):
+        if equipes[avant] != equipes[apres]:
+            recuperes += apres == joueur
+            perdus += avant == joueur
     siennes = [(debut, fin) for debut, fin, j in liste if j == joueur]
     passes = [a for a in actions if a["type"] == "passe" and a["joueur"] == joueur]
     recues = [a for a in actions if a["type"] == "passe" and a.get("receveur") == joueur]
@@ -160,14 +172,15 @@ def avec_ballon(joueur, liste, actions, fps):
         "time_on_ball_s": round(sum(fin - debut + 1 for debut, fin in siennes) / fps, 1),
         **resumer_passes(passes),
         "passes_received": sum(a["reussie"] for a in recues),
-        "balls_recovered": sum(not a["reussie"] for a in recues),
+        "balls_recovered": recuperes,
+        "balls_lost": perdus,
         "carry_distance_m": round(sum(a["longueur_m"] for a in conduites), 1),
         "shots": sum(a["type"] == "tir" and a["joueur"] == joueur for a in actions),
     }
 
 
 def resumer_passes(passes):
-    """Nombre de passes, réussite, longueur moyenne, centres."""
+    """Nombre de passes, réussite, longueur moyenne, progression, pression subie."""
     reussies = sum(a["reussie"] for a in passes)
     longueurs = [a["longueur_m"] for a in passes if np.isfinite(a["longueur_m"])]
     return {
@@ -176,39 +189,44 @@ def resumer_passes(passes):
         "pass_accuracy": round(reussies / len(passes), 3) if passes else None,
         "average_pass_length_m": round(float(np.mean(longueurs)), 1) if longueurs else None,
         "crosses": sum(a["centre"] for a in passes),
+        "progressive_passes": sum(a["progressive"] and a["reussie"] for a in passes),
+        "opponents_bypassed": sum(a["elimines"] for a in passes if a["reussie"]),
+        "passes_under_pressure": sum((a["pression_m"] or np.inf) < PRESSION_M for a in passes),
     }
 
 
-def forme(lissees, colonnes, gardien):
-    """Forme moyenne d'une équipe sans son gardien : largeur, profondeur, hauteur du bloc.
+def forme(lissees, colonnes, sens, longueur, images):
+    """Forme moyenne d'une équipe sans son gardien : largeur, profondeur, hauteur de la défense.
 
     Parameters
     ----------
     lissees : np.ndarray
         Positions (n, m, 2).
     colonnes : list of int
-        Joueurs de l'équipe.
-    gardien : int or None
-        Colonne du gardien.
+        Joueurs de champ de l'équipe.
+    sens : int
+        1 si elle attaque vers x = longueur, -1 sinon.
+    images : np.ndarray
+        Booléens (n,) : images à compter, par exemple celles où l'équipe a le ballon.
 
     Returns
     -------
-    dict
+    dict or None
+        `defensive_line_m` : distance moyenne à son but des 4 joueurs les plus reculés.
     """
-    champ = [j for j in colonnes if j != gardien]
-    if not champ:
-        return {}
-    bloc = lissees[:, champ]
-    assez = np.isfinite(bloc[..., 0]).sum(axis=1) >= min(8, len(champ))
-    if not assez.any():
-        return {}
-    bloc = bloc[assez]
+    bloc = lissees[images][:, colonnes]
+    bloc = bloc[np.isfinite(bloc[..., 0]).sum(axis=1) >= min(8, max(len(colonnes), 1))]
+    if len(bloc) == 0:
+        return None
     centre = np.nanmean(bloc, axis=1)
     etendue = np.nanmax(bloc, axis=1) - np.nanmin(bloc, axis=1)
+    hauteurs = bloc[..., 0] if sens > 0 else longueur - bloc[..., 0]
+    reculs = np.sort(hauteurs, axis=1)[:, :4]  # les absents (NaN) sont rangés à la fin
     return {
         "average_centre_m": [round(float(v), 1) for v in centre.mean(axis=0)],
         "average_width_m": round(float(etendue[:, 1].mean()), 1),
         "average_depth_m": round(float(etendue[:, 0].mean()), 1),
+        "defensive_line_m": round(float(np.nanmean(reculs)), 1),
     }
 
 

@@ -71,11 +71,14 @@ python analyser.py resultat.json --rapport rapport.html
 | Clé | Contenu |
 |---|---|
 | `metadata` | celles du résultat, plus `duration_s`, `ball_seen` (part des images où le ballon est assez sûr) et `possession_known` (part des images où l'on sait quelle équipe l'a) |
-| `teams.home`, `teams.away` | sens d'attaque, possession, passes (nombre, réussite, longueur, centres), tirs, distance, sprints, ballon par tiers de terrain, largeur et profondeur du bloc, gardien, réseau de passes |
+| `teams.home`, `teams.away` | sens d'attaque, possession, passes (nombre, réussite, longueur, progression, adversaires éliminés, pression), tirs, récupérations, distance, sprints, ballon par tiers de terrain, forme du bloc avec et sans ballon, gardien, réseau de passes |
 | `players` | par joueur suivi au moins 10 s : distance, distance par minute, distance au-dessus de 20 km/h, sprints, vitesse de pointe, position moyenne, ballons joués, passes, récupérations, tirs, `heatmap_s` (secondes par case de 5 m) |
-| `events` | `pass`, `carry`, `shot`, `ball_out`, avec image, joueur, équipe, départ et arrivée en mètres |
+| `events` | `pass`, `carry`, `recovery`, `shot`, `ball_out`, avec image, joueur, équipe, départ et arrivée en mètres |
 | `possession` | morceaux de temps où une équipe a le ballon |
 
 `home` et `away` sont les deux équipes du résultat : le programme ne sait pas laquelle reçoit. Un
-extrait doit tenir dans une seule mi-temps, car le sens d'attaque est supposé fixe. Fiabilité
-mesurée : `eval/journal.md`, entrée du 24/12.
+extrait doit tenir dans une seule mi-temps, car le sens d'attaque est supposé fixe.
+
+Fiabilité mesurée (`eval/journal.md`, entrée du 24/12) : bonne pour la possession, les distances, les
+vitesses et la forme du bloc ; correcte pour les passes (environ 4 sur 5 justes) ; indicative pour les
+récupérations (1 sur 2) ; pas encore validée pour les tirs.

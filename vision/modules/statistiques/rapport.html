@@ -75,6 +75,8 @@ svg .axe { fill: var(--texte-2); font-weight: 400; }
 
   <section>
     <h2>Les deux équipes</h2>
+    <p>Possession, distances et forme du bloc sont fiables. Environ quatre passes sur cinq sont justes ;
+      récupérations et tirs sont à prendre comme des indications.</p>
     <div class="defile"><table id="equipes"></table></div>
   </section>
 
@@ -192,17 +194,24 @@ function fil() {
 const legendeEquipes = () => ["home", "away"].filter((e) => A.teams[e]).map((e) =>
   `<span><i style="background:${couleur(e)}"></i>${NOMS[e]}</span>`).join("");
 
+const bloc = (f) => f ? `${nombre(f.average_width_m)} × ${nombre(f.average_depth_m)} m` : "–";
+
 function equipes() {
   const lignes = [
     ["Passes réussies", (t) => `${t.passes_completed} sur ${t.passes}`],
     ["Réussite des passes", (t) => pourcent(t.pass_accuracy)],
     ["Longueur moyenne d'une passe", (t) => nombre(t.average_pass_length_m) + " m"],
+    ["Passes vers l'avant (un quart du chemin vers le but)", (t) => t.progressive_passes],
+    ["Adversaires éliminés par les passes", (t) => t.opponents_bypassed],
+    ["Passes sous pression (adversaire à moins de 3 m)", (t) => t.passes_under_pressure],
     ["Centres", (t) => t.crosses], ["Tirs", (t) => t.shots],
+    ["Ballons récupérés", (t) => t.balls_recovered],
     ["Distance parcourue", (t) => nombre(t.distance_m / 1000, 1) + " km"],
     ["Sprints", (t) => t.sprints],
     ["Ballon dans le dernier tiers", (t) => pourcent(t.ball_territory?.attacking_third)],
-    ["Largeur du bloc", (t) => nombre(t.shape.average_width_m) + " m"],
-    ["Profondeur du bloc", (t) => nombre(t.shape.average_depth_m) + " m"],
+    ["Bloc avec le ballon, largeur et profondeur", (t) => bloc(t.shape_with_ball)],
+    ["Bloc sans le ballon, largeur et profondeur", (t) => bloc(t.shape_without_ball)],
+    ["Défense à combien de son but, sans le ballon", (t) => nombre(t.shape_without_ball?.defensive_line_m) + " m"],
   ];
   const cles = Object.keys(A.teams);
   $("equipes").innerHTML = `<thead><tr><th></th>${cles.map((e) =>
