@@ -481,8 +481,10 @@ def remise_en_jeu(place, pause_s, adversaires, sens, dimensions, reglages):
     # 6 mètres : surface de but (5,5 m sur 18,3 m), et les adversaires hors de la surface
     au_but = np.abs(np.array([longueur - du_but, place[1] - largeur / 2]))
     if arret and au_but[0] < 5.5 + reglages["marge_m"] and au_but[1] < 9.2 + reglages["marge_m"]:
+        # Ils attendent souvent juste derrière la ligne : même marge pour l'erreur de position
         x = adversaires[:, 0] if sens > 0 else longueur - adversaires[:, 0]
-        dedans = (x < 16.5) & (np.abs(adversaires[:, 1] - largeur / 2) < 20.16)
+        de_l_axe = np.abs(adversaires[:, 1] - largeur / 2)
+        dedans = (x < 16.5 - reglages["marge_m"]) & (de_l_axe < 20.16 - reglages["marge_m"])
         if dedans.sum() <= 1:
             return "six_metres"
     return None
@@ -589,6 +591,58 @@ def buts(liste, trouvees, equipes, positions, sens, dimensions, fps, reglages):
     return resultat
 
 
+def tirs_deduits(liste, genres, trouvees, equipes, positions, sens, dimensions, fps, reglages):
+    """Tirs non vus, déduits du six mètres ou du corner qui les suit.
+
+    Le ballon est rarement vu à la frappe. Mais sur 20 mi-temps annotées, un six mètres suit un tir
+    73 % du temps quand la dernière action de l'attaque est à moins de 30 m du but, un corner 67 %.
+    Ces deux signes couvrent 95 des 229 tirs.
+
+    Parameters
+    ----------
+    liste : list of tuple
+        Voir `possessions`.
+    genres : list of (str or None)
+        Remise en jeu de chaque possession, voir `remises`.
+    trouvees : list of dict
+        Actions déjà trouvées. Une passe ratée qui était un tir en est retirée.
+    equipes, positions, sens, dimensions, fps, reglages
+        Voir `actions`.
+
+    Returns
+    -------
+    list of dict
+        Les actions, avec les tirs déduits (`deduit` vrai).
+    """
+    longueur, largeur = dimensions
+    resultat = list(trouvees)
+    for k, genre in enumerate(genres):
+        if genre not in ("six_metres", "corner"):
+            continue
+        debut, _, joueur = liste[k]
+        attaque = int(equipes[joueur]) if genre == "corner" else 1 - int(equipes[joueur])
+        avant = [n for n in range(k) if liste[n][2] != joueur]
+        siennes = [n for n in avant if equipes[liste[n][2]] == attaque]
+        if not siennes:
+            continue
+        _, fin, tireur = liste[siennes[-1]]
+        limite = fin - reglages["tir_deduit_s"] * fps
+        but = np.array([longueur if sens[attaque] > 0 else 0.0, largeur / 2])
+        depart = positions[fin, tireur]
+        deja = any(a["type"] == "tir" and limite <= a["image"] <= debut for a in resultat)
+        arret = liste[avant[-1]][1]
+        if (
+            deja
+            or arret - fin > reglages["tir_deduit_s"] * fps
+            or not np.linalg.norm(depart - but) < reglages["tir_deduit_m"]
+        ):
+            continue
+        resultat = [a for a in resultat if not (a["type"] == "passe" and a["image"] == fin)]
+        tir = {"type": "tir", "image": fin, "image_fin": fin, "depart": depart, "deduit": True}
+        resultat.append(tir | {"joueur": tireur, "equipe": attaque})
+    return resultat
+
+
 def actions(liste, equipes, positions, ballon_m, vu, sens, dimensions, fps, reglages):
     """Passes, tirs, buts, conduites, récupérations et sorties, dans l'ordre du temps.
 
@@ -616,7 +670,8 @@ def actions(liste, equipes, positions, ballon_m, vu, sens, dimensions, fps, regl
     list of dict
         `type` (passe, tir, but, conduite, recuperation, sortie), `image`, `image_fin`, `joueur`,
         `equipe`, `depart`, `arrivee` ; pour une passe `receveur` (None si le ballon sort),
-        `reussie`, `longueur_m`, `centre`, `remise` et ceux de `valeur_passe`.
+        `reussie`, `longueur_m`, `centre`, `remise` et ceux de `valeur_passe`. `deduit` : tir non
+        vu, voir `tirs_deduits`.
     """
     longueur, largeur = dimensions
     dehors = sorties(ballon_m, vu, dimensions, fps)
@@ -725,6 +780,10 @@ def actions(liste, equipes, positions, ballon_m, vu, sens, dimensions, fps, regl
                 ),
                 **commun,
             }
+        )
+    if reglages.get("tir_deduit_s"):
+        resultat = tirs_deduits(
+            liste, genres, resultat, equipes, positions, sens, dimensions, fps, reglages
         )
     marques = buts(liste, resultat, equipes, positions, sens, dimensions, fps, reglages)
     for image in une_par_arret(dehors, liste, [but["image"] for but in marques]):

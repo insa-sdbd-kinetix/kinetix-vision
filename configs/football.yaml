@@ -146,10 +146,11 @@ ballon:
     # Poids sous donnees/ (jamais dans Git), à copier à la main sur chaque poste.
     dossier: donnees/modeles/ballon_kinetix
     fichier: best.pt
-    # Second détecteur (24/12), entraîné en plus sur TeamTrack et des ballons de toutes les
-    # couleurs : meilleur sur d'autres caméras, un peu moins bon sur SoccerTrack v2. La confiance
-    # est la moyenne des deux avis. Sans cette ligne : un seul détecteur, moins de calcul.
-    second: universel.pt
+    # Second détecteur (24/12), entraîné en plus sur TeamTrack, cinq autres matchs et des ballons
+    # de toutes les couleurs. La confiance est la moyenne des deux avis. Seul, il invente trois
+    # fois plus de ballons (drapeau du juge de touche). Sans cette ligne : un seul détecteur,
+    # moins de calcul.
+    second: universel_v8.pt
     # Seuil bas (17/12 après-midi) : les candidats faibles (ballon en l'air, flou de bougé)
     # comptent peu dans la trajectoire et servent aux ponts entre deux détections.
     conf: 0.01
@@ -254,6 +255,8 @@ actions:
   tir_distance_m: 25.0
   tir_vitesse_ms: 12.0
   tir_ecart_m: 9.0          # écart accepté au poteau, dans l'axe de la frappe
+  tir_deduit_s: 8.0         # dernière action avant un six mètres ou un corner : un tir non vu,
+  tir_deduit_m: 30.0        # si elle est à moins de cette distance du but (0 s = ne rien déduire)
   engagement:               # un but est toujours suivi d'un engagement
     rayon_m: 4.5            # joueur le plus proche du centre
     marge_m: 1.0            # chaque équipe dans son camp, à cette marge près
@@ -263,7 +266,7 @@ actions:
   remises:
     touche_m: 0.7           # passeur debout au moins à cette distance derrière la ligne de touche
     corner_m: 3.0           # passeur à cette distance du coin, côté but adverse
-    marge_m: 2.0            # 6 mètres : passeur dans sa surface de but, à cette marge près
+    marge_m: 2.0            # 6 mètres : passeur dans sa surface de but, adversaires hors de la grande
     pause_s: 5.0            # corner et 6 mètres : personne d'autre n'a eu le ballon depuis
     passe_dehors_m: 8.0     # dernier joueur à cette distance de la touche : passe ratée, pas conduite
     sortie_s: 1.8           # délai médian entre la dernière action et la sortie, 82 annotées

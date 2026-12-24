@@ -143,6 +143,8 @@ def decrire_action(action, t, fps):
         sortie["opponents_bypassed"] = action["elimines"]
         pression = action["pression_m"]
         sortie["nearest_opponent_m"] = None if pression is None else round(pression, 1)
+    if action["type"] == "tir":
+        sortie["inferred"] = action.get("deduit", False)
     if "longueur_m" in action and np.isfinite(action["longueur_m"]):
         sortie["length_m"] = round(action["longueur_m"], 1)
     return sortie

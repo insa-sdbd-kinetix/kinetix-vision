@@ -4,12 +4,13 @@ Scripts d'entraînement et d'export ONNX, exécutés sur un poste avec GPU. Mult
 
 ## Poids à copier à la main
 
-Quatre fichiers, jamais dans Git, à placer sous `donnees/modeles/` sur chaque poste ou VM :
+Cinq fichiers, jamais dans Git, à placer sous `donnees/modeles/` sur chaque poste ou VM :
 
 | Fichier | Rôle | Script |
 |---|---|---|
 | `joueurs_kinetix/best.pt` | Joueurs, arbitres et staff (YOLO11s, 2 classes) | `jeu_joueurs.py` |
 | `ballon_kinetix/best.pt` | Ballon (YOLO11s sur tuiles) | `entrainer_ballon.py` |
+| `ballon_kinetix/universel_v8.pt` | Ballon, second avis, autres caméras | `entrainer_ballon.py` |
 | `apparence/apparence.pt` | Équipes, identités, non-joueurs (ResNet18) | `apparence_joueurs.py` |
 | `numeros/numeros.pt` | Numéros de maillot (petit réseau, 3 Mo) | `numeros_maillots.py` |
 
@@ -19,8 +20,8 @@ matchs annotés, puis `identites.py`, et recopier les coefficients dans `configs
 ## Détecteurs valables sur d'autres caméras (24/12)
 
 Le premier détecteur de ballon ne connaissait que les caméras de SoccerTrack v2, avec un ballon
-blanc. Un **second** détecteur (`donnees/modeles/ballon_kinetix/universel.pt`) apprend en plus
-TeamTrack et des ballons de toutes les couleurs ; `run.py` fait la moyenne des deux avis.
+blanc. Un **second** détecteur (`donnees/modeles/ballon_kinetix/universel_v8.pt`) apprend en plus
+TeamTrack, cinq autres matchs et des ballons de toutes les couleurs ; `run.py` fait la moyenne des deux avis.
 
 ```bash
 # Tuiles de 320 px autour du ballon annoté de TeamTrack

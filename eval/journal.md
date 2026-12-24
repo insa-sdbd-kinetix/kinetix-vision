@@ -1894,6 +1894,51 @@ trouvés : 93 % en 4096 px, 90 % en 2048, 86 % en 2048 très compressé (IDF1 0,
 Ballon, comparé aux 462 images où la vidéo d'origine le voit bien : 99 %, 52 % et 34 %. En 1280 px,
 les lignes ne sont plus reconnues et le programme demande des points. Il faut donc filmer en 4K.
 
+### Second détecteur réentraîné sur cinq matchs de plus
+
+`universel_v8.pt` : YOLO11s, 10 époques, 47 min sur une RTX A4500, 64 158 tuiles (celles d'avant,
+les 5 950 des cinq matchs et des copies en couleur). Idée de départ : un seul détecteur pour toutes
+les caméras. Comparé avec la règle des arrêts de jeu, sur des vidéos hors de son entraînement :
+
+| Détecteurs | Passes F1 C1 / C2 / 117093 / 132877 | Moyenne | C1, C2 au pixel (justes / faux) | TeamTrack juste / faux |
+|---|---:|---:|---:|---:|
+| `best` + `universel` (avant) | 0,796 / 0,752 / 0,687 / 0,809 | 0,761 | 76 / 2, 72 / 4 | 77,0 % / 4,1 % |
+| v8 seul | 0,769 / 0,752 / 0,696 / 0,842 | 0,765 | 75 / 6, 68 / 7 | 80,3 % / 11,6 % |
+| **`best` + v8** | 0,796 / 0,766 / 0,703 / 0,815 | 0,770 | 76 / 3, 72 / 4 | 79,1 % / 3,0 % |
+
+- **v8 seul n'est pas retenu.** Il trouve plus de ballons, mais en invente trois fois plus : drapeau
+  rouge et jaune du juge de touche, chasuble jaune. Il a appris des ballons de toutes les couleurs.
+- **Le duo est retenu** : au moins aussi bon sur les quatre matchs, meilleur sur l'autre caméra, même
+  coût. Le gain est petit (1 point de F1), et il invente plus de ballons à l'arrêt (810 images contre
+  525 sur les quatre matchs, surtout 117093).
+- **Essayé, sans suite** : écarter les faux par la taille attendue du ballon à cet endroit du terrain.
+  Les vrais ballons font 2,1 à 2,7 fois la taille calculée, les drapeaux 1,3 à 2,5 : aucun seuil ne
+  les sépare.
+
+**À savoir pour C1 et C2** : leurs 4 minutes sont hors de l'entraînement du ballon, mais d'autres
+minutes des deux mêmes matchs y sont. Pour un match vraiment inconnu, lire 117093 et 132877.
+
+### Tirs non vus, déduits de la remise en jeu
+
+Le ballon est rarement vu à la frappe : 4 tirs trouvés sur les 13 des neuf clips. Mais ce qui suit
+un tir se voit bien. Sur les 20 mi-temps annotées (229 tirs) :
+
+| Remise en jeu, dernière action de l'attaque à moins de | 25 m du but | 30 m | 40 m |
+|---|---:|---:|---:|
+| Six mètres qui suit un tir | 77 % (57 sur 74) | 73 % (67 sur 92) | 62 % |
+| Corner qui suit un tir | 69 % (27 sur 39) | 67 % (28 sur 42) | 46 % |
+
+`tirs_deduits` ajoute donc un tir à la dernière action de l'attaque avant un six mètres ou un corner,
+à moins de 30 m du but. Dans le résultat, il porte `inferred: true`. Au mieux, la règle couvre 95 des
+229 tirs : les tirs arrêtés ou contrés restent à voir directement.
+
+**Six mètres ratés** : la règle voulait les adversaires hors de la surface, au centimètre. Ils
+attendent juste derrière la ligne, à 15,8 m au lieu de 16,5 avec l'erreur de position. La marge de
+2 m déjà utilisée pour le passeur s'applique maintenant à eux.
+
+Résultat sur les neuf clips : 8 tirs trouvés sur 13 (à 2 s près), 6 faux. Sur 117093, 3 sur 3 au lieu
+de 0. Deux des faux viennent d'une passe forte vers le but ; aucune règle ajoutée pour deux cas.
+
 ### Regarder un résultat
 
 - `eval/rendu_video.py --zoom` : vue agrandie qui suit le ballon. Sur l'image entière ramenée à

@@ -20,6 +20,7 @@ from vision.modules.actions.actions import (
     sorties,
     suites,
     taille_pres_du_ballon,
+    tirs_deduits,
     une_par_arret,
     valeur_passe,
 )
@@ -197,6 +198,8 @@ def test_remise_en_jeu(reglages):
     assert genre(0.5, 67.5, 12.0) is None  # coin de son propre camp
     assert genre(4.0, 30.0, 12.0) == "six_metres"
     assert genre(4.0, 30.0, 12.0, ((10.0, 30.0), (12.0, 34.0))) is None  # adversaires trop près
+    # Deux attaquants juste derrière la ligne de la surface, à l'erreur de position près
+    assert genre(4.0, 30.0, 12.0, ((15.8, 30.0), (15.9, 40.0))) == "six_metres"
 
 
 def test_sortie_deduite_de_la_touche(reglages):
@@ -240,3 +243,22 @@ def test_but_deduit_de_l_engagement(reglages):
     assert [(b["image"], b["joueur"]) for b in trouves] == [(100, None)]
     # Engagement au début de l'extrait : coup d'envoi, pas un but
     assert buts([], [], equipes, positions[940:], sens, TERRAIN, FPS, reglages) == []
+
+
+def test_tir_deduit_du_six_metres(reglages):
+    """L'équipe 0 perd le ballon à 15 m du but, le gardien adverse joue un six mètres."""
+    positions = np.repeat(JOUEURS[None], 600, axis=0)
+    positions[:, 1] = 90.0, 34.0
+    liste = [(80, 100, 1), (500, 520, 3)]
+    genres = [None, "six_metres"]
+    passe = {"type": "passe", "image": 100, "equipe": 0}
+    autour = (EQUIPES, positions, {0: 1, 1: -1}, TERRAIN, FPS, reglages)
+    trouvees = tirs_deduits(liste, genres, [passe], *autour)
+    assert [(a["type"], a["image"], a["joueur"], a["deduit"]) for a in trouvees] == [
+        ("tir", 100, 1, True)
+    ]
+    # Tir déjà vu, ou dernière action loin du but : rien à ajouter
+    tir = {"type": "tir", "image": 100, "equipe": 0}
+    assert tirs_deduits(liste, genres, [tir], *autour) == [tir]
+    positions[:, 1] = 60.0, 34.0
+    assert tirs_deduits(liste, genres, [passe], *autour) == [passe]
