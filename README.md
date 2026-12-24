@@ -34,8 +34,12 @@ Les vidéos, jeux de données et poids de modèles ne vont jamais dans Git.
 ## Analyser une vidéo de football
 
 ```bash
-python run.py ma_video.mp4
+python tester.py ma_video.mp4
 ```
+
+Crée `donnees/tests/ma_video/` avec `video.mp4` (joueurs, équipes, ballon et actions dessinés),
+`rapport.html` (le rapport du match) et `bilan.txt` (six lignes). Pour le résultat seul, sans la
+vidéo dessinée : `python run.py ma_video.mp4`.
 
 Conditions : caméra fixe qui voit tout le terrain. Le reste est automatique :
 

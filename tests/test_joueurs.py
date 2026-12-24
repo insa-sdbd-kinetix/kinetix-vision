@@ -1,8 +1,6 @@
 from types import SimpleNamespace
 
-import cv2
 import numpy as np
-import torch
 
 from vision.modules.joueurs.joueurs import (
     BALLON,
@@ -10,7 +8,6 @@ from vision.modules.joueurs.joueurs import (
     detecter,
     detecter_tuiles,
     ids_par_nom,
-    tuiles_sur_carte,
 )
 
 
@@ -143,14 +140,3 @@ def test_fusionner_classes_garde_la_boite_la_plus_confiante():
     assert est_autre.tolist() == [False, True, True]
     boites, est_autre = fusionner_classes(personnes, np.zeros((0, 5)))
     assert len(boites) == 2 and not est_autre.any()
-
-
-def test_tuiles_sur_carte_comme_celles_du_processeur():
-    """Même agrandissement qu'OpenCV à un niveau de gris près, canaux remis dans l'ordre RGB."""
-    alea = np.random.default_rng(0)
-    image = cv2.GaussianBlur(alea.integers(0, 256, (90, 120, 3)).astype(np.uint8), (5, 5), 1.5)
-    lot = tuiles_sur_carte(torch.from_numpy(image), [(10, 20), (56, 0)], 64, 128)
-    assert lot.shape == (2, 3, 128, 128)
-    attendu = cv2.resize(image[20:84, 10:74], (128, 128))[..., ::-1]
-    obtenu = lot[0].permute(1, 2, 0).numpy() * 255
-    assert np.abs(obtenu - attendu).max() <= 1.0

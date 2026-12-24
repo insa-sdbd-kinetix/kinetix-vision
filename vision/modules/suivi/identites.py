@@ -483,7 +483,8 @@ def rappeler_joueurs(
     - Au milieu du jeu, il n'y a qu'un arbitre, l'arbitre central ; les autres sont des joueurs,
       sauf si le détecteur est sûr à 90 % du contraire (juge de touche entré sur le terrain).
       L'arbitre central est d'abord celui dont le détecteur est sûr ou dont l'équipe la plus
-      ressemblante est complète, puis celui qu'on voit le plus longtemps.
+      ressemblante est complète, puis celui qu'on voit longtemps et qui ressemble le moins à un
+      joueur. Sa piste est souvent coupée : il compte comme présent dès la moitié du temps.
     - L'arbitre central a pu être pris pour un joueur. Si une personne de l'équipe est douteuse
       (étrangeté de plus de `etrangete_sure`), présente en même temps que le candidat et plus
       loin du maillot que lui (0,1 au moins), les deux échangent leur rôle.
@@ -531,7 +532,7 @@ def rappeler_joueurs(
         if not milieu or etrangete <= etrangete_sure:
             return 0, 0, etrangete
         manque = np.median(effectifs[equipe][images[lignes]]) < joueurs_max
-        return 1, manque and refus < 0.9, -len(lignes)
+        return 1, manque and refus < 0.9, -np.sqrt(len(lignes)) * (etrangete - 1)
 
     candidats.sort(key=ordre)
     arbitre_central = np.zeros(images.max() + 1, dtype=bool)
@@ -543,7 +544,7 @@ def rappeler_joueurs(
 
     for etrangete, loin, refus, equipe, milieu, lignes in candidats:
         quand = images[lignes]
-        seul = arbitre_central[quand].mean() <= 0.8
+        seul = arbitre_central[quand].mean() <= 0.5
         complete = np.median(effectifs[equipe][quand]) >= joueurs_max
         if milieu and refus < 0.9 and (complete or seul):
             rivaux = [

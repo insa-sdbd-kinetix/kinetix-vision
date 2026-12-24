@@ -172,6 +172,17 @@ def test_juge_de_touche_entre_sur_le_terrain():
     assert set(roles[d[:, 1] == 15]) == {AUTRE}
 
 
+def test_arbitre_moins_longtemps_vu_que_le_joueur():
+    """Deux candidats, 10 équipiers : l'arbitre est le plus étrange, même suivi moins longtemps."""
+    lignes = sum((piste(k, 0, 100, 6.0 + 5.0 * k, A) for k in range(10)), [])
+    lignes += piste(20, 0, 100, 95.0, C, role=1)
+    lignes += piste(15, 0, 100, 80.0, A, role=AUTRE, autre=0.6)
+    lignes += piste(30, 0, 60, 70.0, 0.9 * A + 0.25 * BLEU, role=AUTRE, autre=0.8)
+    d, _, roles = lancer(lignes)
+    assert set(roles[d[:, 1] == 15]) == {0}
+    assert set(roles[d[:, 1] == 30]) == {AUTRE}
+
+
 def test_arbitre_qui_a_pris_la_place_d_un_joueur():
     """Équipe complète : le douteux au maillot le plus éloigné rend sa place au joueur."""
     lignes = sum((piste(k, 0, 100, 5.0 + 5.0 * k, A) for k in range(10)), [])

@@ -1656,32 +1656,41 @@ sur 100 : de dos, côté caméra. `suivi/numeros.py` lit ces vignettes (réseau 
 | IDF1 sans / avec les numéros | 0,874 / 0,883 | 0,868 / 0,874 |
 
 - Le numéro sert aussi à réunir les morceaux d'un même joueur (`identites.poids_numero`), d'où le
-  gain d'IDF1. Il est petit, et mesuré en rejouant le suivi du 23/12 : à refaire avec le pipeline
-  complet.
+  gain d'IDF1 en rejouant le suivi du 23/12. **Pas confirmé avec le pipeline complet** : 0,889 ->
+  0,891 sur C1, 0,903 -> 0,904 sur C2. Les numéros servent à nommer les joueurs, pas à mieux les
+  suivre.
 - Sur C2, un joueur est annoté 166. Ses 24 vignettes les plus nettes montrent un 27 : compté juste.
 - **Erreurs de l'annotation** trouvées au passage : deux joueurs échangent leur piste sur C1 (77 et
   30) et deux paires sur 132877. Nos mesures les comptent comme nos erreurs.
 - Limites : seuils choisis sur C1 et C2. Un joueur presque toujours de face n'aura pas de numéro. Pas
   de lecture sur Alfheim : sa licence interdit d'identifier les joueurs.
 
-### Temps de calcul : recherche ciblée du ballon, prête mais coupée
+### Temps de calcul : recherche ciblée du ballon
 
-La recherche du ballon prend l'essentiel du temps : 64 min sur 68 pour 4 min de match, sur une carte
-partagée. À ce rythme, un match entier prendrait une journée. Deux changements :
+La recherche du ballon prend l'essentiel du temps. **Fouille ciblée** (`ballon.fouille`) : image
+entière une fois sur `pas`, et entre deux seulement autour des candidats de ces deux images et de
+leur trajet. Mesuré sur les 4 minutes de C1 et de C2 :
 
-- **Fouille ciblée** (`ballon.fouille`) : image entière une fois sur N, et entre deux seulement
-  autour des candidats de ces deux images et de leur trajet.
-
-| Tuiles fouillées, même ballon choisi | N = 3 | N = 5 | N = 8 |
+| `pas` | Tuiles fouillées C1 / C2 | C1 : justes / faux / absents (83) | C2 (77) |
 |---|---:|---:|---:|
-| C1, jeu courant, 80 images | 55 %, 100 % | 44 %, 100 % | 41 %, 100 % |
-| C2, tir et but, 80 images | 48 %, 100 % | 39 %, 100 % | 31 %, 100 % |
+| 1 (tout) | 100 % | 76 / 4 / 3 | 73 / 4 / 0 |
+| **3** | 51 % / 49 % | 76 / 5 / 2 | 73 / 4 / 0 |
+| 5 | 41 % / 39 % | 75 / 6 / 2 | 73 / 4 / 0 |
 
-  160 images et un seul des deux détecteurs : pas assez pour l'activer. Coupé (`pas: 1`) jusqu'à la
-  mesure sur les 4 minutes de C1 et C2. Mettre `pas: 5` pour l'essayer.
-- **Tuiles préparées sur la carte graphique** (`joueurs.tuiles_sur_carte`) : l'image est envoyée une
-  fois, puis découpée et agrandie sur la carte, au lieu de passer tuile par tuile par le processeur.
-  Mêmes boîtes à 0,04 px près sur 8 tuiles réelles. Gain de temps à chronométrer sur gpu1.
+Joueurs et actions identiques, sauf une récupération de C2 avec 5. **3 est retenu.** Sur l'autre
+caméra (TeamTrack), même code, tout fouiller ou 3 : 0,765 / 0,733 de justes sur 0000, 0,567 / 0,569
+sur 1410, 0,716 / 0,713 sur 0300.
+
+| 100 images de C1, gpu1 libre, médiane de 3 | Temps | Énergie |
+|---|---:|---:|
+| Avant | 33,4 s | 2,50 Wh |
+| `pas: 3` | 17,0 s | 1,30 Wh |
+| `pas: 5` | 14,2 s | 1,09 Wh |
+
+- Soit environ 17 min pour 4 min de match au lieu de 33, et 3 h 10 par mi-temps au lieu de 6 h 20.
+  Les 68 min notées plus haut dans la journée venaient d'une carte partagée.
+- **Tuiles préparées sur la carte graphique** : aucun gain mesurable dans le pipeline complet
+  (34,4 s contre 33,4 s). Retiré.
 
 ### Tenir la durée d'un match
 
@@ -1698,3 +1707,60 @@ Test : C1 répété bout à bout, étape des identités seule (`identites.identi
   groupe. Les comparaisons se font par blocs, pour la mémoire.
 - Mêmes groupes qu'avant sur C1 (357 morceaux) et C2 (493 morceaux), avec et sans numéros.
 - Répéter un extrait ne remplace pas un vrai match : une mi-temps complète reste à passer.
+
+## 24/12, après-midi — SCRUM-203 : ne pas dépendre d'un seul match
+
+### Arbitre et joueur échangés
+
+Sur un match TeamTrack de 2020, l'arbitre central prenait parfois la place d'un joueur pendant tout
+l'extrait. Deux causes, dans `identites.rappeler_joueurs` :
+
+- l'arbitre était choisi parmi les candidats par le temps à l'image seul : un joueur mal vu mais
+  présent partout l'emportait. Maintenant, on pèse aussi l'étrangeté (maillot loin des deux équipes,
+  avis du détecteur), et le temps compte moins (sa racine) ;
+- sa piste est souvent coupée : il compte comme présent dès la moitié du temps, au lieu de 80 %.
+
+Corrige 0540, 0690, 0810 et 0660. Aucun changement sur les 4 matchs SoccerTrack v2 ni sur les autres
+extraits. Reste 0300 : l'arbitre et un joueur y échangent leur piste.
+
+### Extraits jamais vus
+
+8 extraits de 30 s, absents de l'entraînement et des réglages (vérité TeamTrack). Le dernier réglage
+de l'arbitre a été fait après avoir vu 0660 : sa ligne n'est donc plus neutre.
+
+| Extrait | Rappel | Précision | IDF1 | Changements | Ballon juste / faux |
+|---|---:|---:|---:|---:|---:|
+| 2020, 0510 | 0,952 | 0,967 | 0,958 | 1 | 77 % / 8 % |
+| 2020, 0660 (avant / après) | 0,953 / 0,999 | 0,956 / 0,998 | 0,955 / 0,999 | 0 | 100 % / 0 % |
+| 2020, 0780 | 0,984 | 0,991 | 0,988 | 4 | 62 % / 18 % |
+| 2020, 0840 | 0,983 | 1,000 | 0,991 | 0 | 99 % / 1 % |
+| 2022, 0930 | 0,942 | 1,000 | 0,934 | 12 | 69 % / 5 % |
+| 2022, 1050 | 0,991 | 1,000 | 0,995 | 0 | 95 % / 3 % |
+| 2022, 1290 | 0,990 | 1,000 | 0,995 | 0 | 98 % / 2 % |
+| 2022, 1560 | 0,979 | 0,999 | 0,959 | 4 | 89 % / 8 % |
+
+Les joueurs tiennent sur ces extraits. Le ballon varie de 62 à 100 % : c'est le point faible.
+
+### Ballon trop peu sûr : seuil gardé
+
+Le masquage (`ballon.incertain`) cachait à tort un vrai ballon sur 1500. Seuils de 0 à 20 % comparés
+sur 13 vidéos : 84,2 % de justes et 9,6 % de faux sans masquage, 83,5 / 7,8 à 15 %, 82,4 / 7,0 à
+20 %. Chaque seuil échange un faux contre un vrai : pas de raison de changer.
+
+### Lecteur de numéros refait avec le script du dépôt
+
+Les poids du matin venaient d'essais. `numeros_maillots.py entrainer` fait maintenant 6 fois plus de
+pas. Choix fait sur 117093, tenu à l'écart ; C1 et C2 mesurés une fois :
+
+| Poids | C1 : vignettes nettes, justes | C2 | Joueurs nommés C1 / C2 | Temps avec un numéro |
+|---|---:|---:|---:|---:|
+| Matin | 5,9 %, 83,9 % | 6,9 %, 83,3 % | 10 / 8 | 44 % / 35 % |
+| **Script du dépôt** | 4,6 %, 93,5 % | 8,0 %, 82,6 % | 10 / 10 | 44 % / 45 % |
+
+20 joueurs nommés, 19 confirmés par l'annotation. Le 20e est le joueur annoté 166, dont le maillot
+montre 27.
+
+### Une calibration refusée
+
+117092 (match de nuit, collage de deux caméras avec bords noirs) : lignes mal reconnues (accord de
+0,11), `run.py` s'arrête et demande des points. Voulu : pas de résultat plutôt qu'un résultat faux.

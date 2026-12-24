@@ -9,6 +9,7 @@ from entrainement.etiquettes_ballon import (
     placer_tuile,
     taille_ballon_px,
 )
+from entrainement.etiquettes_resultat import ballons_du_resultat, pire_faux
 from entrainement.mesurer_ballon import resumer
 
 
@@ -94,3 +95,24 @@ def test_chaines_sures_garde_les_trajectoires_longues_et_confiantes():
     trajectoire.update({n: (boite(0.2), False) for n in range(40, 50)})  # peu confiante
     sures = chaines_sures(trajectoire, longueur_min=8, conf_moyenne_min=0.5)
     assert sorted(sures) == [10, 11, 12, 13, 14, 16, 17, 18, 19]
+
+
+def test_pire_faux_ignore_le_vrai_ballon():
+    ballon = np.array([100.0, 100.0, 10.0, 10.0, 0.6])
+    proche, faible = [104.0, 100.0, 10.0, 10.0, 0.9], [900.0, 100.0, 10.0, 10.0, 0.05]
+    faux = [600.0, 100.0, 10.0, 10.0, 0.4]
+    assert pire_faux(np.array([proche, faible]), ballon, 0.15, 320) is None
+    np.testing.assert_allclose(pire_faux(np.array([proche, faible, faux]), ballon, 0.15, 320), faux)
+
+
+def test_ballons_du_resultat():
+    ballon = {"type": "ball", "video_bbox_px": [1, 2, 3, 4], "confidence": 0.5}
+    images = [
+        {"frame_index": 7, "objects": [ballon | {"state": "detected"}, {"type": "player"}]},
+        {"frame_index": 8, "objects": [ballon | {"state": "interpolated", "confidence": None}]},
+        {"frame_index": 9, "objects": []},
+    ]
+    trouves = ballons_du_resultat({"frames": images})
+    assert list(trouves) == [7, 8]
+    assert trouves[7][0].tolist() == [1, 2, 3, 4, 0.5] and not trouves[7][1]
+    assert trouves[8][1]

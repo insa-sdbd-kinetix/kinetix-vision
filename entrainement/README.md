@@ -26,6 +26,8 @@ TeamTrack et des ballons de toutes les couleurs ; `run.py` fait la moyenne des d
 # Tuiles de 320 px autour du ballon annoté de TeamTrack
 python entrainement/preparer_teamtrack.py --help
 python entrainement/tuiles_ballon_teamtrack.py --help
+# Tuiles tirées d'un résultat du pipeline, pour apprendre sur d'autres matchs
+python entrainement/etiquettes_resultat.py --help
 # Copies avec un ballon orange, jaune, rose... et un autre éclairage
 python entrainement/varier_ballon.py <train.txt> --sortie <dossier>
 python entrainement/entrainer_ballon.py <data.yaml> --modele <poids de départ> --epochs 8

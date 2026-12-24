@@ -334,7 +334,7 @@ def entrainer(sortie, polices, matchs, n_dessins=48000, largeur=16):
         return dessins[a], numeros[a].astype(int)
 
     appareil = "cuda" if torch.cuda.is_available() else "cpu"
-    base = apprendre(Lecteur(largeur).to(appareil), tirer_dessins, 1300, 3e-3)
+    base = apprendre(Lecteur(largeur).to(appareil), tirer_dessins, 7800, 3e-3)
     proba, bonne = juger(base, np.arange(len(vrais)))
     for _ in range(2):
         lisibles, illisibles = (proba > 0.05) & bonne, proba < 0.012
@@ -348,7 +348,7 @@ def entrainer(sortie, polices, matchs, n_dessins=48000, largeur=16):
             jugement[0][autres], jugement[1][autres] = juger(modele, autres)
         proba, bonne = jugement
     tirer = tirage(np.flatnonzero((proba > 0.02) & bonne), np.flatnonzero(proba < 0.011))
-    modele = apprendre(base, tirer, 3500, 2e-3)
+    modele = apprendre(base, tirer, 21000, 2e-3)
     Path(sortie).parent.mkdir(parents=True, exist_ok=True)
     poids = {cle: valeur.cpu() for cle, valeur in modele.state_dict().items()}
     torch.save({"largeur": largeur, "poids": poids}, sortie)
