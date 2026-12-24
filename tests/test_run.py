@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from run import charger_cache, filtre_joueur_ballon, lire_reglages, sauver_cache
+from run import charger_cache, chercher_ballons, filtre_joueur_ballon, lire_reglages, sauver_cache
 
 
 def test_reglages_lus_comme_en_yaml():
@@ -157,3 +157,29 @@ def test_camera_mal_trouvee_refusee(tmp_path, monkeypatch, trouvee):
         with pytest.raises(ValueError, match="mal reconnues"):
             run.trouver_camera(cfg, "essai.mp4", None)
     assert (tmp_path / "camera.json").exists() == bool(trouvee and trouvee["accord"] > 0.35)
+
+
+def test_chercher_ballons_fouille_partout_une_image_sur_pas():
+    image = np.zeros((50, 80, 3), np.uint8)
+    candidat = np.array([[10.0, 10.0, 4.0, 4.0, 0.9]])
+    appels = []
+
+    def fouiller(im, voisins, zone):
+        appels.append(zone is None)
+        return candidat
+
+    lecteur = ((n, image, image, image) for n in range(8))
+    rendues = list(chercher_ballons(lecteur, fouiller, {"pas": 3, "rayon_px": 5}))
+    assert [n for n, *_ in rendues] == list(range(8))
+    # Images 0, 3, 6 et la dernière en entier ; les autres une fois leurs voisines connues
+    assert appels == [True, True, False, False, True, False, False, True]
+    # Cache incomplet : les images sortent quand même dans l'ordre
+    lecteur = ((n, image, image, image) for n in range(6))
+    rendues = list(chercher_ballons(lecteur, fouiller, {"pas": 3, "rayon_px": 5}, {2}))
+    assert [n for n, *_ in rendues] == list(range(6))
+    lecteur = ((n, image, image, image) for n in range(3))
+    assert [b is None for *_, b in chercher_ballons(lecteur, fouiller, {"pas": 1}, {1})] == [
+        False,
+        True,
+        False,
+    ]

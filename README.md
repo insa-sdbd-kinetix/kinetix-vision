@@ -75,9 +75,12 @@ python analyser.py resultat.json --rapport rapport.html --csv
 |---|---|
 | `metadata` | celles du résultat, plus `duration_s`, `ball_seen` (part des images où le ballon est assez sûr) et `possession_known` (part des images où l'on sait quelle équipe l'a) |
 | `teams.home`, `teams.away` | sens d'attaque, possession, passes (nombre, réussite, longueur, progression, adversaires éliminés, pression), tirs, récupérations, distance, sprints, ballon par tiers de terrain, forme du bloc avec et sans ballon, gardien, réseau de passes |
-| `players` | par joueur suivi au moins 10 s : distance, distance par minute, distance au-dessus de 20 km/h, sprints, vitesse de pointe, position moyenne, ballons joués, passes, récupérations, tirs, `heatmap_s` (secondes par case de 5 m) |
-| `events` | `pass`, `carry`, `recovery`, `shot`, `ball_out`, avec image, joueur, équipe, départ et arrivée en mètres |
+| `players` | par joueur suivi au moins 10 s : numéro de maillot (`shirt_number`, vide s'il n'a pas été assez lu), distance, distance par minute, distance au-dessus de 20 km/h, sprints, vitesse de pointe, position moyenne, ballons joués, passes, récupérations, tirs, `heatmap_s` (secondes par case de 5 m) |
+| `events` | `pass`, `carry`, `recovery`, `shot`, `goal` (déduit de l'engagement qui suit), `ball_out`, avec image, joueur, équipe, départ et arrivée en mètres ; `set_piece` d'une passe : `throw_in`, `corner`, `goal_kick` ou vide |
 | `possession`, `on_ball` | morceaux de temps où une équipe, puis un joueur, a le ballon |
+
+Dans le rapport et sur la vidéo, un joueur porte son numéro de maillot s'il a été lu, sinon son
+identifiant de suivi entre parenthèses.
 
 `home` et `away` sont les deux équipes du résultat : le programme ne sait pas laquelle reçoit. Un
 extrait doit tenir dans une seule mi-temps, car le sens d'attaque est supposé fixe.

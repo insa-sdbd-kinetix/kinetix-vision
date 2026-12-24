@@ -8,10 +8,13 @@ from vision.modules.actions.actions import (
     PERSONNE,
     actions,
     ballon_sur,
+    buts,
     cassures,
     distances_ballon,
+    engagements,
     equipe_en_possession,
     possessions,
+    remise_en_jeu,
     sans_impossibles,
     sens_attaque,
     sorties,
@@ -170,3 +173,62 @@ def test_valeur_d_une_passe():
     assert valeur == {"elimines": 2, "progressive": True, "pression_m": 2.0}
     retour = valeur_passe(depart, arrivee, adversaires, -1, TERRAIN)
     assert (retour["elimines"], retour["progressive"]) == (0, False)
+
+
+def test_remise_en_jeu(reglages):
+    """La place du passeur suffit ; l'équipe attaque vers la droite."""
+
+    def genre(x, y, pause_s, adversaires=((60.0, 30.0), (70.0, 34.0))):
+        place, autres = np.array([x, y]), np.array(adversaires)
+        return remise_en_jeu(place, pause_s, autres, 1, TERRAIN, reglages["remises"])
+
+    assert genre(50.0, -1.2, 1.0) == "touche"
+    assert genre(50.0, 0.3, 9.0) is None  # joueur qui longe la ligne
+    assert genre(104.5, 67.5, 12.0) == "corner"
+    assert genre(104.5, 67.5, 1.0) is None  # ballon joué près du coin
+    assert genre(0.5, 67.5, 12.0) is None  # coin de son propre camp
+    assert genre(4.0, 30.0, 12.0) == "six_metres"
+    assert genre(4.0, 30.0, 12.0, ((10.0, 30.0), (12.0, 34.0))) is None  # adversaires trop près
+
+
+def test_sortie_deduite_de_la_touche(reglages):
+    """Le ballon n'est jamais vu dehors, mais la touche dit qu'il y était."""
+    n = 400
+    positions = np.repeat(JOUEURS[None], n, axis=0)
+    positions[:, 2] = 60.0, -1.0  # il fait la touche
+    ballon_m = np.full((n, 2), 30.0)
+    liste = [(0, 50, 1), (250, 300, 2), (330, 399, 3)]
+    sens = sens_attaque(positions, EQUIPES, TERRAIN[0])
+    vu = np.zeros(n, dtype=bool)
+    trouvees = actions(liste, EQUIPES, positions, ballon_m, vu, sens, TERRAIN, FPS, reglages)
+    sortie = [a for a in trouvees if a["type"] == "sortie"]
+    assert [a["image"] for a in sortie] == [95]
+    assert sortie[0]["depart"].tolist() == [60.0, -1.0]
+    passes = [a for a in trouvees if a["type"] == "passe"]
+    assert [(a["remise"], a["receveur"], a["reussie"]) for a in passes] == [
+        (None, None, False),  # passe de 37 m sortie en touche
+        ("touche", 3, True),
+    ]
+
+
+def test_but_deduit_de_l_engagement(reglages):
+    """Tir à l'image 100, puis tout le monde dans son camp et l'équipe 1 au centre à 1000."""
+    equipes = np.repeat([0, 1], 8)
+    jeu = np.column_stack([np.r_[np.full(8, 80.0), np.full(8, 90.0)], np.linspace(5, 60, 16)])
+    place = np.column_stack([np.r_[np.full(8, 40.0), np.full(8, 65.0)], np.linspace(5, 60, 16)])
+    place[8] = 53.0, 34.0
+    positions = np.repeat(jeu[None], 1200, axis=0)
+    positions[950:1001] = place
+    sens = {0: 1, 1: -1}
+    assert engagements(positions, equipes, sens, TERRAIN, FPS, reglages["engagement"]) == [
+        (1000, 1)
+    ]
+    tir = {"type": "tir", "image": 100, "equipe": 0, "joueur": 3, "depart": jeu[3]}
+    liste = [(80, 100, 3), (950, 1000, 8)]
+    trouves = buts(liste, [tir], equipes, positions, sens, TERRAIN, FPS, reglages)
+    assert [(b["image"], b["equipe"], b["joueur"]) for b in trouves] == [(100, 0, 3)]
+    # Tir non vu : le but est là quand même, sans buteur
+    trouves = buts(liste, [], equipes, positions, sens, TERRAIN, FPS, reglages)
+    assert [(b["image"], b["joueur"]) for b in trouves] == [(100, None)]
+    # Engagement au début de l'extrait : coup d'envoi, pas un but
+    assert buts([], [], equipes, positions[940:], sens, TERRAIN, FPS, reglages) == []

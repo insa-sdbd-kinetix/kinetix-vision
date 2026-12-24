@@ -35,7 +35,14 @@ ECHELLE = 12  # pixels par mètre sur le terrain 2D
 MARGE = 40  # pixels autour du terrain
 TRAINE = 25  # longueur de la traîne sur le terrain, en images (1 s)
 NOMS_EQUIPES = {"home": "Equipe A", "away": "Equipe B"}  # police d'OpenCV sans accents
-NOMS_ACTIONS = {"pass": "passe", "shot": "TIR", "recovery": "recuperation", "ball_out": "sortie"}
+NOMS_ACTIONS = {
+    "pass": "passe",
+    "shot": "TIR",
+    "goal": "BUT",
+    "recovery": "recuperation",
+    "ball_out": "sortie",
+}
+NOMS_REMISES = {"throw_in": "touche", "corner": "corner", "goal_kick": "6 metres"}
 
 
 def couleur_objet(objet):
@@ -127,7 +134,14 @@ def dessiner_actions(terrain, analyse, numero, fps):
             cv2.arrowedLine(terrain, depart, arrivee, couleur, epaisseur, cv2.LINE_AA, 0, 0.05)
 
 
-def dessiner_bilan(bas, analyse, numero, fps):
+def nom_court(identifiant, maillots):
+    """Numéro de maillot s'il a été lu, sinon identifiant du suivi entre parenthèses."""
+    if identifiant in maillots:
+        return str(maillots[identifiant]["number"])
+    return f"({identifiant.split('_')[-1]})"
+
+
+def dessiner_bilan(bas, analyse, numero, fps, maillots):
     """Possession et passes depuis le début (à gauche), dernières actions (à droite)."""
     images = {"home": 0, "away": 0}
     for morceau in analyse["possession"]:
@@ -147,12 +161,14 @@ def dessiner_bilan(bas, analyse, numero, fps):
     notees = [e for e in passees if e["type"] in NOMS_ACTIONS][-12:]
     for rang, action in enumerate(reversed(notees)):
         secondes = action["frame_index"] / fps
-        texte = f"{int(secondes // 60)}:{int(secondes % 60):02d} {NOMS_ACTIONS[action['type']]}"
+        nom = NOMS_REMISES.get(action.get("set_piece")) or NOMS_ACTIONS[action["type"]]
+        texte = f"{int(secondes // 60)}:{int(secondes % 60):02d} {nom}"
         if action["type"] == "pass":
-            texte += f" {action['player'].split('_')[-1]} > {action['receiver'].split('_')[-1]}"
+            texte += f" {nom_court(action['player'], maillots)} > "
+            texte += nom_court(action["receiver"], maillots) if action["receiver"] else "dehors"
             texte += "" if action["completed"] else " (ratee)"
         elif action["player"]:
-            texte += f" {action['player'].split('_')[-1]}"
+            texte += f" {nom_court(action['player'], maillots)}"
         couleur = COULEURS_EQUIPES[action["team"]]
         ecrire_texte(bas, texte, (bas.shape[1] - 270, 60 + 28 * rang), 0.5, couleur)
 
@@ -190,6 +206,7 @@ def main():
         for numero in range(possession["start_frame"], possession["end_frame"] + 1):
             porteurs[numero] = possession["player"]
 
+    maillots = resultat.get("shirt_numbers", {})
     frames = resultat["frames"][: args.fin]
     debut = frames[0]["frame_index"]
     fin = frames[-1]["frame_index"] + 1
@@ -241,7 +258,7 @@ def main():
             if porte:
                 pieds = (int(x + w / 2), int(y + h))
                 cv2.ellipse(haut, pieds, (int(w), int(w / 2)), 0, 0, 360, BLANC, 2, cv2.LINE_AA)
-            numero_piste = objet["id"].split("_")[-1]
+            numero_piste = nom_court(objet["id"], maillots)
             if not est_ballon:
                 cv2.putText(
                     haut,
@@ -291,7 +308,7 @@ def main():
 
         if analyse:
             dessiner_actions(terrain, analyse, numero, metadata["fps"])
-            dessiner_bilan(bas, analyse, numero, metadata["fps"])
+            dessiner_bilan(bas, analyse, numero, metadata["fps"], maillots)
         x0 = (LARGEUR_VIDEO - terrain.shape[1]) // 2
         bas[: terrain.shape[0], x0 : x0 + terrain.shape[1]] = terrain
         legende = f"{metadata['video_id']}  image {numero}  t={numero / metadata['fps']:.1f}s  "

@@ -175,6 +175,7 @@ def avec_ballon(joueur, liste, actions, equipes, fps):
         "balls_recovered": recuperes,
         "balls_lost": perdus,
         "carry_distance_m": round(sum(a["longueur_m"] for a in conduites), 1),
+        "goals": sum(a["type"] == "but" and a["joueur"] == joueur for a in actions),
         "shots": sum(a["type"] == "tir" and a["joueur"] == joueur for a in actions),
     }
 

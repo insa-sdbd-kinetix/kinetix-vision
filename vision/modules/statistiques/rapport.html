@@ -123,9 +123,10 @@ const nombre = (v, d = 0) => v == null ? "–" : v.toLocaleString("fr-FR",
   { minimumFractionDigits: d, maximumFractionDigits: d });
 const pourcent = (v) => v == null ? "–" : nombre(v * 100) + " %";
 const couleur = (equipe) => `var(--${equipe})`;
-const numero = (id) => id.split("_").pop();
 const minutes = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 const joueurs = Object.fromEntries(A.players.map((j) => [j.id, j]));
+// Numéro de maillot s'il a été lu, sinon identifiant du suivi entre parenthèses
+const numero = (id) => joueurs[id]?.shirt_number ?? `(${id.split("_").pop()})`;
 
 function terrain(contenu, etiquette) {
   const s = 16.5, b = 5.5, m = W / 2;
@@ -204,7 +205,8 @@ function equipes() {
     ["Passes vers l'avant (un quart du chemin vers le but)", (t) => t.progressive_passes],
     ["Adversaires éliminés par les passes", (t) => t.opponents_bypassed],
     ["Passes sous pression (adversaire à moins de 3 m)", (t) => t.passes_under_pressure],
-    ["Centres", (t) => t.crosses], ["Tirs", (t) => t.shots],
+    ["Centres", (t) => t.crosses], ["Buts", (t) => t.goals], ["Tirs", (t) => t.shots],
+    ["Touches, corners, 6 mètres", (t) => Object.values(t.set_pieces).join(" / ")],
     ["Ballons récupérés", (t) => t.balls_recovered],
     ["Distance parcourue", (t) => nombre(t.distance_m / 1000, 1) + " km"],
     ["Sprints", (t) => t.sprints],
@@ -236,7 +238,7 @@ const COLONNES = [
 let tri = { cle: "distance_m", sens: -1 }, choisi = null;
 
 function tableJoueurs() {
-  const valeur = (j) => tri.cle === "id" ? Number(numero(j.id)) : j[tri.cle] ?? -1;
+  const valeur = (j) => tri.cle === "id" ? Number(j.shirt_number ?? 100 + Number(j.id.split("_").pop())) : j[tri.cle] ?? -1;
   const liste = [...A.players].sort((a, b) => (valeur(a) - valeur(b)) * tri.sens);
   const table = $("joueurs");
   table.tHead.innerHTML = `<tr>${COLONNES.map(([nom, cle]) => `<th ${tri.cle === cle ?
@@ -260,7 +262,7 @@ function montrer(id) {
       "var(--texte)" : couleur(j.team)}" stroke="var(--terrain)" stroke-width=".4"/>`;
     if (e.type === "shot") return `<g data-bulle="Tir à ${minutes(e.timestamp_s)}">${rond}</g>`;
     const [u, v] = e.end_position_m || [x, y];
-    return `<g data-bulle="${minutes(e.timestamp_s)} : passe de ${nombre(e.length_m)} m vers ${numero(e.receiver)}, ${e.completed ? "réussie" : "ratée"}">
+    return `<g data-bulle="${minutes(e.timestamp_s)} : passe de ${nombre(e.length_m)} m vers ${e.receiver ? numero(e.receiver) : "la touche"}, ${e.completed ? "réussie" : "ratée"}">
       <line x1="${x}" y1="${y}" x2="${u}" y2="${v}" stroke="transparent" stroke-width="2.5"/>
       <line x1="${x}" y1="${y}" x2="${u}" y2="${v}" stroke="${couleur(j.team)}" stroke-width=".45"
         ${e.completed ? "" : 'stroke-dasharray="1.6 1.2"'}/>${rond}</g>`;

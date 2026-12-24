@@ -44,10 +44,12 @@ MODELE_RAPPORT = Path(__file__).parent / "vision/modules/statistiques/rapport.ht
 TYPES = {
     "passe": "pass",
     "tir": "shot",
+    "but": "goal",
     "conduite": "carry",
     "recuperation": "recovery",
     "sortie": "ball_out",
 }
+REMISES = {"touche": "throw_in", "corner": "corner", "six_metres": "goal_kick"}
 
 
 def tableaux(resultat):
@@ -127,13 +129,15 @@ def decrire_action(action, t, fps):
         "timestamp_s": round(image / fps, 2),
         "end_frame_index": int(t["images"][action["image_fin"]]),
         "team": EQUIPES[action["equipe"]] if "equipe" in action else None,
-        "player": t["ids"][action["joueur"]] if "joueur" in action else None,
+        "player": None if action.get("joueur") is None else t["ids"][action["joueur"]],
         "position_m": point(action["depart"]),
         "end_position_m": point(action.get("arrivee")),
     }
     if action["type"] == "passe":
-        sortie["receiver"] = t["ids"][action["receveur"]]
+        receveur = action["receveur"]
+        sortie["receiver"] = None if receveur is None else t["ids"][receveur]
         sortie["completed"] = action["reussie"]
+        sortie["set_piece"] = REMISES.get(action["remise"])
         sortie["cross"] = action["centre"]
         sortie["progressive"] = action["progressive"]
         sortie["opponents_bypassed"] = action["elimines"]
@@ -186,6 +190,7 @@ def analyser(resultat, cfg):
     au_ballon = equipe_en_possession(jeu["possessions"], t["equipes"], len(t["images"]), fps)
     parts = part_possession(au_ballon)
 
+    maillots = resultat.get("shirt_numbers", {})
     presence = np.isfinite(t["positions"][..., 0]).sum(axis=0) / fps
     joueurs = []
     for j, nom in enumerate(t["ids"]):
@@ -195,7 +200,14 @@ def analyser(resultat, cfg):
         ballon = avec_ballon(j, jeu["possessions"], jeu["actions"], t["equipes"], fps)
         carte = carte_presence(lissees[:, j], dimensions, fps)
         joueurs.append(
-            {"id": nom, "team": EQUIPES[t["equipes"][j]], **bilan, **ballon, "heatmap_s": carte}
+            {
+                "id": nom,
+                "team": EQUIPES[t["equipes"][j]],
+                "shirt_number": maillots.get(nom, {}).get("number"),
+                **bilan,
+                **ballon,
+                "heatmap_s": carte,
+            }
         )
 
     equipes = {}
@@ -213,6 +225,11 @@ def analyser(resultat, cfg):
             "attacks_towards": "right" if sens > 0 else "left",
             "possession": parts[equipe],
             **resumer_passes(passes),
+            "set_pieces": {
+                nom_anglais: sum(a["remise"] == genre for a in passes)
+                for genre, nom_anglais in REMISES.items()
+            },
+            "goals": sum(a["type"] == "but" for a in siennes),
             "shots": sum(a["type"] == "tir" for a in siennes),
             "balls_recovered": sum(a["type"] == "recuperation" for a in siennes),
             "distance_m": round(sum(f["distance_m"] for f in joueurs if f["team"] == nom), 1),

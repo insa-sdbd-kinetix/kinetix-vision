@@ -769,3 +769,47 @@ def empiler_temps(avant, image, apres):
         return im if im.ndim == 2 else cv2.cvtColor(im, cv2.COLOR_BGR2GRAY)
 
     return np.dstack([gris(avant), gris(image), gris(apres)])
+
+
+def zone_a_fouiller(avant, apres, forme, conf=0.05, rayon_px=60, saut_px=400, nombre=6):
+    """Où chercher le ballon entre deux images fouillées en entier.
+
+    Autour des meilleurs candidats des deux images, et sur le trajet de l'un à l'autre : un tir
+    peut faire 200 px en 0,2 s, et n'être près d'aucun des deux bouts.
+
+    Parameters
+    ----------
+    avant, apres : np.ndarray
+        Candidats (n, 5) des deux images voisines fouillées : x, y, largeur, hauteur, confiance.
+    forme : tuple of int
+        (hauteur, largeur) de l'image.
+    conf : float, optional
+        Candidats plus faibles ignorés.
+    rayon_px : float, optional
+        Marge autour d'un candidat ou d'un trajet.
+    saut_px : float, optional
+        Deux candidats plus éloignés ne peuvent pas être le même ballon.
+    nombre : int, optional
+        Candidats gardés dans chaque image, les plus sûrs.
+
+    Returns
+    -------
+    np.ndarray or None
+        Masque (h, w), pour `detecter_tuiles`. None si une des images n'a pas de candidat : il
+        faut alors chercher partout.
+    """
+    centres = []
+    for candidats in (avant, apres):
+        sur = candidats[candidats[:, 4] >= conf]
+        sur = sur[np.argsort(-sur[:, 4])[:nombre]]
+        if len(sur) == 0:
+            return None
+        centres.append(sur[:, :2] + sur[:, 2:4] / 2)
+    masque = np.zeros(forme, dtype=bool)
+    trajets = [(p, p) for p in np.concatenate(centres)]
+    trajets += [(a, b) for a in centres[0] for b in centres[1] if np.hypot(*(a - b)) < saut_px]
+    for a, b in trajets:
+        x0, y0 = np.maximum(np.minimum(a, b) - rayon_px, 0).astype(int)
+        x1, y1 = (np.maximum(a, b) + rayon_px).astype(int) + 1
+        masque[y0:y1, x0:x1] = True
+    return masque

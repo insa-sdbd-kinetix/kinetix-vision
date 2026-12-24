@@ -9,6 +9,7 @@ from vision.modules.ballon.ballon import (
     retirer_immobiles,
     sur_un_joueur,
     trajectoire_ballon,
+    zone_a_fouiller,
 )
 
 
@@ -293,3 +294,16 @@ def test_ballon_incertain_masque():
     assert set(range(118)) <= set(gardes)
     assert not set(range(124, 166)) & set(gardes)
     assert set(range(172, 200)) <= set(gardes)
+
+
+def test_zone_a_fouiller_couvre_les_candidats_et_le_trajet():
+    avant = np.array([[95, 95, 10, 10, 0.8], [500, 500, 10, 10, 0.01]])
+    apres = np.array([[295, 95, 10, 10, 0.6]])
+    zone = zone_a_fouiller(avant, apres, (600, 1000), rayon_px=20)
+    assert zone[100, 100] and zone[100, 300]
+    assert zone[100, 200]  # tir : le ballon est entre les deux
+    assert not zone[505, 505]  # candidat trop faible
+    assert not zone[200, 200]
+    # Trop loin pour être le même ballon : pas de trajet
+    assert not zone_a_fouiller(avant, apres, (600, 1000), rayon_px=20, saut_px=100)[100, 200]
+    assert zone_a_fouiller(avant, np.zeros((0, 5)), (600, 1000)) is None

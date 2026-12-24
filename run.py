@@ -32,6 +32,7 @@ from vision.modules.ballon.ballon import (
     empiler_temps,
     fusionner_candidats,
     sur_un_joueur,
+    zone_a_fouiller,
 )
 from vision.modules.equipes.equipes import (
     ARBITRE,
@@ -50,6 +51,13 @@ from vision.modules.joueurs.joueurs import (
 )
 from vision.modules.suivi.apparence import charger_modele, decouper, decrire, recouvrements
 from vision.modules.suivi.identites import combler_trous, identifier
+from vision.modules.suivi.numeros import (
+    attribuer_numeros,
+    charger_lecteur,
+    compter_nettes,
+    decouper_dos,
+    lire,
+)
 from vision.modules.suivi.suivi import creer_tracker, suivre
 from vision.modules.terrain.camera import (
     ajuster_camera,
@@ -278,6 +286,9 @@ def adapter_reglages(cfg, hauteur_joueur, largeur_image, fps):
     ajuster(ponts, ["rayon_px"], echelle)
     ajuster(immobiles, ["rayon_px"], echelle)
     ajuster(ballon.get("decor"), ["rayon_px"], echelle)
+    ajuster(ballon["fouille"], ["rayon_px", "saut_px"], echelle)
+    if ballon["fouille"]["pas"] > 1:
+        ajuster(ballon["fouille"], ["pas"], cadence, entier=True)
     ajuster(ballon.get("dehors"), ["rayon_px"], echelle)
     ajuster(ballon.get("dehors"), ["fenetre"], cadence, entier=True)
     ajuster(ballon.get("decor"), ["fenetre", "fenetre_loin", "pas"], cadence, entier=True)
@@ -519,6 +530,8 @@ def chemin_cache(args, cfg):
                     nom += "-" + Path(cfg["ballon"][methode_ballon(cfg)][cle]).stem
         # Le seuil change les candidats gardés : un cache à 0.05 ne sert pas pour 0.01
         nom += f"-c{cfg['ballon'][methode_ballon(cfg)]['conf']:g}"
+        if cfg["ballon"]["fouille"]["pas"] > 1:
+            nom += f"-p{cfg['ballon']['fouille']['pas']}"
     # Vue redressée et zone de recherche du ballon dépendent de la caméra trouvée
     if cfg.get("calibration", {}).get("signature"):
         nom += f"_cam{cfg['calibration']['signature']}"
@@ -722,6 +735,49 @@ def lire_images(video, debut, fin, ecart=0, carte=None):
         tampon.pop(numero - ecart, None)
 
 
+def chercher_ballons(lecteur, fouiller, reglages, connus=()):
+    """Candidats ballon de chaque image, sans fouiller partout à chaque fois.
+
+    Une image sur `pas` est fouillée en entier ; entre deux, on ne regarde que là où ces deux
+    images ont vu un candidat (`ballon.zone_a_fouiller`).
+
+    Parameters
+    ----------
+    lecteur : iterator
+        Sortie de `lire_images`.
+    fouiller : callable
+        `fouiller(image, voisins, zone)` rend les candidats (n, 5) ; `zone` None = partout.
+    reglages : dict
+        `ballon.fouille` de la config : `pas` (1 = tout fouiller à chaque image), et les réglages
+        de `zone_a_fouiller`.
+    connus : container of int, optional
+        Images déjà en cache : pas de recherche, candidats None.
+
+    Yields
+    ------
+    numero : int
+    image : np.ndarray
+    candidats : np.ndarray or None
+    """
+    limites = {cle: valeur for cle, valeur in reglages.items() if cle != "pas"}
+    attente, avant, derniere = [], None, None
+    suivante = next(lecteur, None)
+    while suivante is not None:
+        (numero, image, *voisins), suivante = suivante, next(lecteur, None)
+        if numero in connus and not attente:  # sinon elle sortirait avant celles qui attendent
+            yield numero, image, None
+            continue
+        entiere = avant is None or suivante is None or numero - derniere >= reglages["pas"]
+        if not entiere:
+            attente.append((numero, image, voisins))
+            continue
+        apres = fouiller(image, voisins, None)
+        for n, im, v in attente:
+            yield n, im, fouiller(im, v, zone_a_fouiller(avant, apres, im.shape[:2], **limites))
+        yield numero, image, apres
+        attente, avant, derniere = [], apres, numero
+
+
 def masque_terrain(table, cfg, marge_m):
     """Pixels de l'image qui tombent sur le terrain, à `marge_m` mètres près.
 
@@ -887,6 +943,44 @@ def vignettes_joueurs(image, boites, recouvrement_max):
     return lignes, [decouper(image, boite) for boite in boites[lignes]]
 
 
+def numeros_maillots(lectures, rangs, images, ids, roles, fps, cfg):
+    """Numéro de maillot de chaque joueur, d'après toutes ses vignettes.
+
+    Parameters
+    ----------
+    lectures : np.ndarray
+        Tableau (v, 99) de `numeros.lire`.
+    rangs, images, ids, roles : np.ndarray
+        Vignette, image, identifiant et rôle (n,) de chaque détection.
+    fps : float
+        Images par seconde.
+    cfg : dict
+        Configuration du sport (section `identites`).
+
+    Returns
+    -------
+    dict
+        {identifiant: {"number": int, "confidence": float}}, joueurs assez lus seulement.
+    """
+    joueurs = (ids >= 0) & (roles != ARBITRE)
+    if not joueurs.any():
+        return {}
+    noms, rang = np.unique(ids[joueurs], return_inverse=True)
+    reglages, n = cfg["identites"]["numeros"], len(noms)
+    votes = compter_nettes(lectures, rangs[joueurs], rang, n)
+    equipes = np.array([np.bincount(roles[joueurs][rang == k]).argmax() for k in range(n)])
+    debuts, fins = np.full(n, images.max()), np.zeros(n)
+    np.minimum.at(debuts, rang, images[joueurs])
+    np.maximum.at(fins, rang, images[joueurs])
+    lus, accords = attribuer_numeros(
+        votes, equipes, debuts, fins, reglages["minimum"], reglages["accord"], commun_max=fps
+    )
+    return {
+        int(noms[k]): {"number": int(lus[k]), "confidence": round(float(accords[k]), 3)}
+        for k in np.flatnonzero(lus)
+    }
+
+
 def une_passe(
     args,
     cfg,
@@ -897,6 +991,7 @@ def une_passe(
     detecteur_ballon=None,
     modele_apparence=None,
     carte=None,
+    lecteur_numeros=None,
 ):
     """Fait passer toute la vidéo dans le pipeline, une fois.
 
@@ -928,6 +1023,8 @@ def une_passe(
         Modèle de `apparence.charger_modele`. None = pistes de ByteTrack telles quelles.
     carte : np.ndarray or None, optional
         Vue redressée, voir `charger_vue`. `table` et `cache` sont alors ceux de la vue.
+    lecteur_numeros : torch.nn.Module or None, optional
+        Modèle de `numeros.charger_lecteur`. None = numéros de maillot non lus.
 
     Returns
     -------
@@ -936,7 +1033,7 @@ def une_passe(
     temps : dict
         Temps total de chaque étape, en secondes.
     infos_equipes : dict
-        Taille des groupes, réglages, pistes d'arbitres.
+        Taille des groupes, réglages, pistes d'arbitres, numéros de maillot.
     captures : dict
         {numéro d'image: image BGR}.
     """
@@ -948,7 +1045,7 @@ def une_passe(
     zone = charger_zone_ballon(cfg, table)
     # Apparence : une image sur quelques-unes suffit. `rangs` = ligne de chaque détection dans
     # `apparences`, -1 si elle n'a pas de vignette.
-    apparences, autre, rangs, n_vignettes = [], [], [], 0
+    apparences, autre, rangs, lectures, n_vignettes = [], [], [], [], 0
     reglages_apparence = cfg["identites"]["apparence"]
     classes = classes_du_modele(modele.names)
 
@@ -959,14 +1056,27 @@ def une_passe(
     if detecteur_ballon is not None:
         # Tuiles ballon sautées si elles ne touchent ni le terrain ni l'air au-dessus
         masque = zone
+
+    def fouiller(image, voisins, ou):
+        t = time.perf_counter()
+        utile = masque if ou is None or masque is None else masque & ou
+        candidats = detecter_ballons(*detecteur_ballon, image, cfg, voisins=voisins, masque=utile)
+        temps["detection"] += time.perf_counter() - t
+        return candidats
+
+    if detecteur_ballon is None:
+        images_lues = ((numero, image, None) for numero, image, *_ in lecteur)
+    else:
+        images_lues = chercher_ballons(lecteur, fouiller, cfg["ballon"]["fouille"], cache or ())
     while True:
-        t0 = time.perf_counter()
-        suivant = next(lecteur, None)
+        t0, deja = time.perf_counter(), temps["detection"]
+        suivant = next(images_lues, None)
         if suivant is None:
             break
-        numero, image, avant, apres = suivant
+        numero, image, ballons = suivant
 
         t1 = time.perf_counter()
+        t0 += temps["detection"] - deja  # la recherche du ballon n'est pas de la lecture
         if cache is not None and numero in cache:
             detections = cache[numero]
         elif args.tuiles:
@@ -983,10 +1093,8 @@ def une_passe(
             detections = detecter(
                 modele, image, args.imgsz, cfg["detection"]["conf"], classes=classes
             )
-        if detecteur_ballon is not None and not (cache is not None and numero in cache):
-            detections["ballons"] = detecter_ballons(
-                *detecteur_ballon, image, cfg, voisins=(avant, apres), masque=masque
-            )
+        if ballons is not None:
+            detections["ballons"] = ballons
         if cache is not None:
             cache[numero] = detections
 
@@ -1030,6 +1138,9 @@ def une_passe(
             # Non-joueur si l'apparence ou la classe du détecteur le dit
             doute = 1 - reglages_apparence["confiance_classe"] * est_autre[lignes]
             autre.append(1 - (1 - proba) * doute)
+            if lecteur_numeros is not None:
+                dos = [decouper_dos(image, boite) for boite in personnes[lignes, :4]]
+                lectures.append(lire(lecteur_numeros, dos))
         rangs.append(rangs_image)
         temps["suivi"] += time.perf_counter() - t5
 
@@ -1132,7 +1243,15 @@ def une_passe(
         if args.sauver_suivi:
             np.savez_compressed(args.sauver_suivi, **entrees)
         nouveaux_ids, roles = identifier(
-            **entrees, reglages=cfg["identites"], dimensions=dimensions
+            **entrees,
+            reglages=cfg["identites"],
+            dimensions=dimensions,
+            lectures=np.concatenate(lectures) if lectures else None,
+        )
+    maillots = {}
+    if lectures:
+        maillots = numeros_maillots(
+            np.concatenate(lectures), rangs[indices], numeros, nouveaux_ids, roles, fps, cfg
         )
     debut = 0
     for im in images:
@@ -1160,6 +1279,7 @@ def une_passe(
         "reglages": dict(reglages_equipes),
         "classes_detecteur": classes,
         "pistes_arbitres": sorted(pistes_arbitres),
+        "maillots": maillots,
     }
     return images, temps, infos_equipes, captures
 
@@ -1201,7 +1321,7 @@ def nom_equipe(role):
     return None
 
 
-def construire_resultat(args, cfg, table, images, fps, resolution, carte=None):
+def construire_resultat(args, cfg, table, images, fps, resolution, carte=None, maillots=None):
     """Construit le JSON de sortie au format de l'équipe.
 
     Parameters
@@ -1220,11 +1340,14 @@ def construire_resultat(args, cfg, table, images, fps, resolution, carte=None):
         (largeur, hauteur) de la vidéo.
     carte : np.ndarray or None, optional
         Vue redressée où sont les boîtes, voir `charger_vue`.
+    maillots : dict or None, optional
+        Numéros de maillot, voir `numeros_maillots`.
 
     Returns
     -------
     dict
-        Résultat au format de sortie de l'équipe (metadata, calibration, frames).
+        Résultat au format de sortie de l'équipe (metadata, calibration, frames), plus
+        `shirt_numbers` : numéro de maillot des joueurs assez lus.
     """
     avec_ballon = [im for im in images if im["ballon"] is not None]
     if avec_ballon:
@@ -1291,6 +1414,7 @@ def construire_resultat(args, cfg, table, images, fps, resolution, carte=None):
             },
         },
         "calibration": decrire_calibration(cfg),
+        "shirt_numbers": {f"player_{piste}": lu for piste, lu in (maillots or {}).items()},
         "frames": frames,
     }
 
@@ -1564,6 +1688,12 @@ def main():
         modele_apparence = charger_modele(poids_apparence)
     else:
         print(f"ATTENTION : {poids_apparence} absent, pistes de ByteTrack telles quelles")
+    lecteur_numeros = None
+    poids_numeros = Path(cfg["identites"]["numeros"]["modele"])
+    if modele_apparence is not None and poids_numeros.exists():
+        lecteur_numeros = charger_lecteur(poids_numeros)
+    else:
+        print(f"numéros de maillot non lus ({poids_numeros} absent ou identités coupées)")
     temps_chargement = time.perf_counter() - t0
 
     # Cache des détections : YOLO ne tourne qu'une fois par extrait, les essais de suivi
@@ -1600,6 +1730,7 @@ def main():
             detecteur_ballon,
             modele_apparence,
             carte,
+            lecteur_numeros,
         )
         totaux.append(time.perf_counter() - t0)
         if energie is not None:
@@ -1611,7 +1742,9 @@ def main():
     if cache is not None and not detections_en_cache:
         sauver_cache(cache, chemin_cache(args, cfg))
 
-    resultat = construire_resultat(args, cfg, table, images, fps, resolution, carte)
+    resultat = construire_resultat(
+        args, cfg, table, images, fps, resolution, carte, infos_equipes["maillots"]
+    )
     lisser_positions(resultat, cfg["trajectoires"]["lissage_s"])
     ecrire_json(resultat, sortie)
     # Statistiques et actions : 2 s pour 4 minutes, sans relire la vidéo

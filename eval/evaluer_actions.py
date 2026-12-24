@@ -256,8 +256,10 @@ def evaluer(resultat, verite, cfg, tolerance_s=1.0):
     mesures["recuperations_precision"] = round(justes / max(len(siennes), 1), 3)
     mesures["recuperations_rappel"] = round(justes / max(len(vraies_recup), 1), 3)
 
-    for type_, etiquettes in (("tir", ("SHOT", "GOAL")), ("sortie", ("OUT",))):
-        siens = [a["image"] for a in jeu["actions"] if a["type"] == type_]
+    comptes = [("tir", ("SHOT", "GOAL")), ("but", ("GOAL",))]
+    comptes += [("sortie", ("OUT",)), ("touche", ("THROW IN",))]
+    for type_, etiquettes in comptes:
+        siens = [a["image"] for a in jeu["actions"] if type_ in (a["type"], a.get("remise"))]
         vrais = [e["image"] for e in dans_extrait if e["label"] in etiquettes]
         justes = len(apparier(siens, vrais, 2 * tolerance_s * fps))
         mesures[f"{type_}s"] = f"{justes} justes, {len(siens)} trouvés, {len(vrais)} vrais"

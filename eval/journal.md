@@ -1590,3 +1590,81 @@ pipeline complet, comme les autres mesures finales, et sur les autres caméras.
   `--csv` : tables joueurs et actions pour tableur.
 - `eval/rendu_video.py --analyse` : porteur du ballon entouré, passes en flèches, possession cumulée
   et fil des actions à côté du terrain.
+
+### Remises en jeu : touches, corners, 6 mètres
+
+Près des lignes, le ballon est projeté à 1 m près : on ne sait pas s'il est sorti. La place du passeur
+le dit mieux. Sur les deux mi-temps annotées, 67 % des touches partent à moins de 50 cm de la ligne,
+contre 0,8 % des passes. Trois règles, sans modèle (`actions.remise_en_jeu`) :
+
+- **touche** : passeur debout plus de 70 cm derrière la ligne pendant la seconde d'avant ;
+- **corner** : passeur à moins de 3 m du coin adverse, 5 s après le dernier porteur ;
+- **6 mètres** : passeur dans sa surface de but, 5 s après le dernier porteur, un adversaire au plus
+  dans la surface.
+
+La sortie du ballon est déduite de la remise. Si le dernier joueur était à 8 m ou plus du lieu de la
+touche, c'était une passe ratée (24 fois sur 28 dans les annotations), sinon une conduite.
+
+| Mesure | C1 avant | C1 après | C2 avant | C2 après |
+|---|---:|---:|---:|---:|
+| Sorties justes / trouvées / vraies | 2 / 2 / 6 | 4 / 4 / 6 | 1 / 3 / 4 | 2 / 4 / 4 |
+| Touches justes / trouvées / vraies | - | 3 / 3 / 3 | - | 1 / 1 / 4 |
+| 6 mètres justes / trouvés / vrais | - | 1 / 1 / 1 | - | - |
+| Passes, F1 | 0,78 | 0,77 | 0,75 | 0,76 |
+| Bon résultat de la passe | 0,71 | 0,74 | 0,88 | 0,88 |
+| Bon joueur | 0,78 | 0,81 | 0,81 | 0,81 |
+
+- Les trois touches manquées de C2 n'ont pas de ballon vu : il est dans les mains du joueur.
+- Le seul corner de C1 est manqué, pour la même raison. La règle n'est vérifiée que sur les positions
+  vraies : 2 corners reconnus, aucun faux.
+- 6 mètres, sur les positions vraies : 10 reconnus, 4 confondus avec un gardien qui garde le ballon,
+  4 non annotés comme sorties. À lire avec prudence.
+
+### Buts : déduits de l'engagement
+
+Un but est toujours suivi d'un engagement, et l'engagement se voit sans le ballon : chaque équipe est
+dans son camp et un joueur est à moins de 4,5 m du centre (`actions.engagements`). Sur les positions
+vraies des deux mi-temps complètes (90 min), les deux buts sont suivis d'une telle image et rien
+d'autre n'y ressemble, à part les deux coups d'envoi. Le but est daté par le dernier tir de l'équipe
+qui n'engage pas. Avec le pipeline, sur C2 : but trouvé à 124,3 s, annoté à 124,2 s, bon tir.
+C1 n'a pas de but et aucun n'est annoncé.
+
+### Numéros de maillot
+
+Le module d'apparence supposait les numéros illisibles en plan large. Ils se lisent sur 7 vignettes
+sur 100 : de dos, côté caméra. `suivi/numeros.py` lit ces vignettes (réseau de 0,8 M de paramètres,
+3 Mo) et cumule celles d'un même joueur.
+
+- **Étiquettes** : le jeu de données ne donne pas le numéro des boîtes. Il est retrouvé en reliant les
+  pistes en pixels aux positions en mètres, dont les numéros sont connus (écart de 1,4 à 2,4 m, contre
+  7 à 20 m pour le deuxième choix). 5 matchs d'entraînement, 34 261 vignettes. C1 et C2 n'y sont pas.
+- **Premier essai raté** : avec 22 maillots par match, le réseau reconnaît le joueur au lieu de lire
+  (35 % de justes sur l'entraînement, 6 à 8 % ailleurs). Corrigé par des dossards dessinés de 1 à 99,
+  et par un tri croisé : une vraie vignette ne sert que si un réseau entraîné sur d'autres matchs sait
+  la lire. Les autres apprennent au réseau à répondre « je ne sais pas ».
+- **Décision** : 8 vignettes nettes au moins, d'accord à la moitié. Sinon le numéro n'est pas donné.
+
+| Sur 4 minutes, matchs jamais vus | C1 | C2 |
+|---|---:|---:|
+| Vignettes lues avec plus de 90 % de confiance | 4,1 % | 5,3 % |
+| Justes parmi elles | 88 % | 91 % |
+| Joueurs nommés / identités de joueur | 10 / 26 | 8 / 26 |
+| Numéros faux | 0 | 0 |
+| Part du temps de jeu avec un numéro | 43 % | 36 % |
+| IDF1 sans / avec les numéros | 0,874 / 0,883 | 0,868 / 0,874 |
+
+- Le numéro sert aussi à réunir les morceaux d'un même joueur (`identites.poids_numero`), d'où le
+  gain d'IDF1. Il est petit, et mesuré en rejouant le suivi du 23/12 : à refaire avec le pipeline
+  complet.
+- Sur C2, un joueur est annoté 166. Ses 24 vignettes les plus nettes montrent un 27 : compté juste.
+- **Erreurs de l'annotation** trouvées au passage : deux joueurs échangent leur piste sur C1 (77 et
+  30) et deux paires sur 132877. Nos mesures les comptent comme nos erreurs.
+- Limites : seuils choisis sur C1 et C2. Un joueur presque toujours de face n'aura pas de numéro. Pas
+  de lecture sur Alfheim : sa licence interdit d'identifier les joueurs.
+
+### Recherche ciblée du ballon, prête mais coupée
+
+La recherche du ballon prend l'essentiel du temps. `ballon.fouille.pas` fouille l'image entière une
+fois sur N, et entre deux seulement autour des candidats et de leur trajet. Sur 80 images de C1, le
+ballon choisi est le même sur toutes les images avec N = 3, 5 ou 8, pour 49, 37 et 34 % des tuiles.
+80 images ne suffisent pas : coupé (`pas: 1`) jusqu'à la mesure sur 4 minutes.

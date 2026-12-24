@@ -1,8 +1,8 @@
 """Apparence des joueurs : un vecteur par vignette, proche pour deux vues du même joueur.
 
 ResNet18 ImageNet affiné sur les joueurs de 6 matchs SoccerTrack v2, à partir des boîtes MOT
-(`entrainement/apparence_joueurs.py`). À cette taille (~30 x 70 px) on ne lit pas les numéros :
-le modèle s'appuie sur la silhouette, la peau, les cheveux, les chaussures, les chaussettes.
+(`entrainement/apparence_joueurs.py`). Il s'appuie sur la silhouette, la peau, les cheveux, les
+chaussures, les chaussettes. Le numéro, rarement lisible, est lu à part (`numeros`).
 """
 
 import cv2

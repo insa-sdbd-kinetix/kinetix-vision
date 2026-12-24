@@ -9,6 +9,9 @@ Pas de modèle entraîné : des règles sur les boîtes des joueurs et du ballon
 4. `possessions` : suites d'images d'un même porteur, sans les contacts trop brefs.
 5. `actions` : une possession qui passe à un coéquipier est une passe réussie ; à un adversaire,
    une passe ratée et une récupération ; vers le but, un tir.
+6. `remise_en_jeu` : touche, corner ou 6 mètres, d'après la place du passeur. La sortie du ballon,
+   souvent mal vue près des lignes, s'en déduit.
+7. `buts` : un but est toujours suivi d'un engagement, que la place des 22 joueurs suffit à voir.
 
 Mesures contre les actions annotées de SoccerTrack v2 : `eval/evaluer_actions.py`.
 """
@@ -411,8 +414,153 @@ def valeur_passe(depart, arrivee, adversaires, sens, dimensions):
     }
 
 
+def remise_en_jeu(place, pause_s, adversaires, sens, dimensions, reglages):
+    """La passe remet-elle le ballon en jeu ? D'après les règles du football, pas d'après le ballon.
+
+    Seul un joueur qui fait une touche tient le ballon derrière la ligne. Sur 1 089 passes et 43
+    touches annotées, 0,8 % des premières et 67 % des secondes partent à moins de 50 cm de la ligne.
+
+    Parameters
+    ----------
+    place : np.ndarray
+        Position (2,) du passeur juste avant la passe.
+    pause_s : float
+        Temps depuis que quelqu'un d'autre avait le ballon.
+    adversaires : np.ndarray
+        Positions (k, 2) des adversaires à cet instant.
+    sens : int
+        Voir `sens_attaque`.
+    dimensions : tuple of float
+        (longueur, largeur) du terrain.
+    reglages : dict
+        `remises` dans la section `actions` de la config.
+
+    Returns
+    -------
+    str or None
+        "touche", "corner", "six_metres" ou None.
+    """
+    longueur, largeur = dimensions
+    du_but = longueur - place[0] if sens > 0 else place[0]  # but adverse
+    de_la_ligne = min(place[1], largeur - place[1])
+    arret = pause_s >= reglages["pause_s"]
+    if arret and max(abs(du_but), abs(de_la_ligne)) < reglages["corner_m"]:
+        return "corner"
+    if de_la_ligne < -reglages["touche_m"]:
+        return "touche"
+    # 6 mètres : surface de but (5,5 m sur 18,3 m), et les adversaires hors de la surface
+    au_but = np.abs(np.array([longueur - du_but, place[1] - largeur / 2]))
+    if arret and au_but[0] < 5.5 + reglages["marge_m"] and au_but[1] < 9.2 + reglages["marge_m"]:
+        x = adversaires[:, 0] if sens > 0 else longueur - adversaires[:, 0]
+        dedans = (x < 16.5) & (np.abs(adversaires[:, 1] - largeur / 2) < 20.16)
+        if dedans.sum() <= 1:
+            return "six_metres"
+    return None
+
+
+def remises(liste, equipes, positions, sens, dimensions, fps, reglages):
+    """Remise en jeu de chaque possession, et image où le ballon était sorti juste avant.
+
+    Returns
+    -------
+    genres : list of (str or None)
+        Voir `remise_en_jeu`.
+    sorties : list of (int or None)
+        Fin de la dernière possession d'un autre joueur, None sans remise en jeu.
+    """
+    genres, sorties_avant = [], []
+    for k, (_, fin, joueur) in enumerate(liste):
+        avant = [f for _, f, j in liste[:k] if j != joueur]
+        pause = (fin - avant[-1]) / fps if avant else np.inf
+        place = np.nanmedian(positions[max(0, round(fin - fps)) : fin + 1, joueur], axis=0)
+        adversaires = positions[fin, equipes != equipes[joueur]]
+        genre = remise_en_jeu(
+            place, pause, adversaires, sens[equipes[joueur]], dimensions, reglages["remises"]
+        )
+        genres.append(genre)
+        sorties_avant.append(avant[-1] if genre and avant else None)
+    return genres, sorties_avant
+
+
+def engagements(positions, equipes, sens, dimensions, fps, reglages):
+    """Coups d'envoi : chaque équipe est dans son camp, et un joueur est au centre.
+
+    Sur deux mi-temps annotées (90 min), les deux buts sont suivis d'une telle image, et rien
+    d'autre n'y ressemble.
+
+    Parameters
+    ----------
+    positions, equipes, sens, dimensions, fps
+        Voir `actions`.
+    reglages : dict
+        `engagement` dans la section `actions` de la config.
+
+    Returns
+    -------
+    list of tuple
+        (image, équipe qui engage), dernière image de chaque mise en place.
+    """
+    milieu = np.array(dimensions) / 2
+    direction = np.array([sens[equipe] for equipe in equipes])
+    vus = np.isfinite(positions[..., 0])
+    chez_adversaire = (positions[..., 0] - milieu[0]) * direction > reglages["marge_m"]
+    au_centre = np.where(vus, np.linalg.norm(positions - milieu, axis=2), np.inf)
+    en_place = (
+        (vus.sum(axis=1) >= reglages["joueurs_min"])
+        & (chez_adversaire.sum(axis=1) <= reglages["tolerance"])
+        & (au_centre.min(axis=1) < reglages["rayon_m"])
+    )
+    resultat = []
+    for image in np.flatnonzero(en_place):
+        coup = int(image), int(equipes[au_centre[image].argmin()])
+        if resultat and image - resultat[-1][0] < reglages["retour_s"] * fps:
+            resultat[-1] = coup
+        else:
+            resultat.append(coup)
+    return resultat
+
+
+def buts(liste, trouvees, equipes, positions, sens, dimensions, fps, reglages):
+    """Buts, déduits des engagements : l'équipe qui engage vient de l'encaisser.
+
+    Parameters
+    ----------
+    liste : list of tuple
+        Voir `possessions`.
+    trouvees : list of dict
+        Actions déjà trouvées : le dernier tir de l'équipe qui marque date le but.
+    equipes, positions, sens, dimensions, fps, reglages
+        Voir `actions`.
+
+    Returns
+    -------
+    list of dict
+        Actions `but`. `joueur` est None si aucun tir n'a été vu.
+    """
+    limites = reglages["engagement"]
+    resultat = []
+    for image, encaisse in engagements(positions, equipes, sens, dimensions, fps, limites):
+        fin = image - limites["retour_s"] * fps
+        if fin <= 0:  # début de mi-temps
+            continue
+        marque = 1 - encaisse
+        tirs = [
+            a
+            for a in trouvees
+            if a["type"] == "tir" and a["equipe"] == marque and fin - 60 * fps < a["image"] < fin
+        ]
+        if tirs:
+            quand, joueur, depart = tirs[-1]["image"], tirs[-1]["joueur"], tirs[-1]["depart"]
+        else:
+            avant = [f for debut, f, _ in liste if debut < fin]
+            quand, joueur, depart = min(avant[-1] if avant else fin, fin), None, None
+        but = {"type": "but", "image": int(quand), "image_fin": image, "equipe": marque}
+        resultat.append(but | {"joueur": joueur, "depart": depart})
+    return resultat
+
+
 def actions(liste, equipes, positions, ballon_m, vu, sens, dimensions, fps, reglages):
-    """Passes, tirs, conduites, récupérations et sorties, dans l'ordre du temps.
+    """Passes, tirs, buts, conduites, récupérations et sorties, dans l'ordre du temps.
 
     Parameters
     ----------
@@ -436,12 +584,21 @@ def actions(liste, equipes, positions, ballon_m, vu, sens, dimensions, fps, regl
     Returns
     -------
     list of dict
-        `type` (passe, tir, conduite, recuperation, sortie), `image`, `image_fin`, `joueur`,
-        `equipe`, `depart`, `arrivee` ; pour une passe `receveur`, `reussie`, `longueur_m`, `centre`
-        et ceux de `valeur_passe`.
+        `type` (passe, tir, but, conduite, recuperation, sortie), `image`, `image_fin`, `joueur`,
+        `equipe`, `depart`, `arrivee` ; pour une passe `receveur` (None si le ballon sort),
+        `reussie`, `longueur_m`, `centre`, `remise` et ceux de `valeur_passe`.
     """
     longueur, largeur = dimensions
     dehors = sorties(ballon_m, vu, dimensions, fps)
+    genres, avant_remise = remises(liste, equipes, positions, sens, dimensions, fps, reglages)
+    # Sortie déduite de la remise en jeu, si le ballon n'a pas été vu dehors entre-temps
+    lieux = {}
+    for (debut, _, joueur), genre, image in zip(liste, genres, avant_remise, strict=True):
+        if image is not None and not any(image - 3 * fps <= t <= debut for t in dehors):
+            sortie = min(debut, image + round(reglages["remises"]["sortie_s"] * fps))
+            dehors.append(sortie)
+            if genre != "six_metres":  # la touche et le corner se jouent là où le ballon est sorti
+                lieux[sortie] = positions[debut, joueur]
     resultat = []
 
     def place(image, joueur):
@@ -474,10 +631,34 @@ def actions(liste, equipes, positions, ballon_m, vu, sens, dimensions, fps, regl
         if k + 1 == len(liste):
             continue
         debut_suivant, _, receveur = liste[k + 1]
-        sorti = any(fin <= t < debut_suivant for t in dehors)
-        if debut_suivant - fin > reglages["passe_max_s"] * fps or receveur == joueur or sorti:
-            continue
         arrivee = place(debut_suivant, receveur)
+        sorties_ici = [t for t in dehors if fin <= t < debut_suivant]
+        if sorties_ici:
+            # Sorti loin du joueur : une passe ratée, 24 fois sur 28. Tout près : une conduite.
+            if genres[k + 1] == "touche" and receveur != joueur:
+                distance = float(np.linalg.norm(arrivee - depart))
+                if distance >= reglages["remises"]["passe_dehors_m"]:
+                    adversaires = positions[fin, equipes != equipe]
+                    valeur = valeur_passe(depart, arrivee, adversaires, sens[equipe], dimensions)
+                    resultat.append(
+                        {
+                            "type": "passe",
+                            "image": fin,
+                            "image_fin": sorties_ici[0],
+                            "depart": depart,
+                            "arrivee": arrivee,
+                            "receveur": None,
+                            "reussie": False,
+                            "longueur_m": distance,
+                            "centre": False,
+                            "remise": genres[k],
+                            **valeur,
+                            **commun,
+                        }
+                    )
+            continue
+        if debut_suivant - fin > reglages["passe_max_s"] * fps or receveur == joueur:
+            continue
         if equipes[receveur] != equipe:
             resultat.append(
                 {
@@ -507,6 +688,7 @@ def actions(liste, equipes, positions, ballon_m, vu, sens, dimensions, fps, regl
                 "reussie": bool(equipes[receveur] == equipe),
                 "longueur_m": distance,
                 "centre": bool(aile and surface),
+                "remise": genres[k],
                 **valeur_passe(
                     depart, arrivee, positions[fin, equipes != equipe], sens[equipe], dimensions
                 ),
@@ -514,8 +696,8 @@ def actions(liste, equipes, positions, ballon_m, vu, sens, dimensions, fps, regl
             }
         )
     for image in dehors:
-        resultat.append(
-            {"type": "sortie", "image": image, "image_fin": image, "depart": ballon_m[image]}
-        )
+        depart = lieux.get(image, ballon_m[image])
+        resultat.append({"type": "sortie", "image": image, "image_fin": image, "depart": depart})
+    resultat += buts(liste, resultat, equipes, positions, sens, dimensions, fps, reglages)
     resultat.sort(key=lambda action: action["image"])
     return resultat

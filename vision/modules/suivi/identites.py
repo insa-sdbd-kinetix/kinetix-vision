@@ -17,6 +17,8 @@ Idée de départ : GTA-Link (Sun et al., 2024, https://github.com/sjc042/gta-lin
 
 import numpy as np
 
+from vision.modules.suivi.numeros import cumuler, meme_numero, probabilites
+
 AUTRE = 2  # non-joueur, même valeur que equipes.ARBITRE
 FENETRE_S = 0.5  # durée utilisée pour la vitesse au bout d'un morceau
 
@@ -364,8 +366,12 @@ def comparer(m, fps):
     return indices, possible
 
 
-def regrouper(m, fps, reglages):
+def regrouper(m, fps, reglages, lus=None):
     """Réunit les morceaux d'un même joueur, du plus sûr au moins sûr.
+
+    `lus` : numéros lus sur chaque morceau, voir `numeros.cumuler`. Contrairement à la position,
+    un numéro reste vrai tout le match : il s'additionne dans le groupe et ne perd pas de poids
+    avec le temps. None = pas de lecteur.
 
     Returns
     -------
@@ -386,15 +392,25 @@ def regrouper(m, fps, reglages):
     poids = poids * np.exp(-np.clip(trou, 0, None) / fps / reglages["memoire_s"])
     somme = poids * preuve
     groupe, actif = np.arange(len(debut)), np.ones(len(debut), dtype=bool)
+    maillots = np.zeros_like(somme)
+    if lus is not None:
+        lus = lus.copy()
+        p = probabilites(lus)
+        maillots = reglages["poids_numero"] * meme_numero(p, p)
     while True:
         permis = ~interdit & actif[:, None] & actif[None] & (poids > 0)
-        score = np.where(permis, somme / np.maximum(poids, 1e-9), -np.inf)
+        score = np.where(permis, somme / np.maximum(poids, 1e-9) + maillots, -np.inf)
         a, b = np.unravel_index(score.argmax(), score.shape)
         if score[a, b] < reglages["preuve_min"]:
             return groupe
         for tableau in (somme, poids):
             tableau[a] += tableau[b]
             tableau[:, a] = tableau[a]
+        if lus is not None:
+            lus[a] += lus[b]
+            p[a] = probabilites(lus[a])
+            maillots[a] = reglages["poids_numero"] * meme_numero(p[a : a + 1], p)[0]
+            maillots[:, a] = maillots[a]
         interdit[a] |= interdit[b]
         interdit[:, a] = interdit[a]
         interdit[a, a] = True
@@ -690,6 +706,7 @@ def identifier(
     fps,
     reglages,
     dimensions=(105.0, 68.0),
+    lectures=None,
 ):
     """Rôle et identifiant de chaque détection, revus sur tout l'extrait.
 
@@ -711,6 +728,8 @@ def identifier(
         Section `identites` de la config.
     dimensions : tuple of float, optional
         (longueur, largeur) du terrain, en mètres.
+    lectures : np.ndarray or None, optional
+        Numéros de maillot lus sur chaque vignette (v, 99), voir `numeros.lire`.
 
     Returns
     -------
@@ -736,7 +755,11 @@ def identifier(
     )
     bruts = pistes + len(ids)  # non-joueurs : leur piste, numérotée après tous les groupes
     if len(j):
-        groupes = regrouper(resume, fps, reglages)
+        lus = None
+        if lectures is not None:
+            n_morceaux = len(resume["debut"])
+            lus = cumuler(lectures, rangs[j], morceaux, n_morceaux, reglages["redite_numero"])
+        groupes = regrouper(resume, fps, reglages, lus)
         bruts[j] = attribuer(images[j], pistes[j], morceaux, groupes, resume["debut"])
         arbitre_present = np.zeros(images.max() + 1, dtype=bool)
         arbitre_present[images[(etats == AUTRE) & dans_le_jeu(positions, dimensions)]] = True

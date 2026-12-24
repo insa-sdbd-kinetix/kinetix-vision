@@ -66,6 +66,12 @@ identites:            # qui est qui sur tout l'extrait (vision/modules/suivi/ide
     pas: 5                  # une image sur 5
     recouvrement_max: 0.3   # joueurs plus cachés que ça : pas de vignette
     confiance_classe: 0.5   # poids de la classe « autre » du détecteur
+  numeros:            # numéros de maillot, entrainement/numeros_maillots.py
+    modele: donnees/modeles/numeros/numeros.pt   # sans ce fichier : numéros non lus
+    minimum: 8        # vignettes nettes qui portent le numéro, sinon il n'est pas donné
+    accord: 0.5       # part de ces vignettes parmi toutes les nettes du joueur
+  redite_numero: 0.3  # poids d'une vignette : elles se répètent toutes les 0,2 s
+  poids_numero: 0.6   # poids du numéro dans la preuve que deux morceaux sont le même joueur
   penalite_equipe: 15       # coût d'un changement d'équipe le long d'une piste
   part_croisement: 0.3      # pistes coupées quand deux coéquipiers se recouvrent autant
   marge_croisement: 3       # images retirées de chaque côté
@@ -90,6 +96,13 @@ ballon:
   # kinetix = détecteur affiné de l'équipe, retenu le 17/12 (92 % juste sur C1 et C2, vérité
   # pixel de 160 images).
   methode: kinetix
+  # Fouille complète une image sur `pas` ; entre deux, seulement autour des candidats de ces deux
+  # images. 5 = 35 à 40 % des tuiles. 1 = tout fouiller, tant que 5 n'est pas mesuré sur 4 min.
+  fouille:
+    pas: 1
+    conf: 0.05          # candidats plus faibles : on ne retourne pas les voir
+    rayon_px: 60        # autour de chaque candidat et de son trajet
+    saut_px: 400        # plus grand déplacement possible entre deux fouilles complètes
   hauteur_max_m: 15.0   # ballon cherché aussi dans l'air au-dessus du terrain (tirs, longues passes)
   # Un ballon posé et en jeu (coup franc, six mètres) est à l'intérieur des lignes, ou dans un
   # coin (corner) ; au bord, il attend la remise en jeu ; plus loin, il est forcément en l'air.
@@ -229,6 +242,19 @@ actions:
   tir_distance_m: 25.0
   tir_vitesse_ms: 12.0
   tir_ecart_m: 9.0          # écart accepté au poteau, dans l'axe de la frappe
+  engagement:               # un but est toujours suivi d'un engagement
+    rayon_m: 4.5            # joueur le plus proche du centre
+    marge_m: 1.0            # chaque équipe dans son camp, à cette marge près
+    tolerance: 1            # joueur mal placé accepté
+    joueurs_min: 14         # sinon, trop de joueurs non vus pour conclure
+    retour_s: 15.0          # temps minimal entre le but et l'engagement
+  remises:
+    touche_m: 0.7           # passeur debout au moins à cette distance derrière la ligne de touche
+    corner_m: 3.0           # passeur à cette distance du coin, côté but adverse
+    marge_m: 2.0            # 6 mètres : passeur dans sa surface de but, à cette marge près
+    pause_s: 5.0            # corner et 6 mètres : personne d'autre n'a eu le ballon depuis
+    passe_dehors_m: 8.0     # dernier joueur à cette distance de la touche : passe ratée, pas conduite
+    sortie_s: 1.8           # délai médian entre la dernière action et la sortie, 82 annotées
 
 statistiques:
   lissage_s: 1.0            # moyenne glissante des positions avant distances et vitesses
