@@ -1682,3 +1682,19 @@ partagée. À ce rythme, un match entier prendrait une journée. Deux changement
 - **Tuiles préparées sur la carte graphique** (`joueurs.tuiles_sur_carte`) : l'image est envoyée une
   fois, puis découpée et agrandie sur la carte, au lieu de passer tuile par tuile par le processeur.
   Mêmes boîtes à 0,04 px près sur 8 tuiles réelles. Gain de temps à chronométrer sur gpu1.
+
+### Tenir la durée d'un match
+
+Test : C1 répété bout à bout, étape des identités seule (`identites.identifier`), sur le PC (CPU).
+
+| Durée | Détections | Avant | Après |
+|---|---:|---:|---:|
+| 4 min | 149 319 | 6 s | non refait |
+| 12 min | 447 957 | 30 s, dont 13,5 s de regroupement | 19 s, dont 1 s |
+| 24 min | 895 914 | échec | 57 s, 3,3 Go |
+
+- Le regroupement recherchait la meilleure paire dans tout le tableau à chaque réunion : son temps
+  montait avec le cube du nombre de morceaux. Il garde maintenant le meilleur partenaire de chaque
+  groupe. Les comparaisons se font par blocs, pour la mémoire.
+- Mêmes groupes qu'avant sur C1 (357 morceaux) et C2 (493 morceaux), avec et sans numéros.
+- Répéter un extrait ne remplace pas un vrai match : une mi-temps complète reste à passer.

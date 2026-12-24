@@ -1,7 +1,7 @@
 import numpy as np
 import yaml
 
-from vision.modules.suivi.identites import AUTRE, combler_trous, identifier
+from vision.modules.suivi.identites import AUTRE, combler_trous, identifier, regrouper
 
 with open("configs/football.yaml", encoding="utf-8") as f:
     REGLAGES = yaml.safe_load(f)["identites"]
@@ -180,3 +180,28 @@ def test_arbitre_qui_a_pris_la_place_d_un_joueur():
     d, _, roles = lancer(lignes + piste(15, 0, 100, 80.0, A, role=AUTRE, autre=0.65))
     assert set(roles[d[:, 1] == 15]) == {0}
     assert set(roles[d[:, 1] == 30]) == {AUTRE}
+
+
+def test_regrouper_beaucoup_de_morceaux():
+    """4 joueurs coupés en 100 morceaux chacun (plus d'un bloc) : 4 groupes, aucun mélange."""
+    joueurs, rang = np.tile(np.arange(4), 100), np.repeat(np.arange(100), 4)
+    ordre = np.random.default_rng(0).permutation(400)
+    joueurs, rang = joueurs[ordre], rang[ordre]
+    place = np.column_stack([20.0 + 20 * joueurs, np.full(400, 30.0)])
+    resume = {
+        "debut": rang * 60,
+        "fin": rang * 60 + 50,
+        "longueur": np.full(400, 50),
+        "p_debut": place,
+        "p_fin": place,
+        "v_debut": np.zeros((400, 2)),
+        "v_fin": np.zeros((400, 2)),
+        "place": place,
+        "traits": np.eye(4)[joueurs],
+        "vignettes": np.full(400, 10),
+        "piste": np.arange(400),
+        "equipe": joueurs % 2,
+    }
+    groupes = regrouper(resume, 25.0, REGLAGES)
+    assert len(np.unique(groupes)) == 4
+    assert len(np.unique(np.column_stack([groupes, joueurs]), axis=0)) == 4

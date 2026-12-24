@@ -312,38 +312,40 @@ def resumer(images, positions, equipes, morceaux, pistes, apparences, rangs, fps
     return m
 
 
-def comparer(m, fps):
+def comparer(m, fps, lignes=slice(None)):
     """Indices que le morceau j (colonne) est la suite du morceau i (ligne).
+
+    `lignes` : morceaux i à comparer à tous les autres. Une mi-temps a des milliers de morceaux :
+    tout comparer d'un coup ne tiendrait pas en mémoire.
 
     Returns
     -------
     indices : np.ndarray
-        Tableau (n, n, 10), dans l'ordre des `coefficients` de la config.
+        Tableau (k, n, 10), dans l'ordre des `coefficients` de la config.
     possible : np.ndarray
-        Booléens (n, n) : j commence après i, même équipe, atteignable en courant.
+        Booléens (k, n) : j commence après i, même équipe, atteignable en courant.
     """
-    debut, fin = m["debut"], m["fin"]
-    trou = debut[None] - fin[:, None]
+    a = {cle: valeur[lignes] for cle, valeur in m.items()}
+    trou = m["debut"][None] - a["fin"][:, None]
     s = np.clip(trou, 0, None) / fps
     # Vitesse amortie : un joueur ne garde pas sa course pendant tout le trou
     amorti = 0.3 * fps
     avance = (amorti * (1 - np.exp(-np.clip(trou, 0, None) / 2 / amorti)))[..., None]
-    arrivee = m["p_fin"][:, None] + m["v_fin"][:, None] * avance
+    arrivee = a["p_fin"][:, None] + a["v_fin"][:, None] * avance
     depart = m["p_debut"][None] - m["v_debut"][None] * avance
     ecart = np.linalg.norm(arrivee - depart, axis=2)
 
-    def confiance(quantite, assez):
-        return np.sqrt(np.minimum(np.minimum(quantite[:, None], quantite[None]) / assez, 1))
+    def confiance(cle, assez):
+        return np.sqrt(np.minimum(np.minimum(a[cle][:, None], m[cle][None]) / assez, 1))
 
-    directions = normaliser(m["traits"])
-    vues = confiance(m["vignettes"], 20)
-    duree = confiance(m["longueur"], 10 * fps)
-    place = np.linalg.norm(m["place"][:, None] - m["place"][None], axis=2)
-    meme_piste = m["piste"][:, None] == m["piste"][None]
+    vues = confiance("vignettes", 20)
+    duree = confiance("longueur", 10 * fps)
+    place = np.linalg.norm(a["place"][:, None] - m["place"][None], axis=2)
+    meme_piste = a["piste"][:, None] == m["piste"][None]
     recent, tres_recent = np.exp(-s / 8), np.exp(-s / 2)
     indices = np.stack(
         [
-            directions @ directions.T * vues,
+            normaliser(a["traits"]) @ normaliser(m["traits"]).T * vues,
             vues,
             np.minimum(ecart / (1.5 + 3 * s), 4) * recent,
             recent,
@@ -358,9 +360,9 @@ def comparer(m, fps):
     )
     possible = (
         (trou >= -fps)
-        & (debut[None] > debut[:, None])
-        & (fin[None] > fin[:, None])
-        & (m["equipe"][:, None] == m["equipe"][None])
+        & (m["debut"][None] > a["debut"][:, None])
+        & (m["fin"][None] > a["fin"][:, None])
+        & (a["equipe"][:, None] == m["equipe"][None])
         & (ecart < 8 + 8 * s)
     )
     return indices, possible
@@ -378,9 +380,13 @@ def regrouper(m, fps, reglages, lus=None):
     np.ndarray
         Numéro de groupe (n,) de chaque morceau.
     """
-    indices, possible = comparer(m, fps)
-    preuve = np.where(possible, indices @ np.array(reglages["coefficients"]), 0)
-    preuve = np.where(possible, preuve + reglages["constante"], 0)
+    n = len(m["debut"])
+    preuve, possible = np.zeros((n, n)), np.zeros((n, n), dtype=bool)
+    for k in range(0, n, 256):
+        bloc = slice(k, k + 256)
+        indices, possible[bloc] = comparer(m, fps, bloc)
+        points = indices @ np.array(reglages["coefficients"]) + reglages["constante"]
+        preuve[bloc] = np.where(possible[bloc], points, 0)
     preuve, possible = preuve + preuve.T, possible | possible.T
     debut, fin, longueur = m["debut"], m["fin"], m["longueur"]
     commun = np.minimum(fin[:, None], fin[None]) - np.maximum(debut[:, None], debut[None]) + 1
@@ -391,18 +397,28 @@ def regrouper(m, fps, reglages, lus=None):
     poids = np.sqrt(np.minimum(longueur[:, None], longueur[None])) * possible
     poids = poids * np.exp(-np.clip(trou, 0, None) / fps / reglages["memoire_s"])
     somme = poids * preuve
-    groupe, actif = np.arange(len(debut)), np.ones(len(debut), dtype=bool)
+    groupe = np.arange(n)
     maillots = np.zeros_like(somme)
     if lus is not None:
         lus = lus.copy()
         p = probabilites(lus)
         maillots = reglages["poids_numero"] * meme_numero(p, p)
-    while True:
-        permis = ~interdit & actif[:, None] & actif[None] & (poids > 0)
-        score = np.where(permis, somme / np.maximum(poids, 1e-9) + maillots, -np.inf)
-        a, b = np.unravel_index(score.argmax(), score.shape)
-        if score[a, b] < reglages["preuve_min"]:
-            return groupe
+
+    def noter(lignes):
+        permis = ~interdit[lignes] & (poids[lignes] > 0)
+        moyenne = somme[lignes] / np.maximum(poids[lignes], 1e-9)
+        return np.where(permis, moyenne + maillots[lignes], -np.inf)
+
+    # Meilleur partenaire de chaque groupe, gardé d'un tour à l'autre : réunir deux groupes n'en
+    # change que quelques-uns. Tout rechercher à chaque tour prendrait des heures sur un match.
+    score = noter(slice(None))
+    partenaire = score.argmax(axis=1) if n else groupe
+    while n:
+        meilleur = score[np.arange(n), partenaire]
+        a = int(meilleur.argmax())
+        b = int(partenaire[a])
+        if meilleur[a] < reglages["preuve_min"]:
+            break
         for tableau in (somme, poids):
             tableau[a] += tableau[b]
             tableau[:, a] = tableau[a]
@@ -412,10 +428,20 @@ def regrouper(m, fps, reglages, lus=None):
             maillots[a] = reglages["poids_numero"] * meme_numero(p[a : a + 1], p)[0]
             maillots[:, a] = maillots[a]
         interdit[a] |= interdit[b]
+        interdit[b] = interdit[:, b] = True  # le groupe b n'existe plus
         interdit[:, a] = interdit[a]
-        interdit[a, a] = True
-        actif[b] = False
+        interdit[a, a] = interdit[a, b] = True
         groupe[groupe == b] = a
+        score[b] = score[:, b] = -np.inf
+        score[a] = score[:, a] = noter(a)
+        change = (partenaire == a) | (partenaire == b)
+        change[a] = True
+        gagne = ~change & (
+            (score[:, a] > meilleur) | ((score[:, a] == meilleur) & (a < partenaire))
+        )
+        partenaire[gagne] = a
+        partenaire[change] = score[change].argmax(axis=1)
+    return groupe
 
 
 def suites(images, ids, etats):
