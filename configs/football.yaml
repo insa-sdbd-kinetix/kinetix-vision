@@ -97,9 +97,10 @@ ballon:
   # pixel de 160 images).
   methode: kinetix
   # Fouille complète une image sur `pas` ; entre deux, seulement autour des candidats de ces deux
-  # images. 5 = 35 à 40 % des tuiles. 1 = tout fouiller, tant que 5 n'est pas mesuré sur 4 min.
+  # images. Sur 8 min (24/12), 3 donne les mêmes ballons justes et les mêmes actions que 1, avec la
+  # moitié des tuiles. 5 va plus vite encore, mais perd 1 image juste sur 160. 1 = tout fouiller.
   fouille:
-    pas: 1
+    pas: 3
     conf: 0.05          # candidats plus faibles : on ne retourne pas les voir
     rayon_px: 60        # autour de chaque candidat et de son trajet
     saut_px: 400        # plus grand déplacement possible entre deux fouilles complètes

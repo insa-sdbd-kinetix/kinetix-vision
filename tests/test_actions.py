@@ -20,6 +20,7 @@ from vision.modules.actions.actions import (
     sorties,
     suites,
     taille_pres_du_ballon,
+    une_par_arret,
     valeur_passe,
 )
 
@@ -140,6 +141,13 @@ def test_sortie_comptee_une_fois():
     ballon[70:90, 1] = 70.0
     ballon[180:190, 0] = -2.0
     assert sorties(ballon, np.ones(200, bool), TERRAIN, FPS) == [50, 180]
+
+
+def test_une_sortie_par_arret_de_jeu():
+    """Le ballon ramassé derrière la ligne et celui au fond des filets ne sortent pas."""
+    liste = [(0, 20, 1), (200, 210, 2), (300, 310, 3)]
+    assert une_par_arret([120, 50, 205, 250, 320], liste) == [50, 250, 320]
+    assert une_par_arret([50, 250, 320], liste, buts=[310]) == [50, 250]
 
 
 def test_sens_attaque():

@@ -287,6 +287,36 @@ def equipe_en_possession(liste, equipes, n_images, fps, trou_max_s=10.0):
     return resultat
 
 
+def une_par_arret(sorties, liste, buts=()):
+    """Une seule sortie par arrêt de jeu, aucune après un but.
+
+    Tant que personne n'a rejoué le ballon, il est déjà hors du jeu : le ballon qu'on va
+    chercher, ou celui au fond des filets, ne « sort » pas une deuxième fois.
+
+    Parameters
+    ----------
+    sorties : list of int
+        Images des sorties.
+    liste : list of tuple
+        Possessions (début, fin, joueur). Un arrêt va d'une fin de possession à la suivante.
+    buts : iterable of int, optional
+        Images des buts.
+
+    Returns
+    -------
+    list of int
+    """
+    fins = [fin for _, fin, _ in liste]
+    pris = {int(np.searchsorted(fins, image, side="right")) for image in buts}
+    gardees = []
+    for image in sorted(sorties):
+        arret = int(np.searchsorted(fins, image, side="right"))
+        if arret not in pris:
+            gardees.append(image)
+            pris.add(arret)
+    return gardees
+
+
 def sens_attaque(positions, equipes, longueur):
     """But attaqué par chaque équipe : celle dont le joueur le plus reculé est à gauche va à droite.
 
@@ -599,6 +629,7 @@ def actions(liste, equipes, positions, ballon_m, vu, sens, dimensions, fps, regl
             dehors.append(sortie)
             if genre != "six_metres":  # la touche et le corner se jouent là où le ballon est sorti
                 lieux[sortie] = positions[debut, joueur]
+    dehors = une_par_arret(dehors, liste)
     resultat = []
 
     def place(image, joueur):
@@ -695,9 +726,10 @@ def actions(liste, equipes, positions, ballon_m, vu, sens, dimensions, fps, regl
                 **commun,
             }
         )
-    for image in dehors:
+    marques = buts(liste, resultat, equipes, positions, sens, dimensions, fps, reglages)
+    for image in une_par_arret(dehors, liste, [but["image"] for but in marques]):
         depart = lieux.get(image, ballon_m[image])
         resultat.append({"type": "sortie", "image": image, "image_fin": image, "depart": depart})
-    resultat += buts(liste, resultat, equipes, positions, sens, dimensions, fps, reglages)
+    resultat += marques
     resultat.sort(key=lambda action: action["image"])
     return resultat
