@@ -200,3 +200,28 @@ equipes:
   part_autre: 0.5             # 0,2-0,3 : moins de faux joueurs, mais 5 % de joueurs en arbitres
   arbitres_max: 5             # plus d'« autres » dans le terrain : c'est une équipe (24/12)
   ecart_couleur_max: 1.7      # 1,5 à 2,2 essayés sur C1 / C2 (journal du 17/12)
+
+actions:
+  # Qui a le ballon, passes, tirs (24/12), vision/modules/actions. Durées en secondes, distances en
+  # tailles de joueur dans l'image. Réglé sur C1 et C2 : le résultat bouge peu autour de ces valeurs.
+  confiance_part: 0.5       # ballon ignoré sous la moitié de la confiance des images bien vues
+  distance: 0.3             # à cette distance de la boîte, avoir le ballon coûte 1
+  cout_max: 6.0
+  cout_libre: 0.8           # coût par image de « personne n'a le ballon »
+  cout_prise: 8.0           # changer de porteur sans changement de vitesse du ballon
+  cout_prise_cassure: 2.0   # changer de porteur quand le ballon change brusquement de vitesse
+  cassure: 0.12             # changement de vitesse franc, en tailles de joueur par image à 25 im/s
+  cassure_min: 0.15         # contact bref sans ce changement : le ballon passe à côté
+  contact_bref_s: 0.48
+  trou_s: 1.5               # même joueur avant et après : une seule possession
+  passe_max_s: 8.0
+  conduite_s: 0.6           # possession plus longue : une conduite
+  tir_distance_m: 35.0
+  tir_vitesse_ms: 12.0
+  tir_ecart_m: 3.0          # écart accepté au poteau, dans l'axe de la frappe
+
+statistiques:
+  lissage_s: 1.0            # moyenne glissante des positions avant distances et vitesses
+  course_ms: 5.5            # 20 km/h : course à haute intensité
+  sprint_ms: 7.0            # 25 km/h
+  presence_min_s: 10.0      # identité vue moins longtemps : pas de fiche de joueur

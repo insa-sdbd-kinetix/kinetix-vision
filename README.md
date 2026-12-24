@@ -4,7 +4,7 @@ Service d'intelligence artificielle de Kinetix : il transforme une vidéo en pos
 
 | Dossier | Rôle |
 |---|---|
-| `vision/modules` | Les 8 modules du pipeline |
+| `vision/modules` | Les 9 modules du pipeline |
 | `entrainement` | Entraînement des modèles et export ONNX, exécutés hors production |
 | `tests` | Tests automatisés |
 
@@ -19,7 +19,8 @@ Service d'intelligence artificielle de Kinetix : il transforme une vidéo en pos
 | 5 | `suivi` | Suit les joueurs et lit leurs numéros |
 | 6 | `ballon` | Localise le ballon |
 | 7 | `trajectoires` | Convertit les pixels en positions sur le terrain |
-| 8 | `actions` | Reconnaît les actions (modèle entraîné sur MultiSports) |
+| 8 | `actions` | Reconnaît les actions : possession, passes, conduites, tirs, sorties (règles sur les trajectoires) |
+| 9 | `statistiques` | Distances, vitesses, jeu avec le ballon, forme des équipes |
 
 ## Démarrer
 
@@ -57,3 +58,24 @@ Conditions : caméra fixe qui voit tout le terrain. Le reste est automatique :
   boîtes du résultat restent dans les pixels de la vidéo d'origine.
 
 Les poids à copier sont listés dans [entrainement/README.md](entrainement/README.md).
+
+## Analyse de match
+
+`run.py` écrit aussi `<résultat>.analyse.json`. Pour refaire l'analyse sans relire la vidéo (2 s pour
+4 minutes) et obtenir une page web à montrer à un entraîneur :
+
+```bash
+python analyser.py resultat.json --rapport rapport.html
+```
+
+| Clé | Contenu |
+|---|---|
+| `metadata` | celles du résultat, plus `duration_s`, `ball_seen` (part des images où le ballon est assez sûr) et `possession_known` (part des images où l'on sait quelle équipe l'a) |
+| `teams.home`, `teams.away` | sens d'attaque, possession, passes (nombre, réussite, longueur, centres), tirs, distance, sprints, ballon par tiers de terrain, largeur et profondeur du bloc, gardien, réseau de passes |
+| `players` | par joueur suivi au moins 10 s : distance, distance par minute, distance au-dessus de 20 km/h, sprints, vitesse de pointe, position moyenne, ballons joués, passes, récupérations, tirs, `heatmap_s` (secondes par case de 5 m) |
+| `events` | `pass`, `carry`, `shot`, `ball_out`, avec image, joueur, équipe, départ et arrivée en mètres |
+| `possession` | morceaux de temps où une équipe a le ballon |
+
+`home` et `away` sont les deux équipes du résultat : le programme ne sait pas laquelle reçoit. Un
+extrait doit tenir dans une seule mi-temps, car le sens d'attaque est supposé fixe. Fiabilité
+mesurée : `eval/journal.md`, entrée du 24/12.

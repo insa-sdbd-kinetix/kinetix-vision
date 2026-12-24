@@ -4,9 +4,9 @@ Exemple :
     python run.py donnees/soccertrack_v2/mot/clips/128057.mp4 --video-id v1 \
         --debut 400 --fin 1150 [--tracker botsort] [--modele ...] [--tuiles]
 
-Écrit aussi <sortie>.essai.json (temps par étape, RAM, énergie, machine, paramètres) et
-3 captures annotées dans eval/captures/. C'est le seul fichier qui lit et écrit sur le disque :
-les modules de vision/ ne font que des calculs.
+Écrit aussi <sortie>.essai.json (temps par étape, RAM, énergie, machine, paramètres),
+<sortie>.analyse.json (statistiques et actions, voir analyser.py) et 3 captures annotées dans
+eval/captures/. Les modules de vision/ ne lisent et n'écrivent pas de fichier : ils calculent.
 """
 
 import argparse
@@ -24,6 +24,7 @@ import cv2
 import numpy as np
 import yaml
 
+from analyser import analyser
 from vision.modules.ballon.ballon import (
     choisir_ballon,
     choisir_ballons,
@@ -1612,6 +1613,9 @@ def main():
     resultat = construire_resultat(args, cfg, table, images, fps, resolution, carte)
     lisser_positions(resultat, cfg["trajectoires"]["lissage_s"])
     ecrire_json(resultat, sortie)
+    # Statistiques et actions : 2 s pour 4 minutes, sans relire la vidéo
+    if "actions" in cfg and "statistiques" in cfg:
+        ecrire_json(analyser(resultat, cfg), sortie.with_suffix(".analyse.json"))
     sauver_captures(captures, images, nom, args.captures)
 
     # Médiane des répétitions pour chaque étape

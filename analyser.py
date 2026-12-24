@@ -1,0 +1,262 @@
+"""Analyse de match à partir d'un result.json : statistiques des joueurs, des équipes et actions.
+
+    python analyser.py eval/resultats/<essai>.json [--rapport rapport.html] [--config ...]
+
+Ne relit pas la vidéo : quelques secondes par extrait. Écrit à côté du résultat un
+`<essai>.analyse.json` (format décrit dans README.md, « Analyse de match »), et avec --rapport une
+page web autonome à ouvrir dans un navigateur.
+"""
+
+import argparse
+import json
+from pathlib import Path
+
+import numpy as np
+import yaml
+
+from vision.modules.actions.actions import (
+    actions,
+    ballon_sur,
+    cassures,
+    distances_ballon,
+    equipe_en_possession,
+    possessions,
+    sens_attaque,
+    taille_pres_du_ballon,
+)
+from vision.modules.statistiques.statistiques import (
+    avec_ballon,
+    carte_presence,
+    forme,
+    lisser,
+    part_possession,
+    physique,
+    reseau_de_passes,
+    resumer_passes,
+    territoire,
+    trouver_gardien,
+    vitesses,
+)
+
+EQUIPES = ("home", "away")
+MODELE_RAPPORT = Path(__file__).parent / "vision/modules/statistiques/rapport.html"
+TYPES = {"passe": "pass", "tir": "shot", "conduite": "carry", "sortie": "ball_out"}
+
+
+def tableaux(resultat):
+    """Range les joueurs et le ballon du result.json en tableaux, une ligne par image.
+
+    Returns
+    -------
+    dict
+        `images` (n,), `ids` (m,), `equipes` (m,) 0 ou 1, `boites` (n, m, 4), `positions`
+        (n, m, 2), `ballon_px` (n, 2) centre, `ballon_m` (n, 2), `confiances` (n,). Joueurs
+        seulement, sans les arbitres. NaN où l'objet est absent.
+    """
+    images = resultat["frames"]
+    votes = {}
+    for image in images:
+        for objet in image["objects"]:
+            if objet["type"] == "player" and objet["team"] in EQUIPES:
+                votes.setdefault(objet["id"], [0, 0])[EQUIPES.index(objet["team"])] += 1
+    ids = sorted(votes, key=lambda nom: (int(nom.split("_")[-1]), nom))
+    rang = {nom: k for k, nom in enumerate(ids)}
+    n, m = len(images), len(ids)
+    boites = np.full((n, m, 4), np.nan)
+    positions = np.full((n, m, 2), np.nan)
+    ballon_px = np.full((n, 2), np.nan)
+    ballon_m = np.full((n, 2), np.nan)
+    confiances = np.zeros(n)
+    for t, image in enumerate(images):
+        for objet in image["objects"]:
+            x, y, largeur, hauteur = objet["video_bbox_px"]
+            if objet["type"] == "ball":
+                ballon_px[t] = x + largeur / 2, y + hauteur / 2
+                ballon_m[t] = objet["position_m"]
+                confiances[t] = objet["confidence"] or 0.0
+            elif objet["id"] in rang and objet["type"] == "player":
+                boites[t, rang[objet["id"]]] = x, y, largeur, hauteur
+                positions[t, rang[objet["id"]]] = objet["position_m"]
+    return {
+        "images": np.array([image["frame_index"] for image in images]),
+        "ids": ids,
+        "equipes": np.array([int(np.argmax(votes[nom])) for nom in ids], dtype=int),
+        "boites": boites,
+        "positions": positions,
+        "ballon_px": ballon_px,
+        "ballon_m": ballon_m,
+        "confiances": confiances,
+    }
+
+
+def trouver_actions(t, fps, dimensions, reglages):
+    """Possessions et actions de l'extrait, voir `vision/modules/actions`."""
+    vu = ballon_sur(t["confiances"], reglages["confiance_part"])
+    taille = taille_pres_du_ballon(t["boites"], t["ballon_px"])
+    # Vitesse en tailles par image : ramenée à 25 images par seconde, comme les réglages
+    cassure = cassures(t["ballon_px"], taille, max(3, round(0.2 * fps))) * fps / 25
+    distances = distances_ballon(t["boites"], t["ballon_px"])
+    liste = possessions(distances, cassure, vu, t["equipes"], fps, reglages)
+    sens = sens_attaque(t["positions"], t["equipes"], dimensions[0])
+    trouvees = actions(
+        liste, t["equipes"], t["positions"], t["ballon_m"], vu, sens, dimensions, fps, reglages
+    )
+    return {"vu": vu, "possessions": liste, "sens": sens, "actions": trouvees}
+
+
+def point(position):
+    """Position [x, y] arrondie, ou None si elle est inconnue."""
+    if position is None or not np.isfinite(position).all():
+        return None
+    return [round(float(v), 2) for v in position]
+
+
+def decrire_action(action, t, fps):
+    """Action au format de sortie."""
+    image = int(t["images"][action["image"]])
+    sortie = {
+        "type": TYPES[action["type"]],
+        "frame_index": image,
+        "timestamp_s": round(image / fps, 2),
+        "end_frame_index": int(t["images"][action["image_fin"]]),
+        "team": EQUIPES[action["equipe"]] if "equipe" in action else None,
+        "player": t["ids"][action["joueur"]] if "joueur" in action else None,
+        "position_m": point(action["depart"]),
+        "end_position_m": point(action.get("arrivee")),
+    }
+    if action["type"] == "passe":
+        sortie["receiver"] = t["ids"][action["receveur"]]
+        sortie["completed"] = action["reussie"]
+        sortie["cross"] = action["centre"]
+    if "longueur_m" in action and np.isfinite(action["longueur_m"]):
+        sortie["length_m"] = round(action["longueur_m"], 1)
+    return sortie
+
+
+def morceaux_possession(au_ballon, images):
+    """Suites d'images où la même équipe a le ballon, au format de sortie."""
+    bords = np.flatnonzero(np.diff(au_ballon)) + 1
+    resultat = []
+    for groupe in np.split(np.arange(len(au_ballon)), bords):
+        if len(groupe) and au_ballon[groupe[0]] >= 0:
+            resultat.append(
+                {
+                    "team": EQUIPES[au_ballon[groupe[0]]],
+                    "start_frame": int(images[groupe[0]]),
+                    "end_frame": int(images[groupe[-1]]),
+                }
+            )
+    return resultat
+
+
+def analyser(resultat, cfg):
+    """Analyse complète d'un result.json.
+
+    Parameters
+    ----------
+    resultat : dict
+        Contenu du result.json.
+    cfg : dict
+        Config du sport, sections `actions` et `statistiques`.
+
+    Returns
+    -------
+    dict
+        `metadata`, `teams`, `players`, `events`, `possession`.
+    """
+    meta = resultat["metadata"]
+    fps = meta["fps"]
+    dimensions = (meta["pitch_dimensions_m"]["length"], meta["pitch_dimensions_m"]["width"])
+    reglages = cfg["statistiques"]
+    t = tableaux(resultat)
+    jeu = trouver_actions(t, fps, dimensions, cfg["actions"])
+    lissees = lisser(t["positions"], fps, reglages["lissage_s"])
+    toutes_vitesses = vitesses(lissees, fps)
+    au_ballon = equipe_en_possession(jeu["possessions"], t["equipes"], len(t["images"]), fps)
+    parts = part_possession(au_ballon)
+
+    presence = np.isfinite(t["positions"][..., 0]).sum(axis=0) / fps
+    joueurs = []
+    for j, nom in enumerate(t["ids"]):
+        bilan = physique(lissees[:, j], toutes_vitesses[:, j], fps, reglages)
+        if bilan is None or presence[j] < reglages["presence_min_s"]:
+            continue
+        ballon = avec_ballon(j, jeu["possessions"], jeu["actions"], fps)
+        carte = carte_presence(lissees[:, j], dimensions, fps)
+        joueurs.append(
+            {"id": nom, "team": EQUIPES[t["equipes"][j]], **bilan, **ballon, "heatmap_s": carte}
+        )
+
+    equipes = {}
+    for equipe, nom in enumerate(EQUIPES):
+        colonnes = np.flatnonzero(t["equipes"] == equipe)
+        if len(colonnes) == 0:
+            continue
+        sens = jeu["sens"][equipe]
+        gardien = trouver_gardien(t["positions"], colonnes, sens, dimensions[0])
+        passes = [a for a in jeu["actions"] if a["type"] == "passe" and a["equipe"] == equipe]
+        reseau = reseau_de_passes(jeu["actions"], set(colonnes.tolist()))
+        equipes[nom] = {
+            "attacks_towards": "right" if sens > 0 else "left",
+            "possession": parts[equipe],
+            **resumer_passes(passes),
+            "shots": sum(a["type"] == "tir" and a["equipe"] == equipe for a in jeu["actions"]),
+            "distance_m": round(sum(f["distance_m"] for f in joueurs if f["team"] == nom), 1),
+            "sprints": sum(f["sprints"] for f in joueurs if f["team"] == nom),
+            "ball_territory": territoire(t["ballon_m"], jeu["vu"], sens, dimensions[0]),
+            "shape": forme(lissees, colonnes.tolist(), gardien),
+            "goalkeeper": None if gardien is None else t["ids"][gardien],
+            "pass_network": [
+                {"from": t["ids"][a], "to": t["ids"][b], "count": nombre} for a, b, nombre in reseau
+            ],
+        }
+    return {
+        "metadata": {
+            **meta,
+            "duration_s": round(len(t["images"]) / fps, 1),
+            "ball_seen": round(float(jeu["vu"].mean()), 3),
+            "possession_known": round(float((au_ballon >= 0).mean()), 3),
+        },
+        "teams": equipes,
+        "players": joueurs,
+        "events": [decrire_action(a, t, fps) for a in jeu["actions"]],
+        "possession": morceaux_possession(au_ballon, t["images"]),
+    }
+
+
+def ecrire_rapport(analyse, chemin):
+    """Écrit la page web du rapport : le modèle, avec l'analyse à l'intérieur."""
+    donnees = json.dumps(analyse, ensure_ascii=False).replace("</", "<\\/")
+    page = MODELE_RAPPORT.read_text(encoding="utf-8").replace('"__ANALYSE__"', donnees)
+    Path(chemin).write_text(page, encoding="utf-8")
+
+
+def main():
+    """Lit le résultat, écrit l'analyse et affiche un résumé."""
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("resultat", help="result.json écrit par run.py")
+    parser.add_argument("--sortie", help="par défaut : <resultat>.analyse.json")
+    parser.add_argument("--rapport", help="page web à écrire")
+    parser.add_argument("--config", default="configs/football.yaml")
+    args = parser.parse_args()
+    with open(args.resultat, encoding="utf-8") as f:
+        resultat = json.load(f)
+    with open(args.config, encoding="utf-8") as f:
+        cfg = yaml.safe_load(f)
+    analyse = analyser(resultat, cfg)
+    sortie = args.sortie or Path(args.resultat).with_suffix(".analyse.json")
+    with open(sortie, "w", encoding="utf-8") as f:
+        json.dump(analyse, f, ensure_ascii=False)
+    for nom, equipe in analyse["teams"].items():
+        print(
+            f"{nom} : possession {equipe['possession']}, passes {equipe['passes_completed']}"
+            f"/{equipe['passes']}, tirs {equipe['shots']}, distance {equipe['distance_m']:.0f} m"
+        )
+    print(f"-> {sortie}")
+    if args.rapport:
+        ecrire_rapport(analyse, args.rapport)
+        print(f"-> {args.rapport}")
+
+
+if __name__ == "__main__":
+    main()

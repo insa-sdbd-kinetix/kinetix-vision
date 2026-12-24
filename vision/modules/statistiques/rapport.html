@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Analyse de match</title>
+<style>
+:root {
+  color-scheme: light;
+  --fond: #f5f6f4; --surface: #ffffff; --trait: #dfe2dd; --terrain: #eef3ec; --ligne: #b9c6b4;
+  --texte: #191919; --texte-2: #666666; --home: #257de0; --away: #f47230;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --fond: #111311; --surface: #191919; --trait: #323532; --terrain: #1f251e; --ligne: #4b5748;
+    --texte: #efefef; --texte-2: #9c9c9c; --home: #338ced; --away: #e76624;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--fond); color: var(--texte);
+  font: 15px/1.5 system-ui, "Segoe UI", sans-serif; }
+main { max-width: 1120px; margin: 0 auto; padding: 32px 20px 64px; display: grid; gap: 40px; }
+h1 { font-size: 26px; margin: 0; letter-spacing: -.01em; }
+h2 { font-size: 17px; margin: 0 0 4px; }
+p { margin: 0; max-width: 72ch; color: var(--texte-2); }
+section > p { margin-bottom: 16px; }
+.duo { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 24px; }
+.carte { background: var(--surface); border: 1px solid var(--trait); border-radius: 8px;
+  padding: 16px; min-width: 0; }
+.barre { display: flex; gap: 2px; height: 28px; }
+.barre div { border-radius: 4px; color: #fff; padding: 0 10px; line-height: 28px; font-weight: 600;
+  min-width: 0; }
+.legende { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 10px; color: var(--texte-2);
+  font-size: 13px; }
+.legende i { display: inline-block; width: 10px; height: 10px; border-radius: 50%;
+  margin-right: 6px; }
+.legende i.trait { width: 18px; height: 0; border-radius: 0; border-top: 2px solid var(--texte-2);
+  vertical-align: middle; }
+.legende i.pointille { border-top-style: dashed; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+th, td { padding: 7px 10px; text-align: right; border-bottom: 1px solid var(--trait);
+  white-space: nowrap; }
+th { font-weight: 600; font-size: 13px; color: var(--texte-2); }
+th:first-child, td:first-child { text-align: left; }
+.defile { overflow-x: auto; }
+#joueurs th button { all: unset; cursor: pointer; }
+#joueurs th button:focus-visible, tbody tr:focus-visible, select:focus-visible {
+  outline: 2px solid var(--home); outline-offset: 2px; }
+#joueurs th[aria-sort] button { color: var(--texte); text-decoration: underline; }
+#joueurs tbody tr { cursor: pointer; }
+#joueurs tbody tr:hover, #joueurs tbody tr.choisi { background: var(--fond); }
+.pastille { display: inline-block; width: 10px; height: 10px; border-radius: 50%;
+  margin-right: 8px; }
+svg { display: block; width: 100%; height: auto; }
+svg text { fill: var(--texte); font: 600 2.4px system-ui, sans-serif; }
+svg .axe { fill: var(--texte-2); font-weight: 400; }
+#bulle { position: fixed; pointer-events: none; background: var(--texte); color: var(--surface);
+  padding: 6px 10px; border-radius: 6px; font-size: 13px; max-width: 280px; opacity: 0; z-index: 2; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1 id="titre"></h1>
+    <p id="resume"></p>
+  </header>
+
+  <section>
+    <h2>Possession</h2>
+    <p id="possession-note"></p>
+    <div class="barre" id="possession" role="img"></div>
+    <div class="legende" id="possession-legende"></div>
+  </section>
+
+  <section>
+    <h2>Les deux équipes</h2>
+    <div class="defile"><table id="equipes"></table></div>
+  </section>
+
+  <section>
+    <h2>Positions moyennes et passes réussies</h2>
+    <p>Un rond par joueur, à sa position moyenne. Plus le trait est épais, plus les deux joueurs se
+      sont fait de passes. Seuls les joueurs suivis assez longtemps sont montrés.</p>
+    <div class="duo" id="reseaux"></div>
+  </section>
+
+  <section>
+    <h2>Fil du match</h2>
+    <p>L'équipe qui a le ballon à chaque instant. Les blancs sont les moments où le ballon est perdu
+      de vue ou le jeu arrêté.</p>
+    <div class="carte" id="fil"></div>
+  </section>
+
+  <section>
+    <h2>Joueurs</h2>
+    <p>Cliquer sur une colonne pour trier, sur un joueur pour voir sa carte.</p>
+    <div class="defile"><table id="joueurs"><thead></thead><tbody></tbody></table></div>
+  </section>
+
+  <section>
+    <h2 id="joueur-titre"></h2>
+    <div class="duo">
+      <div class="carte"><h3 style="margin:0 0 10px;font-size:14px">Temps passé par zone</h3>
+        <div id="chaleur"></div></div>
+      <div class="carte"><h3 style="margin:0 0 10px;font-size:14px">Ses passes et ses tirs</h3>
+        <div id="passes"></div>
+        <div class="legende"><span><i class="trait"></i>réussie</span>
+          <span><i class="trait pointille"></i>ratée</span></div></div>
+    </div>
+  </section>
+</main>
+<div id="bulle" role="status"></div>
+
+<script>
+const A = "__ANALYSE__";
+const NOMS = { home: "Équipe A", away: "Équipe B" };
+const L = A.metadata.pitch_dimensions_m.length, W = A.metadata.pitch_dimensions_m.width;
+const $ = (id) => document.getElementById(id);
+const nombre = (v, d = 0) => v == null ? "–" : v.toLocaleString("fr-FR",
+  { minimumFractionDigits: d, maximumFractionDigits: d });
+const pourcent = (v) => v == null ? "–" : nombre(v * 100) + " %";
+const couleur = (equipe) => `var(--${equipe})`;
+const numero = (id) => id.split("_").pop();
+const minutes = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+const joueurs = Object.fromEntries(A.players.map((j) => [j.id, j]));
+
+function terrain(contenu, etiquette) {
+  const s = 16.5, b = 5.5, m = W / 2;
+  const trait = 'fill="none" stroke="var(--ligne)" stroke-width=".25"';
+  const but = (x, d) => `<rect x="${d > 0 ? x : x - s}" y="${m - 20.16}" width="${s}" height="40.32" ${trait}/>
+    <rect x="${d > 0 ? x : x - b}" y="${m - 9.16}" width="${b}" height="18.32" ${trait}/>`;
+  return `<svg viewBox="-2 -2 ${L + 4} ${W + 4}" role="img" aria-label="${etiquette}">
+    <rect x="0" y="0" width="${L}" height="${W}" fill="var(--terrain)" stroke="var(--ligne)" stroke-width=".25"/>
+    ${contenu.dessous || ""}
+    <line x1="${L / 2}" x2="${L / 2}" y1="0" y2="${W}" ${trait}/>
+    <circle cx="${L / 2}" cy="${m}" r="9.15" ${trait}/>${but(0, 1)}${but(L, -1)}
+    ${contenu.dessus || ""}</svg>`;
+}
+
+function reseau(equipe) {
+  const liens = A.teams[equipe].pass_network.filter((l) => joueurs[l.from] && joueurs[l.to]);
+  const somme = {};
+  for (const l of liens) {
+    const cle = [l.from, l.to].sort().join("|");
+    somme[cle] = (somme[cle] || 0) + l.count;
+  }
+  const traits = Object.entries(somme).map(([cle, n]) => {
+    const [a, b] = cle.split("|").map((id) => joueurs[id].average_position_m);
+    const [i, j] = cle.split("|").map(numero);
+    return `<line x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}" stroke="${couleur(equipe)}"
+      stroke-opacity=".45" stroke-width="${.5 + n * .5}" stroke-linecap="round"
+      data-bulle="${i} et ${j} : ${n} passe${n > 1 ? "s" : ""}"/>`;
+  }).join("");
+  const ronds = A.players.filter((j) => j.team === equipe).map((j) => {
+    const [x, y] = j.average_position_m;
+    return `<g data-bulle="Joueur ${numero(j.id)} : ${j.passes} passes, ${nombre(j.distance_m)} m">
+      <circle cx="${x}" cy="${y}" r="2.4" fill="${couleur(equipe)}" stroke="var(--terrain)" stroke-width=".5"/>
+      <text x="${x}" y="${y + .85}" text-anchor="middle" style="fill:#fff">${numero(j.id)}</text></g>`;
+  }).join("");
+  const sens = A.teams[equipe].attacks_towards === "right" ? "attaque vers la droite" : "attaque vers la gauche";
+  return `<div class="carte"><h3 style="margin:0 0 10px;font-size:14px">
+    <span class="pastille" style="background:${couleur(equipe)}"></span>${NOMS[equipe]}, ${sens}</h3>
+    ${terrain({ dessus: traits + ronds }, "Réseau de passes, " + NOMS[equipe])}</div>`;
+}
+
+function fil() {
+  const duree = A.metadata.duration_s, fps = A.metadata.fps;
+  const debut = A.possession.length ? Math.min(A.possession[0].start_frame, ...A.events.map((e) => e.frame_index)) : 0;
+  const origine = Math.floor(debut / fps / 60) * 60 < 60 ? 0 : debut / fps;
+  const x = (s) => (s - origine) / duree * 100;
+  const y = { home: 0, away: 5 };
+  const pas = [10, 30, 60, 300, 600, 900].find((p) => duree / p <= 8) || 900;
+  let svg = "";
+  for (let s = 0; s <= duree; s += pas) {
+    svg += `<line x1="${x(s + origine)}" x2="${x(s + origine)}" y1="0" y2="10" stroke="var(--trait)" stroke-width=".1"/>
+      <text class="axe" x="${x(s + origine)}" y="12.4" text-anchor="${s ? "middle" : "start"}" style="font-size:1.6px">${minutes(s + origine)}</text>`;
+  }
+  for (const p of A.possession) {
+    const a = p.start_frame / fps, b = (p.end_frame + 1) / fps;
+    svg += `<rect x="${x(a)}" y="${y[p.team] + .4}" width="${Math.max(x(b) - x(a) - .08, .1)}" height="4.2" rx=".3"
+      fill="${couleur(p.team)}" data-bulle="${NOMS[p.team]} de ${minutes(a)} à ${minutes(b)}"/>`;
+  }
+  for (const e of A.events.filter((e) => e.type === "shot")) {
+    svg += `<g data-bulle="Tir de ${NOMS[e.team]}, joueur ${numero(e.player)}, à ${minutes(e.timestamp_s)}">
+      <circle cx="${x(e.timestamp_s)}" cy="${y[e.team] + 2.5}" r="1.1" fill="var(--texte)" stroke="var(--surface)" stroke-width=".3"/></g>`;
+  }
+  return `<svg viewBox="-.5 -.5 101 13.6" role="img" aria-label="Possession au fil du temps">${svg}</svg>
+    <div class="legende">${legendeEquipes()}<span><i style="background:var(--texte)"></i>tir</span></div>`;
+}
+
+const legendeEquipes = () => ["home", "away"].filter((e) => A.teams[e]).map((e) =>
+  `<span><i style="background:${couleur(e)}"></i>${NOMS[e]}</span>`).join("");
+
+function equipes() {
+  const lignes = [
+    ["Passes réussies", (t) => `${t.passes_completed} sur ${t.passes}`],
+    ["Réussite des passes", (t) => pourcent(t.pass_accuracy)],
+    ["Longueur moyenne d'une passe", (t) => nombre(t.average_pass_length_m) + " m"],
+    ["Centres", (t) => t.crosses], ["Tirs", (t) => t.shots],
+    ["Distance parcourue", (t) => nombre(t.distance_m / 1000, 1) + " km"],
+    ["Sprints", (t) => t.sprints],
+    ["Ballon dans le dernier tiers", (t) => pourcent(t.ball_territory?.attacking_third)],
+    ["Largeur du bloc", (t) => nombre(t.shape.average_width_m) + " m"],
+    ["Profondeur du bloc", (t) => nombre(t.shape.average_depth_m) + " m"],
+  ];
+  const cles = Object.keys(A.teams);
+  $("equipes").innerHTML = `<thead><tr><th></th>${cles.map((e) =>
+    `<th><span class="pastille" style="background:${couleur(e)}"></span>${NOMS[e]}</th>`).join("")}</tr></thead>
+    <tbody>${lignes.map(([nom, f]) => `<tr><td>${nom}</td>${cles.map((e) =>
+      `<td>${f(A.teams[e])}</td>`).join("")}</tr>`).join("")}</tbody>`;
+}
+
+const COLONNES = [
+  ["Joueur", "id", (j) => `<span class="pastille" style="background:${couleur(j.team)}"></span>${numero(j.id)}`],
+  ["Suivi", "time_tracked_s", (j) => minutes(j.time_tracked_s)],
+  ["Distance (m)", "distance_m", (j) => nombre(j.distance_m)],
+  ["m / min", "distance_per_min_m", (j) => nombre(j.distance_per_min_m)],
+  ["À plus de 20 km/h (m)", "high_speed_distance_m", (j) => nombre(j.high_speed_distance_m)],
+  ["Pointe (km/h)", "top_speed_ms", (j) => nombre(j.top_speed_ms * 3.6, 1)],
+  ["Ballons joués", "touches", (j) => j.touches],
+  ["Passes", "passes", (j) => j.passes],
+  ["Réussite", "pass_accuracy", (j) => pourcent(j.pass_accuracy)],
+  ["Récupérations", "balls_recovered", (j) => j.balls_recovered],
+  ["Tirs", "shots", (j) => j.shots],
+];
+let tri = { cle: "distance_m", sens: -1 }, choisi = null;
+
+function tableJoueurs() {
+  const valeur = (j) => tri.cle === "id" ? Number(numero(j.id)) : j[tri.cle] ?? -1;
+  const liste = [...A.players].sort((a, b) => (valeur(a) - valeur(b)) * tri.sens);
+  const table = $("joueurs");
+  table.tHead.innerHTML = `<tr>${COLONNES.map(([nom, cle]) => `<th ${tri.cle === cle ?
+    `aria-sort="${tri.sens > 0 ? "ascending" : "descending"}"` : ""}><button data-cle="${cle}">${nom}</button></th>`).join("")}</tr>`;
+  table.tBodies[0].innerHTML = liste.map((j) => `<tr tabindex="0" data-id="${j.id}"
+    class="${j.id === choisi ? "choisi" : ""}">${COLONNES.map(([, , f]) => `<td>${f(j)}</td>`).join("")}</tr>`).join("");
+}
+
+function montrer(id) {
+  choisi = id;
+  const j = joueurs[id], carte = j.heatmap_s, h = W / carte.length, l = L / carte[0].length;
+  const maxi = Math.max(...carte.flat(), .1);
+  $("joueur-titre").textContent = `Joueur ${numero(id)}, ${NOMS[j.team]}`;
+  $("chaleur").innerHTML = terrain({ dessous: carte.flatMap((ligne, i) => ligne.map((s, k) => s ?
+    `<rect x="${k * l}" y="${i * h}" width="${l}" height="${h}" fill="${couleur(j.team)}"
+      fill-opacity="${.12 + .88 * s / maxi}" data-bulle="${nombre(s, 1)} s"/>` : "")).join("") }, "Carte de présence");
+  const siennes = A.events.filter((e) => e.player === id && (e.type === "pass" || e.type === "shot"));
+  $("passes").innerHTML = terrain({ dessus: siennes.map((e) => {
+    const [x, y] = e.position_m || [0, 0];
+    const rond = `<circle cx="${x}" cy="${y}" r="${e.type === "shot" ? 1.6 : 1}" fill="${e.type === "shot" ?
+      "var(--texte)" : couleur(j.team)}" stroke="var(--terrain)" stroke-width=".4"/>`;
+    if (e.type === "shot") return `<g data-bulle="Tir à ${minutes(e.timestamp_s)}">${rond}</g>`;
+    const [u, v] = e.end_position_m || [x, y];
+    return `<g data-bulle="${minutes(e.timestamp_s)} : passe de ${nombre(e.length_m)} m vers ${numero(e.receiver)}, ${e.completed ? "réussie" : "ratée"}">
+      <line x1="${x}" y1="${y}" x2="${u}" y2="${v}" stroke="transparent" stroke-width="2.5"/>
+      <line x1="${x}" y1="${y}" x2="${u}" y2="${v}" stroke="${couleur(j.team)}" stroke-width=".45"
+        ${e.completed ? "" : 'stroke-dasharray="1.6 1.2"'}/>${rond}</g>`;
+  }).join("") }, "Passes du joueur");
+  tableJoueurs();
+}
+
+const tirs = A.events.filter((e) => e.type === "shot").length;
+$("titre").textContent = "Analyse de match";
+$("resume").textContent = `Extrait de ${minutes(A.metadata.duration_s)}. ${A.players.length} joueurs, ` +
+  `${A.events.filter((e) => e.type === "pass").length} passes, ${tirs} tir${tirs > 1 ? "s" : ""}. ` +
+  `Le ballon est bien vu sur ${pourcent(A.metadata.ball_seen)} des images : les passes et la possession sont estimées sur ce temps-là.`;
+$("possession-note").textContent = `Sur les ${pourcent(A.metadata.possession_known)} du temps où l'on sait qui a le ballon.`;
+$("possession").innerHTML = Object.entries(A.teams).filter(([, t]) => t.possession).map(([e, t]) =>
+  `<div style="flex:${t.possession};background:${couleur(e)}" data-bulle="${NOMS[e]} : ${pourcent(t.possession)}">${t.possession > .08 ? pourcent(t.possession) : ""}</div>`).join("");
+$("possession-legende").innerHTML = legendeEquipes();
+equipes();
+$("reseaux").innerHTML = Object.keys(A.teams).map(reseau).join("");
+$("fil").innerHTML = fil();
+if (A.players.length) montrer([...A.players].sort((a, b) => b.passes - a.passes)[0].id);
+
+$("joueurs").addEventListener("click", (ev) => {
+  const bouton = ev.target.closest("button"), ligne = ev.target.closest("tbody tr");
+  if (bouton) {
+    tri = { cle: bouton.dataset.cle, sens: tri.cle === bouton.dataset.cle ? -tri.sens : -1 };
+    tableJoueurs();
+  } else if (ligne) montrer(ligne.dataset.id);
+});
+$("joueurs").addEventListener("keydown", (ev) => {
+  const ligne = ev.target.closest("tbody tr");
+  if (ligne && ev.key === "Enter") montrer(ligne.dataset.id);
+});
+document.addEventListener("pointermove", (ev) => {
+  const cible = ev.target.closest?.("[data-bulle]"), bulle = $("bulle");
+  bulle.style.opacity = cible ? 1 : 0;
+  if (!cible) return;
+  bulle.textContent = cible.dataset.bulle;
+  bulle.style.left = Math.min(ev.clientX + 14, innerWidth - bulle.offsetWidth - 8) + "px";
+  bulle.style.top = Math.min(ev.clientY + 14, innerHeight - bulle.offsetHeight - 8) + "px";
+});
+</script>
+</body>
+</html>

@@ -1481,3 +1481,58 @@ Entraînements : 2 h 15 de GPU au total, dont 39 min et 196 Wh pour le détecteu
 Sans détections en cache, sur un GPU partagé avec d'autres calculs et avec le code du milieu de la
 nuit : C1 en 68 min et 338 Wh, C2 en 92 min et 452 Wh, 3,5 Go de RAM. Avec le cache : 2 à 3 min,
 2,8 Go. À refaire 3 fois sur un GPU libre, pour la médiane.
+
+## 24/12, suite — SCRUM-203 : statistiques de match et actions
+
+But : passer des positions à ce que lit un entraîneur. Deux modules (`actions`, `statistiques`), un
+programme (`analyser.py`, appelé aussi à la fin de `run.py`), une mesure (`eval/evaluer_actions.py`).
+Aucun modèle entraîné : des règles sur les boîtes déjà calculées, 2 s pour 4 minutes de jeu.
+
+### Méthode
+
+- **Qui a le ballon** : distance du ballon à la boîte de chaque joueur, en tailles de joueur et en
+  pixels (un ballon en l'air se projette loin de sa vraie place au sol), puis choix de coût total le
+  plus bas sur tout l'extrait (Viterbi). Changer de porteur coûte 8, ou 2 quand le ballon change
+  brusquement de vitesse.
+- **Ballon peu sûr ignoré** : les fausses possessions ont une confiance de moins de 0,2, les vraies
+  de 0,4 à 0,9. Le seuil est la moitié du 90e centile de la vidéo, pour rester valable ailleurs.
+- **Passe** : d'une possession à la suivante. **Tir** : ballon à plus de 12 m/s, à moins de 35 m,
+  dont la trajectoire coupe la ligne de but à moins de 3 m des poteaux.
+- **Distances et vitesses** : moyenne glissante sur 1 s.
+
+### Résultats
+
+Vérité : actions annotées (`bas/`, à 1 s près) et positions GSR. Quatre minutes par extrait.
+
+| Mesure | C1 | C2 |
+|---|---:|---:|
+| Passes trouvées, précision / rappel | 0,62 / 0,77 | 0,77 / 0,73 |
+| F1 | 0,69 | 0,75 |
+| Bonne équipe, parmi les justes | 0,86 | 0,93 |
+| Bon joueur | 0,78 | 0,84 |
+| Bon résultat (réussie ou non) | 0,75 | 0,88 |
+| Équipe en possession, images justes | 0,95 | 0,93 |
+| Possession de l'équipe de gauche, trouvée / vraie | 47 / 49 % | 89 / 90 % |
+| Distance par joueur, écart médian / maximal | 1,7 / 9,0 % | 1,8 / 5,9 % |
+| Vitesse de pointe, écart médian | 0,17 m/s | 0,19 m/s |
+| Distance totale couverte par le suivi | 94 % | 94 % |
+
+### Lecture
+
+- **À utiliser** : possession, distances, vitesses, forme du bloc. **À lire avec prudence** : passes
+  par joueur (une passe trouvée sur trois est fausse sur C1). **Non validé** : tirs, un seul vrai
+  par extrait (trouvé sur C2, manqué sur C1).
+- Le joueur le plus proche du ballon, sans Viterbi, donne la bonne équipe à 79 / 87 % seulement.
+- Fausses passes : arrêts de jeu, ballon qui survole un joueur, contacts brefs. Passes manquées :
+  touches et têtes, ballon en l'air.
+- **Défaut trouvé en regardant le rapport, pas dans les mesures** : des pointes à 80 et 159 km/h.
+  Le lissage se réduisait au bord de chaque morceau et une identité pouvait sauter d'un joueur à
+  l'autre. Les trajets sont maintenant coupés au-dessus de 12 m/s et les bords ignorés : 30 km/h au
+  plus, et l'écart sur C2 passe de 0,55 à 0,19 m/s. La vitesse maximale est ajoutée aux mesures.
+
+### Limites
+
+- Réglé et mesuré sur les mêmes deux extraits : les chiffres sont un peu optimistes. À refaire sur
+  d'autres matchs. Autour des réglages choisis, le F1 moyen reste entre 0,70 et 0,73.
+- Une seule mi-temps par extrait (sens d'attaque fixe). Le programme ne sait pas quelle équipe reçoit.
+- Pas de statistiques sur Alfheim : sa licence interdit les profils de joueurs et de clubs.
