@@ -39,7 +39,7 @@ from mesures import (  # noqa: E402
     taux_ballon,
 )
 
-from run import charger_config  # noqa: E402
+from run import charger_config, charger_table  # noqa: E402
 from vision.modules.trajectoires.trajectoires import pieds, projeter  # noqa: E402
 
 SYNTHESE = Path(__file__).resolve().parent / "resultats" / "synthese.csv"
@@ -355,7 +355,7 @@ def evaluer(chemin_resultat, chemin_videos):
     # Vérité terrain et calibration du match de l'extrait
     extrait = infos_extrait(videos, metadata["video_id"])
     cfg = charger_config(RACINE / "configs/football.yaml", extrait["match"])
-    table = np.load(RACINE / cfg["calibration"]["table"])
+    table = charger_table(cfg)
     vt = lire_verite(extrait, table, images, centre)
     pred = lire_predictions(resultat, centre)
 

@@ -117,7 +117,12 @@ def personnes_professeur(professeur, tuiles, imgsz, conf):
     list of np.ndarray
         Boîtes (n, 4) x, y, largeur, hauteur dans chaque tuile.
     """
-    sorties = professeur.predict(tuiles, imgsz=imgsz, conf=conf, classes=[0], verbose=False)
+    sorties = []
+    for debut in range(0, len(tuiles), 4):  # par 4, pour la mémoire du GPU
+        lot = tuiles[debut : debut + 4]
+        sorties += professeur.predict(
+            lot, imgsz=imgsz, conf=conf, classes=[0], quantize=16, verbose=False
+        )
     boites = []
     for sortie in sorties:
         xyxy = sortie.boxes.xyxy.cpu().numpy().reshape(-1, 4)

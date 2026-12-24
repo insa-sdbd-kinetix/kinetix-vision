@@ -147,6 +147,50 @@ def etiqueter_equipes(descripteurs, ajuster=None, graine=0):
     )
 
 
+def joueurs_pris_pour_arbitres(
+    images, autres, positions, descripteurs, dimensions, arbitres_max=5, ecart_max=1.7
+):
+    """Joueurs d'une équipe que le détecteur prend pour des arbitres (maillot noir, par exemple).
+
+    Un match compte 1 à 3 arbitres dans le terrain. Si la classe « autre » y voit plus de
+    `arbitres_max` personnes à la fois, elle a pris une équipe pour des arbitres : tous ceux qui
+    portent l'un des deux maillots du terrain redeviennent des joueurs. On compte à plus de 5 m
+    des lignes : plus près, on trouve aussi les remplaçants et le public du bord.
+
+    Parameters
+    ----------
+    images : np.ndarray
+        Image (n,) de chaque détection.
+    autres : np.ndarray
+        Booléens (n,) : détection de la classe « autre ».
+    positions : np.ndarray
+        Positions (n, 2) en mètres, origine au coin du terrain.
+    descripteurs : np.ndarray
+        Descripteurs (n, d) de `descripteurs_maillots`.
+    dimensions : tuple of float
+        (longueur, largeur) du terrain.
+    arbitres_max : int, optional
+        Nombre médian d'« autres » dans le terrain au-delà duquel la classe est fausse.
+    ecart_max : float, optional
+        Écart de couleur au-delà duquel ce n'est pas un maillot d'équipe, voir
+        `etiqueter_equipes`.
+
+    Returns
+    -------
+    np.ndarray
+        Booléens (n,) : détections à compter comme joueurs. Tous faux si la classe est fiable.
+    """
+    images, autres = np.asarray(images), np.asarray(autres, dtype=bool)
+    if not autres.any():
+        return np.zeros(len(autres), dtype=bool)
+    bord = np.minimum(positions, np.asarray(dimensions) - positions).min(axis=1)
+    _, rang = np.unique(images, return_inverse=True)
+    if np.median(np.bincount(rang, autres & (bord > 5.0))) <= arbitres_max:
+        return np.zeros(len(autres), dtype=bool)
+    _, _, ecarts = etiqueter_equipes(descripteurs, ajuster=bord > 5.0)
+    return (bord > 1.0) & (ecarts <= ecart_max)
+
+
 def lisser_equipe(etiquettes, poids, penalite):
     """Équipe la plus probable à chaque instant d'une piste (Viterbi à 2 états).
 
@@ -193,11 +237,23 @@ def groupes_par_image(images):
     return np.split(ordre, np.flatnonzero(np.diff(images[ordre])) + 1)
 
 
-def gardiens(images, ids, positions, dimensions, bande_m=22.0, part_min=0.5, longueur_min=25):
+def gardiens(
+    images,
+    ids,
+    positions,
+    dimensions,
+    autres=None,
+    bande_m=22.0,
+    part_min=0.5,
+    longueur_min=25,
+    recul_max_m=1.0,
+    recul_autre_m=15.0,
+):
     """Pistes de gardiens : le plus souvent la personne la plus proche de sa ligne de but.
 
     On ne regarde que la bande centrale du terrain (à moins de `bande_m` de l'axe), pour ne
-    pas prendre un arbitre de touche ou un joueur au poteau de corner.
+    pas prendre un arbitre de touche ou un joueur au poteau de corner. Une piste qui reste
+    derrière la ligne (ramasseur, photographe, arbitre de but) n'est pas un gardien.
 
     Parameters
     ----------
@@ -207,6 +263,13 @@ def gardiens(images, ids, positions, dimensions, bande_m=22.0, part_min=0.5, lon
         Positions (n, 2) en mètres, origine au coin du terrain.
     dimensions : tuple of float
         (longueur, largeur) du terrain en mètres.
+    autres : np.ndarray or None, optional
+        Booléens (n,) : détection de la classe « autre » (arbitre, staff). Le détecteur confond
+        parfois un gardien avec un arbitre : une piste « autre » n'est pas exclue, mais si elle
+        reste sur la ligne de but (à moins de 2 m, comme un arbitre de but), elle compte comme
+        plus loin de `recul_autre_m`.
+    recul_max_m : float, optional
+        Distance médiane acceptée derrière la ligne de but (erreur de calibration).
 
     Returns
     -------
@@ -215,12 +278,20 @@ def gardiens(images, ids, positions, dimensions, bande_m=22.0, part_min=0.5, lon
     longueur, largeur = dimensions
     x, y = positions[:, 0], positions[:, 1]
     centrale = np.abs(y - largeur / 2) < bande_m
+    recul = np.zeros(len(images))
+    for piste in np.unique(ids):
+        dans_piste = ids == piste
+        x_piste = np.median(x[dans_piste])
+        if x_piste < -recul_max_m or x_piste > longueur + recul_max_m:
+            centrale[dans_piste] = False
+        if autres is not None and min(x_piste, longueur - x_piste) < 2.0:
+            recul[dans_piste] = recul_autre_m * autres[dans_piste].mean()
     profond = np.zeros(len(images), dtype=bool)
     for groupe in groupes_par_image(images):
         groupe = groupe[centrale[groupe]]
         if len(groupe):
-            profond[groupe[np.argmin(x[groupe])]] = True
-            profond[groupe[np.argmax(x[groupe])]] = True
+            profond[groupe[np.argmin((x + recul)[groupe])]] = True
+            profond[groupe[np.argmax((x - recul)[groupe])]] = True
     resultat = set()
     for piste in np.unique(ids):
         dans_piste = ids == piste
@@ -302,7 +373,7 @@ def roles_et_equipes(
         autres = np.zeros(n, dtype=bool)
     # Gardiens cherchés parmi toutes les pistes : le détecteur prend parfois un gardien pour
     # un « autre », et l'arbitre est rarement la personne la plus proche d'un but.
-    pistes_gardiens = gardiens(images, ids, positions, dimensions)
+    pistes_gardiens = gardiens(images, ids, positions, dimensions, autres)
     est_gardien = np.isin(ids, list(pistes_gardiens))
     # Les arbitres et le staff ne votent pas pour le côté des équipes
     pistes_autres = [p for p in np.unique(ids) if autres[ids == p].mean() > 0.5]

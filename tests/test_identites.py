@@ -71,7 +71,7 @@ def test_corrige_un_echange_au_croisement():
 
 
 def test_piste_qui_passe_d_un_joueur_a_l_arbitre():
-    lignes = piste(1, 0, 100, 20.0, A) + piste(1, 100, 200, 21.0, A, autre=0.99)
+    lignes = piste(1, 0, 100, 20.0, A) + piste(1, 103, 200, 21.0, A, autre=0.99)
     lignes += piste(2, 0, 200, 60.0, C, role=1) + piste(3, 0, 200, 70.0, D, role=1)
     d, ids, roles = lancer(lignes)
     assert (roles[(d[:, 1] == 1) & (d[:, 0] < 95)] == 0).all()
@@ -95,3 +95,88 @@ def test_comble_les_trous_courts_seulement():
     assert nouvelles.tolist() == [2, 3, 4]
     assert set(origines) == {1}
     assert np.allclose(comblees[:, 0], [2, 3, 4])
+
+
+def test_joueur_mal_vu_garde_si_l_equipe_est_au_complet():
+    """Même maillot, mais vu à 45 % comme un non-joueur : écarté seulement s'ils sont 12."""
+    adversaires = [piste(20, 0, 60, 95.0, C, role=1)]
+
+    def restants(n_equipiers):
+        lignes = sum((piste(k, 0, 60, 5.0 * k, A) for k in range(1, n_equipiers + 1)), [])
+        d, _, roles = lancer(lignes + piste(15, 0, 60, 80.0, A, autre=0.45) + adversaires[0])
+        return set(roles[d[:, 1] == 15])
+
+    assert restants(10) == {0}
+    assert restants(12) == {AUTRE}
+
+
+def test_arbitre_ecarte_avant_un_joueur_mal_vu():
+    """12 personnes dans l'équipe : l'arbitre sort, pas le joueur que le détecteur voit mal."""
+    lignes = sum((piste(k, 0, 60, 5.0 * k, A) for k in range(1, 11)), [])
+    arbitre = 0.9 * A + 0.25 * BLEU
+    lignes += piste(15, 0, 60, 80.0, A, autre=0.42) + piste(16, 0, 60, 60.0, arbitre, autre=0.2)
+    d, _, roles = lancer(lignes + piste(20, 0, 60, 95.0, C, role=1))
+    assert set(roles[d[:, 1] == 15]) == {0}
+    assert set(roles[d[:, 1] == 16]) == {AUTRE}
+
+
+def test_joueur_pris_pour_un_arbitre_rappele_s_il_manque():
+    """Maillot de l'équipe et 10 équipiers : c'est le 11e. Avec 11 équipiers : un non-joueur."""
+
+    def role(n_equipiers, autre, arbitre=True):
+        lignes = sum((piste(k, 0, 60, 6.0 + 5.0 * k, A) for k in range(n_equipiers)), [])
+        lignes += piste(20, 0, 60, 95.0, C, role=1)
+        if arbitre:
+            lignes += piste(30, 0, 60, 70.0, B, role=AUTRE, autre=0.99)
+        d, _, roles = lancer(lignes + piste(15, 0, 60, 80.0, A, role=AUTRE, autre=autre))
+        return set(roles[d[:, 1] == 15])
+
+    assert role(10, 0.65) == {0}
+    assert role(11, 0.65) == {AUTRE}
+    assert role(10, 0.95) == {AUTRE}  # détecteur sûr de lui
+    assert role(10, 0.65, arbitre=False) == {AUTRE}  # le seul au milieu du jeu : l'arbitre
+
+
+def test_pas_de_changement_de_role_sans_contact():
+    """Le détecteur hésite sur un joueur isolé : même personne, donc même rôle."""
+    lignes = sum((piste(k, 0, 120, 5.0 * k, A) for k in range(1, 4)), [])
+    lignes += piste(20, 0, 120, 95.0, C, role=1)
+    seul = piste(15, 0, 80, 60.0, A) + piste(15, 80, 120, 60.0, A, autre=0.9)
+    d, _, roles = lancer(lignes + seul)
+    assert set(roles[d[:, 1] == 15]) == {0}
+
+
+def test_un_seul_arbitre_central():
+    """Quelqu'un d'étrange au milieu du jeu : arbitre s'il n'y en a pas, joueur sinon."""
+
+    def role(avec_arbitre):
+        lignes = sum((piste(k, 0, 60, 6.0 + 5.0 * k, A) for k in range(9)), [])
+        lignes += piste(20, 0, 60, 95.0, C, role=1)
+        lignes += piste(15, 0, 60, 80.0, 0.75 * A + 0.5 * BLEU, autre=0.25)
+        if avec_arbitre:
+            lignes += piste(30, 0, 60, 70.0, B, role=AUTRE, autre=0.99)
+        d, _, roles = lancer(lignes)
+        return set(roles[d[:, 1] == 15])
+
+    assert role(avec_arbitre=False) == {AUTRE}
+    assert role(avec_arbitre=True) == {0}
+
+
+def test_juge_de_touche_entre_sur_le_terrain():
+    """L'arbitre central est là, mais le détecteur est sûr : pas un joueur."""
+    lignes = sum((piste(k, 0, 100, 6.0 + 5.0 * k, A) for k in range(9)), [])
+    lignes += piste(20, 0, 100, 95.0, C, role=1)
+    lignes += piste(30, 0, 100, 70.0, B, role=AUTRE, autre=0.99)
+    lignes += piste(15, 0, 60, 80.0, B, role=AUTRE, autre=0.99)
+    d, _, roles = lancer(lignes)
+    assert set(roles[d[:, 1] == 15]) == {AUTRE}
+
+
+def test_arbitre_qui_a_pris_la_place_d_un_joueur():
+    """Équipe complète : le douteux au maillot le plus éloigné rend sa place au joueur."""
+    lignes = sum((piste(k, 0, 100, 5.0 + 5.0 * k, A) for k in range(10)), [])
+    lignes += piste(20, 0, 100, 95.0, C, role=1)
+    lignes += piste(30, 0, 100, 70.0, 0.75 * A + 0.5 * BLEU, autre=0.25)
+    d, _, roles = lancer(lignes + piste(15, 0, 100, 80.0, A, role=AUTRE, autre=0.65))
+    assert set(roles[d[:, 1] == 15]) == {0}
+    assert set(roles[d[:, 1] == 30]) == {AUTRE}

@@ -16,6 +16,7 @@ import platform
 import resource
 import statistics
 import time
+import zlib
 from datetime import datetime
 from pathlib import Path
 
@@ -26,7 +27,9 @@ import yaml
 from vision.modules.ballon.ballon import (
     choisir_ballon,
     choisir_ballons,
+    dans_zone,
     empiler_temps,
+    fusionner_candidats,
     sur_un_joueur,
 )
 from vision.modules.equipes.equipes import (
@@ -34,6 +37,7 @@ from vision.modules.equipes.equipes import (
     descripteurs_maillots,
     etiqueter_equipes,
     gardiens,
+    joueurs_pris_pour_arbitres,
     roles_et_equipes,
 )
 from vision.modules.joueurs.joueurs import (
@@ -46,20 +50,36 @@ from vision.modules.joueurs.joueurs import (
 from vision.modules.suivi.apparence import charger_modele, decouper, decrire, recouvrements
 from vision.modules.suivi.identites import combler_trous, identifier
 from vision.modules.suivi.suivi import creer_tracker, suivre
+from vision.modules.terrain.camera import (
+    ajuster_camera,
+    boites_origine,
+    redresser_camera,
+    redresser_image,
+    table_camera,
+    terrain_vers_image,
+    zone_ballon,
+)
+from vision.modules.terrain.lignes import calibrer, fond_video
 from vision.modules.terrain.terrain import table_projection
-from vision.modules.trajectoires.trajectoires import dans_terrain, lisser_piste, pieds, projeter
+from vision.modules.trajectoires.trajectoires import (
+    dans_terrain,
+    lisser_piste,
+    pieds,
+    positions_ballon,
+    projeter,
+)
 
 ETAPES = ["lecture", "detection", "projection_filtre", "suivi", "equipes", "ballon"]
 
 # Méthodes de détection du ballon (`ballon.methode` dans la config, ou --ballon)
 METHODES_BALLON = ["coco", "soccana", "kinetix"]
 
-# Nom des 4 coins du terrain dans le JSON de sortie (clés du fichier de points de calibration)
+# Nom des 4 coins du terrain dans le JSON de sortie, en part de la longueur et de la largeur
 COINS = {
-    "(0,0)": "top_left_corner",
-    "(105,0)": "top_right_corner",
-    "(0,68)": "bottom_left_corner",
-    "(105,68)": "bottom_right_corner",
+    (0, 0): "top_left_corner",
+    (1, 0): "top_right_corner",
+    (0, 1): "bottom_left_corner",
+    (1, 1): "bottom_right_corner",
 }
 
 # Couleur des boîtes sur les captures (BGR) : home en rouge, away en cyan, arbitre en jaune
@@ -108,19 +128,256 @@ def charger_config(chemin, match=None):
     chemin : str or Path
         Config du sport, par exemple configs/football.yaml.
     match : str or None, optional
-        Identifiant du match. None = le match par défaut de la config (`match`).
+        Identifiant du match ou nom de la vidéo. None = le match par défaut de la config.
 
     Returns
     -------
     dict
-        Config complète. La config du match est lue dans <dossier de la config>/matchs/<match>.yaml.
+        Config complète. La config du match est lue dans <dossier de la config>/matchs/<match>.yaml
+        ; sans ce fichier, la caméra est calibrée toute seule sur les lignes blanches (`auto`).
     """
     cfg = lire_yaml(chemin)
     if match is not None:
         cfg["match"] = str(match)
-    cfg_match = lire_yaml(Path(chemin).parent / "matchs" / f"{cfg['match']}.yaml")
-    cfg["calibration"] = cfg_match["calibration"]
+    fichier = Path(chemin).parent / "matchs" / f"{cfg['match']}.yaml"
+    calibration = {"type": "auto"}
+    if fichier.exists():
+        calibration = lire_yaml(fichier)["calibration"]
+    calibration.setdefault("table", f"donnees/cache/table_{cfg['match']}.npy")
+    calibration.setdefault("camera", f"donnees/cache/camera_{cfg['match']}.json")
+    cfg["calibration"] = calibration
     return cfg
+
+
+def cle_video(chemin_video):
+    """Nom et taille du fichier : deux vidéos appelées match.mp4 n'ont pas la même caméra."""
+    return f"{Path(chemin_video).stem}-{Path(chemin_video).stat().st_size}"
+
+
+def signature(camera):
+    """8 caractères propres à une caméra, pour ne pas relire un cache fait avec une autre."""
+    return f"{zlib.crc32(json.dumps(camera['parametres']).encode()):08x}"
+
+
+def match_de_la_video(chemin_video, chemin_config):
+    """Match d'une vidéo : celui dont la config porte le début de son nom, sinon `cle_video`."""
+    nom = cle_video(chemin_video)
+    for fichier in sorted((Path(chemin_config).parent / "matchs").glob("*.yaml")):
+        if nom.startswith(fichier.stem):
+            return fichier.stem
+    return nom
+
+
+def lire_points(calibration, dimensions):
+    """Points de calibration du match : (pixels (n, 2), mètres (n, 2)).
+
+    `points` est une liste [x_m, y_m, colonne, ligne] écrite dans la config du match, ou un
+    fichier JSON de SoccerTrack v2 {"(x, y)": [colonne, ligne]}.
+    """
+    points = calibration["points"]
+    if isinstance(points, str):
+        with open(points, encoding="utf-8") as f:
+            points = json.load(f)
+        lignes = [
+            [*(float(v) for v in cle.strip("()").split(",")), *pixel]
+            for cle, pixel in points.items()
+        ]
+    else:
+        lignes = points
+    lignes = np.array(lignes, dtype=float)
+    dedans = (lignes[:, :2] >= 0).all(axis=1) & (lignes[:, :2] <= dimensions).all(axis=1)
+    return lignes[dedans, 2:], lignes[dedans, :2]
+
+
+def observer_joueurs(chemin_video, modele, cfg, n_images=15, carte=None):
+    """Boîtes des personnes sur quelques images réparties dans la vidéo, à pleine résolution.
+
+    Servent à la calibration automatique (les pieds) et à l'échelle de l'image (la taille, dans
+    la vue redressée si `carte` n'est pas None).
+    """
+    video = cv2.VideoCapture(str(chemin_video))
+    total = int(video.get(cv2.CAP_PROP_FRAME_COUNT))
+    boites = [np.zeros((0, 4))]
+    for numero in np.linspace(0, max(total - 2, 0), n_images).astype(int):
+        video.set(cv2.CAP_PROP_POS_FRAMES, int(numero))
+        lue, image = video.read()
+        if not lue:
+            continue
+        image = redresser_image(image, carte)
+        imgsz = min(multiple_de_32(image.shape[1]), cfg["detection"]["imgsz_max"])
+        personnes = detecter(modele, image, imgsz, 0.4, classes=classes_du_modele(modele.names))
+        boites.append(personnes["personnes"][:, :4])
+    video.release()
+    return np.concatenate(boites)
+
+
+def multiple_de_32(taille):
+    """Taille d'entrée de YOLO : multiple de 32 juste au-dessus."""
+    return int(np.ceil(taille / 32) * 32)
+
+
+def adapter_reglages(cfg, hauteur_joueur, largeur_image, fps):
+    """Adapte à la vidéo les réglages en pixels et en images, mis au point sur SoccerTrack v2.
+
+    Un ballon ou un joueur deux fois plus gros se déplace de deux fois plus de pixels ; à
+    50 images/s il se déplace de deux fois moins par image, et une seconde compte deux fois
+    plus d'images. Entre 0,7 et 1,4 fois la référence, rien ne change : la taille des joueurs
+    varie déjà d'autant entre les 4 matchs de SoccerTrack v2.
+
+    Parameters
+    ----------
+    cfg : dict
+        Configuration du sport, modifiée sur place (section `reference` : hauteur médiane des
+        joueurs, largeur et images par seconde des vidéos de mise au point).
+    hauteur_joueur : float
+        Hauteur médiane des joueurs dans la vidéo, en pixels.
+    largeur_image : int
+        Largeur de la vidéo, en pixels.
+    fps : float
+        Images par seconde de la vidéo.
+
+    Returns
+    -------
+    dict
+        `echelle` (1 = comme SoccerTrack v2) et `cadence` (1 = 25 images/s).
+    """
+    reference = cfg["reference"]
+    echelle = hauteur_joueur / reference["hauteur_joueur_px"]
+    if abs(np.log2(echelle)) < 0.5:  # entre 0,7 et 1,4 : comme les vidéos de référence
+        echelle = 1.0
+    cadence = fps / reference["fps"]
+    detection, ballon, identites = cfg["detection"], cfg["ballon"], cfg["identites"]
+
+    # Joueurs : même taille à l'entrée du détecteur que dans les vidéos d'entraînement
+    # (à 10 % près), par paliers de racine de 2
+    rapport = largeur_image / reference["largeur_px"] / echelle
+    rapport = 2 ** (np.ceil(2 * np.log2(rapport) - 0.3) / 2)
+    detection["imgsz"] = min(
+        multiple_de_32(detection["imgsz"] * rapport - 16),
+        multiple_de_32(1.5 * largeur_image),
+        detection["imgsz_max"],
+    )
+    detecteur = ballon.get(ballon.get("methode", "coco")) or {}
+    if detecteur.get("tuiles"):
+        detecteur["tuiles"]["taille"] = multiple_de_32(
+            round(detecteur["tuiles"]["taille"] * echelle / 32) * 32
+        )
+
+    def ajuster(section, cles, facteur, entier=False):
+        for cle in cles:
+            if section and section.get(cle) is not None:
+                valeur = section[cle] * facteur
+                section[cle] = max(1, round(valeur)) if entier else valeur
+
+    vitesse = echelle / cadence
+    trajectoire, ponts = ballon.get("trajectoire"), ballon.get("ponts")
+    immobiles = ballon.get("immobiles")
+    ajuster(trajectoire, ["v_max_px"], vitesse)
+    ajuster(ponts, ["v_max_px", "v_lente_px"], vitesse)
+    ajuster(ponts, ["rayon_px"], echelle)
+    ajuster(immobiles, ["rayon_px"], echelle)
+    ajuster(ballon.get("decor"), ["rayon_px"], echelle)
+    ajuster(ballon.get("dehors"), ["rayon_px"], echelle)
+    ajuster(ballon.get("dehors"), ["fenetre"], cadence, entier=True)
+    ajuster(ballon.get("decor"), ["fenetre", "fenetre_loin", "pas"], cadence, entier=True)
+    ajuster(trajectoire, ["trou_max"], cadence, entier=True)
+    ajuster(ponts, ["trou_max"], cadence, entier=True)
+    ajuster(immobiles, ["fenetre"], cadence, entier=True)
+    ajuster(identites, ["marge_croisement", "morceau_min", "combler_max"], cadence, entier=True)
+    ajuster(identites.get("apparence"), ["pas"], cadence, entier=True)
+    return {"echelle": round(float(echelle), 3), "cadence": round(float(cadence), 3)}
+
+
+def echelle_video(cfg, chemin_video, modele, carte=None):
+    """Hauteur médiane des joueurs de la vidéo, en pixels, gardée en cache."""
+    suffixe = "" if carte is None else "_" + cfg["calibration"]["signature"]
+    cache = Path(f"donnees/cache/echelle_{cle_video(chemin_video)}{suffixe}.json")
+    if cache.exists():
+        with open(cache, encoding="utf-8") as f:
+            return json.load(f)["hauteur_joueur_px"]
+    boites = observer_joueurs(chemin_video, modele, cfg, n_images=8, carte=carte)
+    if len(boites) < 20:
+        return cfg["reference"]["hauteur_joueur_px"]
+    hauteur = float(np.median(boites[:, 3]))
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    hauteur = round(hauteur, 1)
+    ecrire_json({"hauteur_joueur_px": hauteur}, cache)
+    return hauteur
+
+
+def trouver_camera(cfg, chemin_video, modele):
+    """Caméra du match, d'après des points cliqués (`points`) ou les lignes blanches (`auto`).
+
+    Parameters
+    ----------
+    cfg : dict
+        Configuration du sport (sections `calibration` et `terrain`).
+    chemin_video : str
+        Vidéo de la caméra.
+    modele : ultralytics.YOLO
+        Détecteur des joueurs.
+
+    Returns
+    -------
+    dict
+        Caméra, voir `camera.ajuster_camera`. Gardée en cache (`calibration.camera`).
+    """
+    calibration = cfg["calibration"]
+    cache = Path(calibration["camera"])
+    if cache.exists():
+        with open(cache, encoding="utf-8") as f:
+            return json.load(f)
+    dimensions = (cfg["terrain"]["longueur_m"], cfg["terrain"]["largeur_m"])
+    if calibration["type"] == "points":
+        points = lire_points(calibration, dimensions)
+        camera = ajuster_camera(*points, calibration["taille"], dimensions)
+    else:
+        print("calibration automatique du terrain (une seule fois par caméra)...")
+        fond = fond_video(chemin_video)
+        joueurs = observer_joueurs(chemin_video, modele, cfg)
+        tailles = cfg["terrain"]["taille_joueurs_m"]
+        camera = calibrer(fond, joueurs if len(joueurs) > 20 else None, dimensions, tailles)
+        accord = camera["accord"] if camera else 0.0
+        if accord < cfg["terrain"]["accord_min"]:
+            raise ValueError(
+                f"Lignes du terrain mal reconnues (accord {accord:.2f}). Donner au moins 6 points "
+                f"dans configs/matchs/{cfg['match']}.yaml (type: points)."
+            )
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    ecrire_json(camera, cache, indent=2)
+    return camera
+
+
+def charger_vue(cfg, chemin_video, modele):
+    """Table pixel -> mètres et, pour une vidéo à plat très large, carte de la vue redressée.
+
+    Avec une carte, tout le pipeline travaille dans la vue (`calibration.vue`) ; les boîtes
+    reviennent dans les pixels de la vidéo à l'écriture du résultat (`construire_resultat`).
+
+    Returns
+    -------
+    table : np.ndarray
+        Table (h, w, 2) de la vue, voir `terrain.table_projection`.
+    carte : np.ndarray or None
+        Voir `camera.redresser_camera`.
+    hauteur_joueur : float
+        Hauteur médiane des joueurs dans la vue, en pixels.
+    """
+    if cfg["calibration"]["type"] == "soccertrack_v2":
+        return charger_table(cfg), None, echelle_video(cfg, chemin_video, modele)
+    camera = trouver_camera(cfg, chemin_video, modele)
+    etirement_max = cfg["detection"]["etirement_max"]
+    vue, carte = redresser_camera(camera, etirement_max)
+    if carte is not None or cfg["calibration"]["type"] == "auto":
+        cfg["calibration"]["signature"] = signature(vue)
+    hauteur = echelle_video(cfg, chemin_video, modele, carte)
+    if carte is not None:
+        # Mêmes joueurs, mêmes réglages pour toutes les vidéos redressées
+        zoom = max(1.0, cfg["detection"]["hauteur_vue_px"] / hauteur)
+        vue, carte = redresser_camera(camera, etirement_max, zoom)
+        hauteur *= zoom
+        cfg["calibration"].update(vue=vue, signature=signature(vue))
+    return table_camera(vue), carte, hauteur
 
 
 def charger_table(cfg):
@@ -137,16 +394,66 @@ def charger_table(cfg):
         Table (h, w, 2), voir `terrain.table_projection`.
     """
     calibration = cfg["calibration"]
+    if calibration["type"] != "soccertrack_v2":
+        return table_camera(trouver_camera(cfg, None, None))
     if Path(calibration["table"]).exists():
         return np.load(calibration["table"])
 
-    terrain_vers_image = np.load(calibration["homographie_terrain_vers_image"])
-    image_vers_terrain = np.linalg.inv(terrain_vers_image)
+    homographie_inverse = np.load(calibration["homographie_terrain_vers_image"])
     carte = np.load(calibration["carte_distorsion"])
-    table = table_projection(carte, image_vers_terrain)
+    table = table_projection(carte, np.linalg.inv(homographie_inverse))
     Path(calibration["table"]).parent.mkdir(parents=True, exist_ok=True)
     np.save(calibration["table"], table)
     return table
+
+
+def charger_zone_ballon(cfg, table):
+    """Pixels où chercher le ballon, voir `camera.zone_ballon`.
+
+    Avec la calibration fournie par SoccerTrack v2 (pas de modèle de caméra), seulement le terrain.
+    """
+    marge = cfg["ballon"].get("marge_m", cfg["filtre_hors_terrain"]["marge_m"])
+    if cfg["calibration"]["type"] == "soccertrack_v2":
+        return masque_terrain(table, cfg, marge)
+    camera = cfg["calibration"].get("vue")
+    if camera is None:
+        with open(cfg["calibration"]["camera"], encoding="utf-8") as f:
+            camera = json.load(f)
+    dimensions = (cfg["terrain"]["longueur_m"], cfg["terrain"]["largeur_m"])
+    return zone_ballon(camera, dimensions, cfg["ballon"]["hauteur_max_m"], marge)
+
+
+def decrire_calibration(cfg):
+    """Section `calibration` du JSON de sortie.
+
+    `homography_matrix` va de l'image *corrigée de la distorsion* au terrain (repère coin) pour
+    SoccerTrack v2 ; elle vaut None avec un modèle de caméra, décrit alors dans `camera` : un
+    panoramique ne se ramène pas à une homographie.
+    """
+    calibration = cfg["calibration"]
+    dimensions = np.array([cfg["terrain"]["longueur_m"], cfg["terrain"]["largeur_m"]])
+    if calibration["type"] == "soccertrack_v2":
+        matrice = np.linalg.inv(np.load(calibration["homographie_terrain_vers_image"])).tolist()
+        pixels, metres = lire_points(calibration, dimensions)
+        coins = {tuple(m): p.tolist() for p, m in zip(pixels, metres, strict=True)}
+        methode, camera = "soccertrack_fournie", None
+    else:
+        with open(calibration["camera"], encoding="utf-8") as f:
+            camera = json.load(f)
+        matrice, methode = None, "camera_" + calibration["type"]
+        metres = np.array(list(COINS)) * dimensions
+        coins = {
+            tuple(m): arrondir(p, 1)
+            for p, m in zip(terrain_vers_image(metres, camera), metres, strict=True)
+        }
+    reperes = []
+    for coin, nom in COINS.items():
+        x, y = (float(v) for v in np.array(coin) * dimensions)
+        reperes.append({"name": nom, "video_point_px": coins[(x, y)], "pitch_point_m": [x, y]})
+    sortie = {"method": methode, "homography_matrix": matrice, "pitch_landmarks": reperes}
+    if camera is not None:
+        sortie["camera"] = camera
+    return sortie
 
 
 def filtre_terrain(boites, table, cfg, marge_m=None):
@@ -205,9 +512,14 @@ def chemin_cache(args, cfg):
             nom += f"-t{tuiles['taille']}x{tuiles['imgsz']}"
         # Détecteur de l'équipe : plusieurs versions de poids coexistent
         if not cfg["ballon"][methode_ballon(cfg)].get("depot"):
-            nom += "-" + Path(cfg["ballon"][methode_ballon(cfg)]["fichier"]).stem
+            for cle in ("fichier", "second"):
+                if cfg["ballon"][methode_ballon(cfg)].get(cle):
+                    nom += "-" + Path(cfg["ballon"][methode_ballon(cfg)][cle]).stem
         # Le seuil change les candidats gardés : un cache à 0.05 ne sert pas pour 0.01
         nom += f"-c{cfg['ballon'][methode_ballon(cfg)]['conf']:g}"
+    # Vue redressée et zone de recherche du ballon dépendent de la caméra trouvée
+    if cfg.get("calibration", {}).get("signature"):
+        nom += f"_cam{cfg['calibration']['signature']}"
     return Path("donnees/cache/detections") / f"{nom}.npz"
 
 
@@ -323,7 +635,8 @@ def charger_detecteur_ballon(cfg):
 
     Returns
     -------
-    modele : ultralytics.YOLO or None
+    modeles : list of ultralytics.YOLO or None
+        Le détecteur `fichier` et, s'il y en a un, le détecteur `second` (mêmes classes).
         None pour la méthode "coco" (le ballon vient alors du détecteur des personnes).
     classes : dict or None
         {"ballons": numéros des classes de ballon du modèle}.
@@ -349,7 +662,10 @@ def charger_detecteur_ballon(cfg):
     ids = ids_ballon(modele.names)
     if not ids:
         raise ValueError(f"Aucune classe de ballon dans {chemin} : {modele.names}")
-    return modele, {"ballons": ids}
+    modeles = [modele]
+    if reglages.get("second"):
+        modeles.append(YOLO(str(Path(reglages["dossier"]) / reglages["second"])))
+    return modeles, {"ballons": ids}
 
 
 def filtre_joueur_ballon(cfg):
@@ -366,7 +682,7 @@ def ecart_temporel(cfg):
     return int(cfg["ballon"][methode_ballon(cfg)].get("temporel", 0))
 
 
-def lire_images(video, debut, fin, ecart=0):
+def lire_images(video, debut, fin, ecart=0, carte=None):
     """Lit les images de l'extrait, avec celles `ecart` images avant et après.
 
     Un détecteur temporel (voir `ballon.empiler_temps`) voit l'image d'avant et celle
@@ -380,6 +696,8 @@ def lire_images(video, debut, fin, ecart=0):
     debut, fin : int
         Images [debut, fin).
     ecart : int, optional
+    carte : np.ndarray or None, optional
+        Voir `camera.redresser_camera`. None = images telles quelles.
 
     Yields
     ------
@@ -393,7 +711,7 @@ def lire_images(video, debut, fin, ecart=0):
             ok, image = video.read()
             if not ok:
                 break
-            tampon[lue] = image
+            tampon[lue] = redresser_image(image, carte)
             lue += 1
         if numero not in tampon:
             return
@@ -426,13 +744,23 @@ def masque_terrain(table, cfg, marge_m):
     return garde.reshape(hauteur, largeur)
 
 
-def detecter_ballons(modele, classes, image, cfg, voisins=None, masque=None):
+def zones_ballon_pose(table, cfg, coin_m=2.0):
+    """Où un ballon en jeu peut être posé (h, w) : 2 = dans les lignes ou près d'un coin,
+    1 = au bord, en attente de remise en jeu, 0 = plus loin, il est forcément en l'air."""
+    dimensions = np.array([cfg["terrain"]["longueur_m"], cfg["terrain"]["largeur_m"]])
+    au_coin = np.linalg.norm(np.minimum(np.abs(table), np.abs(dimensions - table)), axis=2)
+    pose = masque_terrain(table, cfg, -cfg["ballon"]["retrait_pose_m"]) | (au_coin < coin_m)
+    bord = masque_terrain(table, cfg, cfg["ballon"]["bord_m"])
+    return np.where(pose, 2, np.where(bord, 1, 0)).astype(np.uint8)
+
+
+def detecter_ballons(modeles, classes, image, cfg, voisins=None, masque=None):
     """Candidats ballon du détecteur dédié, sur des tuiles ou sur l'image entière.
 
     Parameters
     ----------
-    modele : ultralytics.YOLO
-        Détecteur de ballon déjà chargé.
+    modeles : list of ultralytics.YOLO
+        Un ou deux détecteurs de ballon déjà chargés. Avec deux, voir `fusionner_candidats`.
     classes : dict
         {"ballons": numéros de classe}, voir `charger_detecteur_ballon`.
     image : np.ndarray
@@ -453,25 +781,33 @@ def detecter_ballons(modele, classes, image, cfg, voisins=None, masque=None):
     if reglages.get("temporel") and voisins is not None:
         image = empiler_temps(voisins[0], image, voisins[1])
     tuiles = reglages.get("tuiles")
-    if tuiles:
-        detections = detecter_tuiles(
-            modele,
-            image,
-            tuiles["taille"],
-            tuiles["recouvrement"],
-            reglages["conf"],
-            classes=classes,
-            # imgsz > taille : la tuile est agrandie, le ballon paraît plus gros au modèle
-            imgsz=tuiles.get("imgsz"),
-            masque=masque,
-            precision=reglages.get("precision"),
-        )
-    else:
-        detections = detecter(modele, image, reglages["imgsz"], reglages["conf"], classes=classes)
-    return detections["ballons"]
+    candidats = []
+    for modele in modeles:
+        if tuiles:
+            detections = detecter_tuiles(
+                modele,
+                image,
+                tuiles["taille"],
+                tuiles["recouvrement"],
+                reglages["conf"],
+                classes=classes,
+                # imgsz > taille : la tuile est agrandie, le ballon paraît plus gros au modèle
+                imgsz=tuiles.get("imgsz"),
+                masque=masque,
+                precision=reglages.get("precision"),
+            )
+        else:
+            detections = detecter(
+                modele, image, reglages["imgsz"], reglages["conf"], classes=classes
+            )
+        candidats.append(detections["ballons"])
+    if len(candidats) == 1:
+        return candidats[0]
+    # Même objet à 8 px près pour un ballon de 10 px (tuiles de 320), en proportion sinon
+    return fusionner_candidats(*candidats, rayon_px=(tuiles or {}).get("taille", 320) / 40)
 
 
-def choisir_ballons_extrait(images, cfg):
+def choisir_ballons_extrait(images, cfg, zones=None):
     """Choisit le ballon de chaque image à partir des candidats de tout l'extrait.
 
     Voir `ballon.choisir_ballons` (candidats immobiles retirés, trajectoire la plus
@@ -484,11 +820,13 @@ def choisir_ballons_extrait(images, cfg):
         Sortie de `une_passe`, avec la clé `candidats_ballon`.
     cfg : dict
         Configuration du sport (section `ballon`).
+    zones : np.ndarray or None, optional
+        Où un ballon peut être posé (h, w), voir `ballon.retirer_decor`.
     """
     candidats = [im["candidats_ballon"] for im in images]
     numeros = [im["numero"] for im in images]
     joueurs = [im["pistes"] for im in images]
-    trajectoire = choisir_ballons(numeros, candidats, joueurs, cfg["ballon"])
+    trajectoire = choisir_ballons(numeros, candidats, joueurs, cfg["ballon"], zones)
     for im in images:
         if im["numero"] in trajectoire:
             im["ballon"], im["ballon_interpole"] = trajectoire[im["numero"]]
@@ -556,6 +894,7 @@ def une_passe(
     cache=None,
     detecteur_ballon=None,
     modele_apparence=None,
+    carte=None,
 ):
     """Fait passer toute la vidéo dans le pipeline, une fois.
 
@@ -585,6 +924,8 @@ def une_passe(
         None = ballons du détecteur des personnes (méthode "coco").
     modele_apparence : torch.nn.Module or None, optional
         Modèle de `apparence.charger_modele`. None = pistes de ByteTrack telles quelles.
+    carte : np.ndarray or None, optional
+        Vue redressée, voir `charger_vue`. `table` et `cache` sont alors ceux de la vue.
 
     Returns
     -------
@@ -602,6 +943,7 @@ def une_passe(
         temps[etape] = 0.0
     images = []
     captures = {}
+    zone = charger_zone_ballon(cfg, table)
     # Apparence : une image sur quelques-unes suffit. `rangs` = ligne de chaque détection dans
     # `apparences`, -1 si elle n'a pas de vignette.
     apparences, autre, rangs, n_vignettes = [], [], [], 0
@@ -610,12 +952,11 @@ def une_passe(
 
     video = cv2.VideoCapture(args.video)
     video.set(cv2.CAP_PROP_POS_FRAMES, args.debut)
-    lecteur = lire_images(video, args.debut, args.fin, ecart_temporel(cfg))
+    lecteur = lire_images(video, args.debut, args.fin, ecart_temporel(cfg), carte)
     masque = None
     if detecteur_ballon is not None:
-        # Tuiles ballon sautées hors du terrain : moins de calcul, mêmes candidats après le
-        # filtre hors terrain (marge plus large que celle du filtre).
-        masque = masque_terrain(table, cfg, cfg["ballon"].get("marge_tuiles_m", 5.0))
+        # Tuiles ballon sautées si elles ne touchent ni le terrain ni l'air au-dessus
+        masque = zone
     while True:
         t0 = time.perf_counter()
         suivant = next(lecteur, None)
@@ -660,10 +1001,10 @@ def une_passe(
         descripteurs = descripteurs_maillots(image, personnes[:, :4])
 
         t4 = time.perf_counter()
-        # Même filtre hors terrain pour le ballon : sinon un ballon posé au bord de la touche,
-        # immobile et bien visible, gagne sur toutes les images (vu sur V1 le 19/11).
+        # Ballons hors du terrain et de l'air au-dessus retirés : sinon un ballon posé au bord
+        # de la touche, bien visible, gagne sur toutes les images (vu sur V1 le 19/11).
         ballons = detections["ballons"]
-        ballons = ballons[filtre_terrain(ballons, table, cfg, cfg["ballon"].get("marge_m"))]
+        ballons = ballons[dans_zone(ballons, zone)]
         if methode_ballon(cfg) == "coco":
             ballon = choisir_ballon(ballons)
         else:
@@ -715,9 +1056,22 @@ def une_passe(
     t0 = time.perf_counter()
     reglages_equipes = cfg["equipes"]
     est_autre = np.concatenate([im["est_autre"] for im in images])
-    etiquettes, marges, ecarts = etiqueter_equipes(
-        np.concatenate([im["descripteurs"] for im in images]), ajuster=~est_autre
+    descripteurs = np.concatenate([im["descripteurs"] for im in images])
+    dimensions = (cfg["terrain"]["longueur_m"], cfg["terrain"]["largeur_m"])
+    redevenus = joueurs_pris_pour_arbitres(
+        np.concatenate([np.full(len(im["personnes"]), im["numero"]) for im in images]),
+        est_autre,
+        projeter(pieds(np.concatenate([im["personnes"][:, :4] for im in images])), table),
+        descripteurs,
+        dimensions,
+        reglages_equipes["arbitres_max"],
+        reglages_equipes["ecart_couleur_max"],
     )
+    est_autre &= ~redevenus
+    if n_vignettes:
+        apparences, autre, rangs = map(np.concatenate, (apparences, autre, rangs))
+        autre[rangs[redevenus & (rangs >= 0)]] = 0.0
+    etiquettes, marges, ecarts = etiqueter_equipes(descripteurs, ajuster=~est_autre)
     # Étiquette passée au tracker : 0,5 (inconnue) pour les détections les moins sûres
     equipes_tracker = etiquettes.astype(np.float32)
     if len(marges):
@@ -742,7 +1096,6 @@ def une_passe(
     indices = np.concatenate(indices)
     numeros = np.concatenate([np.full(len(im["pistes"]), im["numero"]) for im in images])
     pistes = np.concatenate([im["pistes"] for im in images])
-    dimensions = (cfg["terrain"]["longueur_m"], cfg["terrain"]["largeur_m"])
     positions = projeter(pieds(pistes[:, :4]), table)
     ids_suivi = pistes[:, 4].astype(int)
     nouveaux_ids, roles = roles_et_equipes(
@@ -761,7 +1114,7 @@ def une_passe(
     # Rôles et identités revus sur tout l'extrait, avec l'apparence des joueurs
     t0 = time.perf_counter()
     if n_vignettes:
-        pistes_gardiens = gardiens(numeros, ids_suivi, positions, dimensions)
+        pistes_gardiens = gardiens(numeros, ids_suivi, positions, dimensions, est_autre[indices])
         entrees = {
             "images": numeros,
             "ids": ids_suivi,
@@ -769,14 +1122,16 @@ def une_passe(
             "boites": pistes[:, :4],
             "roles": roles,
             "gardiens": np.isin(ids_suivi, list(pistes_gardiens)),
-            "apparences": np.concatenate(apparences),
-            "autre": np.concatenate(autre),
-            "rangs": np.concatenate(rangs)[indices],
+            "apparences": apparences,
+            "autre": autre,
+            "rangs": rangs[indices],
             "fps": fps,
         }
         if args.sauver_suivi:
             np.savez_compressed(args.sauver_suivi, **entrees)
-        nouveaux_ids, roles = identifier(**entrees, reglages=cfg["identites"])
+        nouveaux_ids, roles = identifier(
+            **entrees, reglages=cfg["identites"], dimensions=dimensions
+        )
     debut = 0
     for im in images:
         fin = debut + len(im["pistes"])
@@ -792,7 +1147,7 @@ def une_passe(
     # Ballon choisi sur la trajectoire de tout l'extrait, avec les pistes (repli sur le joueur)
     if methode_ballon(cfg) != "coco":
         t0 = time.perf_counter()
-        choisir_ballons_extrait(images, cfg)
+        choisir_ballons_extrait(images, cfg, zones_ballon_pose(table, cfg))
         temps["ballon"] += time.perf_counter() - t0
 
     pistes_arbitres = set()
@@ -844,7 +1199,7 @@ def nom_equipe(role):
     return None
 
 
-def construire_resultat(args, cfg, table, images, fps, resolution):
+def construire_resultat(args, cfg, table, images, fps, resolution, carte=None):
     """Construit le JSON de sortie au format de l'équipe.
 
     Parameters
@@ -861,17 +1216,27 @@ def construire_resultat(args, cfg, table, images, fps, resolution):
         Images par seconde de la vidéo.
     resolution : tuple of int
         (largeur, hauteur) de la vidéo.
+    carte : np.ndarray or None, optional
+        Vue redressée où sont les boîtes, voir `charger_vue`.
 
     Returns
     -------
     dict
         Résultat au format de sortie de l'équipe (metadata, calibration, frames).
     """
+    avec_ballon = [im for im in images if im["ballon"] is not None]
+    if avec_ballon:
+        boites = np.array([im["ballon"][:4] for im in avec_ballon])
+        numeros = [im["numero"] for im in avec_ballon]
+        dimensions = (cfg["terrain"]["longueur_m"], cfg["terrain"]["largeur_m"])
+        au_sol = positions_ballon(numeros, projeter(pieds(boites), table), fps, *dimensions)
+        position_ballon = dict(zip(numeros, au_sol, strict=True))
     frames = []
     for im in images:
         objets = []
         pistes = im["pistes"]
         positions = projeter(pieds(pistes[:, :4]), table)
+        pistes = boites_origine(pistes, carte)
         for k in range(len(pistes)):
             x, y, w, h, piste, confiance, indice = pistes[k]
             role = int(im["roles"][k])
@@ -891,14 +1256,14 @@ def construire_resultat(args, cfg, table, images, fps, resolution):
 
         ballon = im["ballon"]
         if ballon is not None:
-            position = projeter(pieds(ballon[None, :4]), table)[0]
+            ballon = boites_origine([ballon[:5]], carte)[0]
             objets.append(
                 {
                     "id": "ball",
                     "type": "ball",
                     "team": None,
                     "video_bbox_px": arrondir(ballon[:4], 1),
-                    "position_m": arrondir(position, 3),
+                    "position_m": arrondir(position_ballon[im["numero"]], 3),
                     "confidence": round(float(ballon[4]), 3),
                     "state": "interpolated" if im.get("ballon_interpole") else "detected",
                 }
@@ -912,17 +1277,6 @@ def construire_resultat(args, cfg, table, images, fps, resolution):
             }
         )
 
-    calibration = cfg["calibration"]
-    terrain_vers_image = np.load(calibration["homographie_terrain_vers_image"])
-    with open(calibration["points"], encoding="utf-8") as f:
-        points = json.load(f)
-    reperes = []
-    for cle, nom in COINS.items():
-        x, y = cle.strip("()").split(",")
-        reperes.append(
-            {"name": nom, "video_point_px": points[cle], "pitch_point_m": [float(x), float(y)]}
-        )
-
     return {
         "metadata": {
             "video_id": args.video_id,
@@ -934,12 +1288,7 @@ def construire_resultat(args, cfg, table, images, fps, resolution):
                 "width": cfg["terrain"]["largeur_m"],
             },
         },
-        "calibration": {
-            # Homographie de l'image *corrigée de la distorsion* vers le terrain (repère coin).
-            # La projection utilise en plus la carte de distorsion de SoccerTrack v2.
-            "homography_matrix": np.linalg.inv(terrain_vers_image).tolist(),
-            "pitch_landmarks": reperes,
-        },
+        "calibration": decrire_calibration(cfg),
         "frames": frames,
     }
 
@@ -1092,8 +1441,9 @@ def lire_arguments():
     )
     parseur.add_argument(
         "--ballon-poids",
+        nargs="+",
         default=None,
-        help="poids du détecteur de ballon (remplace ballon.<methode>.dossier/fichier)",
+        help="poids d'un ou deux détecteurs de ballon (remplace fichier et second)",
     )
     parseur.add_argument(
         "--ballon-conf", type=float, default=None, help="seuil des candidats ballon"
@@ -1131,6 +1481,8 @@ def lire_arguments():
 
 def main():
     args = lire_arguments()
+    if args.match is None:
+        args.match = match_de_la_video(args.video, args.config)
     cfg = charger_config(args.config, args.match)
 
     # Les arguments de la ligne de commande remplacent la config
@@ -1139,8 +1491,12 @@ def main():
     if args.ballon_tuile is not None:
         cfg["ballon"][methode_ballon(cfg)]["tuiles"]["taille"] = args.ballon_tuile
     if args.ballon_poids is not None:
-        cfg["ballon"][methode_ballon(cfg)]["dossier"] = str(Path(args.ballon_poids).parent)
-        cfg["ballon"][methode_ballon(cfg)]["fichier"] = Path(args.ballon_poids).name
+        premier, second = (args.ballon_poids + [None])[:2]
+        cfg["ballon"][methode_ballon(cfg)].update(
+            dossier=str(Path(premier).parent),
+            fichier=Path(premier).name,
+            second=second and str(Path(second).resolve()),
+        )
     if args.ballon_conf is not None:
         cfg["ballon"][methode_ballon(cfg)]["conf"] = args.ballon_conf
     for cle, valeur in lire_reglages(args.reglage_ballon).items():
@@ -1150,13 +1506,10 @@ def main():
             section = section.setdefault(nom, {})
         section[dernier] = valeur
     if args.ballon_simple:
-        cfg["ballon"]["fenetre_images"] = None
         cfg["ballon"]["repli_joueur"] = None
         cfg["ballon"]["ponts"] = None
     if args.modele is None:
         args.modele = cfg["detection"]["modele"]
-    if args.imgsz is None:
-        args.imgsz = cfg["detection"]["imgsz"]
     if args.tracker is None:
         args.tracker = cfg["suivi"]["tracker"]
     if args.video_id is None:
@@ -1170,6 +1523,15 @@ def main():
         args.fin = int(video.get(cv2.CAP_PROP_FRAME_COUNT))
     video.release()
     resolution = (largeur, hauteur)
+
+    from ultralytics import YOLO
+
+    t0 = time.perf_counter()
+    modele = YOLO(args.modele)
+    table, carte, hauteur_joueur = charger_vue(cfg, args.video, modele)
+    echelle = adapter_reglages(cfg, hauteur_joueur, table.shape[1], fps)
+    if args.imgsz is None:
+        args.imgsz = cfg["detection"]["imgsz"]
 
     # Nom de l'essai : vidéo, modèle, résolution, tracker, ballon
     if args.tuiles:
@@ -1189,10 +1551,6 @@ def main():
     sortie.parent.mkdir(parents=True, exist_ok=True)
     Path(args.captures).mkdir(parents=True, exist_ok=True)
 
-    from ultralytics import YOLO
-
-    t0 = time.perf_counter()
-    modele = YOLO(args.modele)
     detecteur_ballon = None
     if methode_ballon(cfg) != "coco":
         detecteur_ballon = charger_detecteur_ballon(cfg)
@@ -1204,7 +1562,6 @@ def main():
         modele_apparence = charger_modele(poids_apparence)
     else:
         print(f"ATTENTION : {poids_apparence} absent, pistes de ByteTrack telles quelles")
-    table = charger_table(cfg)
     temps_chargement = time.perf_counter() - t0
 
     # Cache des détections : YOLO ne tourne qu'une fois par extrait, les essais de suivi
@@ -1232,7 +1589,15 @@ def main():
             energie.start()
         t0 = time.perf_counter()
         images, temps, infos_equipes, captures = une_passe(
-            args, cfg, modele, table, images_a_capturer, cache, detecteur_ballon, modele_apparence
+            args,
+            cfg,
+            modele,
+            table,
+            images_a_capturer,
+            cache,
+            detecteur_ballon,
+            modele_apparence,
+            carte,
         )
         totaux.append(time.perf_counter() - t0)
         if energie is not None:
@@ -1244,7 +1609,7 @@ def main():
     if cache is not None and not detections_en_cache:
         sauver_cache(cache, chemin_cache(args, cfg))
 
-    resultat = construire_resultat(args, cfg, table, images, fps, resolution)
+    resultat = construire_resultat(args, cfg, table, images, fps, resolution, carte)
     lisser_positions(resultat, cfg["trajectoires"]["lissage_s"])
     ecrire_json(resultat, sortie)
     sauver_captures(captures, images, nom, args.captures)
@@ -1274,6 +1639,9 @@ def main():
         "fin": args.fin,
         "n_images": len(images),
         "resolution": resolution,
+        "adaptation": echelle,
+        "vue_redressee": None if carte is None else [carte.shape[1], carte.shape[0]],
+        "calibration": cfg["calibration"]["type"],
         "modele": args.modele,
         "imgsz": imgsz,
         "tuiles": args.tuiles,

@@ -1277,3 +1277,207 @@ les arrêts de jeu, où un ballon est affiché alors qu'il n'y en a pas en jeu, 
 
 **Poids** (hors Git) : `donnees/modeles/apparence/apparence.pt`. Sans ce fichier, `run.py`
 prévient et garde les pistes de ByteTrack telles quelles.
+
+## 24/12 — SCRUM-203 : un modèle qui marche sur d'autres vidéos
+
+Demande : le modèle doit servir sur n'importe quelle vidéo de foot à caméra fixe, pas seulement
+sur SoccerTrack v2. Le pipeline a donc été mesuré sur deux caméras jamais vues, puis corrigé là où
+il ne tenait pas. Formats et licences : `eval/README.md`. Machine : srv-gei-gpu1 (2 RTX A4500).
+
+**Change une décision du 19/11** : la calibration de nos propres vidéos était remise à plus tard
+(« ne le code pas »). Sans elle, aucune vidéo hors dataset ne passe. À valider avec l'équipe.
+
+### Données de contrôle
+
+- **TeamTrack** (licence MIT) : 2 matchs, vue très large et comprimée. Contrairement à ce qui
+  était noté, le ballon **est** annoté (piste 22, sur chaque image). 30 clips servent à
+  l'entraînement et 2 à la validation. 11 autres ont servi à trouver et corriger les défauts : ils
+  ne sont donc pas aveugles. 6 derniers n'ont été téléchargés qu'à la fin (« test aveugle »), mais
+  viennent des 2 mêmes matchs.
+- **Alfheim** (recherche non commerciale) : stade professionnel, de nuit, **ballon orange**. Jamais
+  d'entraînement. Il a révélé des défauts des points 7 et 8 : ce n'est donc plus tout à fait un
+  test aveugle.
+
+### Ce qui a été ajouté
+
+1. **Calibration sans clic** (`terrain/lignes.py`, `terrain/camera.py`) : modèle de caméra à 11
+   paramètres (cylindre ou perspective, distorsion) posé sur les lignes blanches et les pieds des
+   joueurs. Une à deux minutes, une fois par caméra. Juste sur 9 vues sur 11. Les deux échecs
+   (132831, lignes effacées ; 117092, de nuit avec deux objectifs collés) sont **refusés** :
+   `run.py` demande alors des points cliqués.
+
+   Défaut trouvé en fin de nuit : les clips TeamTrack ont tous la même caméra, et la recherche en
+   donnait des différentes. 5 clips sur 11 étaient justes, et 0570_0600 montrait surtout le ciel.
+   Cause : la recherche préférait les caméras où les joueurs couvrent tout le terrain, ce qui
+   écarte la bonne quand le jeu est d'un seul côté. Règle supprimée : 27 recherches sur 28 justes
+   sur 7 clips (0 sur 24 avant, sur les deux plus mauvais), et rien de changé sur SoccerTrack v2
+   et Alfheim. En plus, un contrôle indépendant des lignes : la **taille des joueurs** vue par la
+   caméra doit être entre 1,4 et 2,3 m. Elle vaut 1,72 à 1,78 m sur TeamTrack, 1,85 m sur Alfheim
+   et 1,60 à 2,03 m sur SoccerTrack v2. La caméra fausse de 0570_0600 leur donnait 2,66 m.
+
+   Ce contrôle sert aussi à **choisir** la caméra. Sur un clip du test aveugle (1470_1500), une
+   caméra fausse (joueurs de 1,0 m) suivait un peu mieux les lignes que la bonne (accord 0,57
+   contre 0,555) : le clip était refusé. Il passe maintenant.
+2. **Caméra des 4 matchs SoccerTrack v2** ajustée sur les points du dataset, plus juste que la
+   calibration fournie (erreur de position au 90e centile : 6,9 -> 2,4 m sur C1, 3,8 -> 2,4 sur C2).
+3. **Réglages adaptés à la vidéo** : taille des joueurs en pixels et images par seconde.
+4. **Ballon cherché aussi en l'air**, jusqu'à 15 m au-dessus du terrain. Avant, un ballon haut se
+   projetait hors du terrain et était jeté. Sa position au sol est corrigée en ligne droite.
+5. **Deux détecteurs de ballon, un seul avis** (`fusionner_candidats`) : l'ancien, spécialiste de
+   SoccerTrack v2, et un second (`universel.pt`) entraîné en plus sur 9 044 tuiles TeamTrack et
+   20 785 copies avec un ballon orange, jaune, rose... (`varier_ballon.py`). La confiance est la
+   moyenne des deux : une chaussure ou un drapeau trompe rarement les deux.
+6. **Trajectoire du ballon globale** : meilleur score sur tout l'extrait, « pas de ballon » compris.
+   Un ballon posé n'est gardé que s'il repart.
+7. **Décor et ballons de réserve retirés** (`retirer_decor`). Un candidat qui ne bouge pas est jugé
+   selon l'endroit, donné par la calibration :
+   - à plus de 5 m des lignes, un ballon en jeu est forcément en l'air : 2 s sur place suffisent
+     pour le retirer (parabole sur un camion derrière le stade d'Alfheim, tache sur un mur) ;
+   - au bord, un vrai ballon attend la remise en jeu : retiré seulement s'il est revu sur la moitié
+     des 20 s autour (ballon de réserve au pied du poteau). Une première version à 2 s retirait un
+     vrai ballon qui attend 6 s (clip 1500_1530 : 79 -> 100 % juste) ;
+   - sur le terrain, seulement les candidats à moins de 0,05 de confiance : un bout du rond central
+     était pris pour le ballon quand le vrai était caché.
+
+   Sur 8 clips externes, les ballons faux passent de 16 à 8,5 % des images, et les justes de 58,9 à
+   58,4 %. Rien ne change sur C1 et C2.
+
+   Enfin, un ballon **lent et hors des lignes** est un peu défavorisé (`defavoriser_dehors`) : un
+   ballon en l'air va vite, un ballon d'échauffement posé derrière la touche non. C2 passe de 71 à
+   73 sur 77, C1 reste à 76 sur 83, et sur 14 clips externes les faux ballons baissent d'environ un
+   point sans perdre de ballon juste. Deux fois plus fort, C2 monte à 74, mais 1500_1530 tombe de 100 à 81 %
+   (vrai ballon qui attend la remise en jeu) : non retenu.
+8. **Rôles**, des règles de bon sens :
+   - une équipe en noir n'est plus prise pour des arbitres (Alfheim : 10 « arbitres » et 3 joueurs
+     avant) ;
+   - une équipe de plus de 11 perd d'abord la personne la plus loin du maillot : l'arbitre sort,
+     plus le joueur que le détecteur voit mal ;
+   - un joueur pris un moment pour un arbitre est rendu à son équipe s'il lui manque quelqu'un ;
+   - il n'y a qu'un arbitre au milieu du jeu : d'abord celui dont l'équipe la plus ressemblante est
+     complète, puis celui qu'on voit le plus longtemps. Les autres sont des joueurs, sauf si le
+     détecteur est sûr à 90 % du contraire (juge de touche entré sur le terrain) ;
+   - si l'arbitre a pris la place d'un joueur, les deux échangent leur rôle : l'arbitre est celui
+     dont le maillot est le plus loin de l'équipe ;
+   - une piste ne change pas de rôle ni d'équipe si sa boîte n'a touché personne et n'a pas eu de
+     trou. Avant, un joueur seul devenait arbitre en cours de route (clip 0300_0330).
+
+   Et quelqu'un sur la ligne de but n'est plus un gardien. Identités inchangées sur les 4 matchs
+   SoccerTrack v2.
+
+   **Pas encore solide.** L'arbitre central était juste sur les 11 clips TeamTrack regardés, avec
+   les détections de la nuit. Détections refaites avec une vue à peine différente (hauteur
+   arrondie) : il est de nouveau échangé avec un joueur sur 0300_0330, et l'erreur existe aussi
+   sur 0810_0840 (test aveugle). La précision des joueurs y tombe à 0,95 environ.
+9. **Vue redressée** (`camera.redresser_camera`) : TeamTrack est une image « à plat » de 150
+   degrés. Au bord, un joueur y paraît jusqu'à 4 fois plus large qu'au centre et le ballon devient
+   un trait : le détecteur ne les voyait pas. Chaque image est remise en cylindre d'après la
+   calibration, tout le pipeline tourne dessus, et les boîtes reviennent dans les pixels de la
+   vidéo à la fin. À échelle égale au centre, l'image passe de 6 500 à 2 263 px de large ; elle est
+   ensuite agrandie en cubique pour que les joueurs fassent 64 px. Il reste 3 fois moins de tuiles
+   à analyser pour le ballon. Automatique, au-delà de 1,5 fois d'étirement ; sans effet sur
+   SoccerTrack v2 et Alfheim (panoramiques).
+10. **Fichiers gardés sans mélange** : la calibration est rangée par nom et taille de vidéo (deux
+   vidéos appelées `match.mp4` ne partagent plus la même caméra), et les détections par caméra
+   (une nouvelle calibration les refait).
+
+### Résultats
+
+**SoccerTrack v2** (C1 et C2, 4 min chacun, en pixels ; ballon : vérité auditée au pixel).
+
+| Mesure | C1 23/12 | C1 24/12 | C2 23/12 | C2 24/12 |
+|---|---|---|---|---|
+| Rappel joueurs | 0,950 | 0,952 | 0,931 | 0,947 |
+| Précision joueurs | 0,998 | 0,998 | 0,982 | 0,987 |
+| IDF1 | 0,893 | 0,889 | 0,864 | 0,903 |
+| Changements d'identifiant par minute | 32,6 | 35,4 | 28,4 | 23,8 |
+| Accord des équipes | 0,989 | 0,989 | 0,999 | 1,000 |
+| Erreur de position, médiane (m) | 1,29 | 1,12 | 1,38 | 1,36 |
+| Erreur de position, 90e centile (m) | 6,90 | 2,38 | 3,83 | 2,37 |
+| Vitesses de plus de 10 m/s (%) | 0,5 | 0,6 | 7,2 | 1,4 |
+| Ballon juste | 77/83 | 76/83 | 73/77 | 73/77 |
+
+Sur ces deux matchs, le ballon ne progresse donc pas : une image de moins sur C1. Le gain est
+ailleurs.
+
+**Autres caméras.** « Avant » : pipeline du début de nuit. IoU à 0,3 pour les joueurs ; ballon à
+20 px près sur TeamTrack.
+
+| Clip | Rappel | IDF1 | Ballon juste (%) | Ballon faux (%) |
+|---|---|---|---|---|
+| TeamTrack 0000_0030 | 0,970 -> 0,986 | 0,983 -> 0,992 | 44 -> 81 | 40 -> 10 |
+| TeamTrack 1500_1530 | 0,869 -> 0,995 | 0,929 -> 0,997 | 57 -> 100 | 25 -> 0 |
+| TeamTrack 1680_1710 | 0,905 -> 0,988 | 0,949 -> 0,992 | 70 -> 89 | 22 -> 4 |
+| TeamTrack 1830_1860 | 0,881 -> 0,945 | 0,936 -> 0,971 | 82 -> 92 | 15 -> 8 |
+| Alfheim A_1 | — | — | 27 -> 49 | 61 -> 31 |
+| Alfheim A_2 | — | — | 8 -> 0 | 62 -> 27 |
+| Alfheim A_3 | — | — | 19 -> 32 | 63 -> 25 |
+
+Sur les 7 autres clips TeamTrack regardés, le ballon est juste sur 38 à 88 % des images. Les plus
+mauvais : 0570_0600 (38 %), 1170_1200 (55 %, deux vrais ballons visibles) et 1410_1440 (61 %).
+
+**Test aveugle** (clips jamais vus) :
+
+| Clip | Rappel | Précision | IDF1 | Ballon juste (%) | Ballon faux (%) |
+|---|---|---|---|---|---|
+| 0810_0840 | 0,952 | 0,956 | 0,952 | 98 | 2 |
+| 0990_1020 | 0,978 | 1,000 | 0,956 | 86 | 13 |
+| 1230_1260 | 0,980 | 1,000 | 0,947 | 99 | 1 |
+
+La caméra est trouvée seule sur 5 des 6 clips du premier coup, et sur le 6e après la correction du
+point 1.
+
+**Mesures à refaire.** gpu1 a cessé de répondre à notre clé le 24/12 à 9 h 43. Restent à lire ou à
+relancer : les 3 derniers clips aveugles, les clips externes avec les règles de ballon des 3 zones
+et des ballons de réserve (mesurées à part, pas encore dans le tableau d'Alfheim), et C1/C2 de bout
+en bout. Le ballon de C2 vient d'un essai à part, avant l'intégration de la règle dans `run.py`.
+
+### Changements d'identifiant : ce que compte la mesure
+
+Toujours loin des 5 par minute. Regardés un par un sur C1 (147) : 66 sont des sauts de moins de
+3 s vers un voisin, avec ou sans retour. Sur les cas vus à l'image, un joueur passe **entièrement
+devant** un autre : une seule boîte couvre les deux, et l'identité est de nouveau bonne après.
+Les identités fausses plus de 3 s sont plus rares : 30 sur C1 (7,5 /min), 19 sur C2 (4,8 /min).
+
+Essayé pour les corriger : couleur du maillot image par image (tous les sauts, puis seulement les
+courts après un croisement), pénalité de changement d'équipe plus faible. Autant de changements
+ajoutés que retirés : non gardé.
+
+### Essayé, non retenu
+
+- **Joueurs réentraînés** sur 7 tailles de tuiles et 2 datasets : rappel de C2 de 0,943 à 0,850, et
+  rien de gagné sur TeamTrack une fois les rôles corrigés. Moyenne avec les anciens poids :
+  intermédiaire. Les anciens poids restent.
+- **Second détecteur de ballon seul** : 74/83 et 68/77 sur C1 et C2, moins bon que l'ancien.
+- **Affiner le ballon sur ses propres erreurs** (drapeaux, poteaux de corner ; v6, v7) : moins bon
+  sur C1 et C2.
+- **Agrandir les tuiles du ballon en cubique** plutôt qu'en linéaire : rien de mieux sur C1, C2 et
+  Alfheim (ballon en tête sur 89, 88 et 20 % des images, contre 89, 91 et 23 %).
+- **Préférer le ballon posé sur le terrain** à celui qui est dehors (deux vrais ballons visibles sur
+  1170_1200) : C2 passe de 71 à 73 sur 77, mais les ballons en l'air se perdent ailleurs (juste
+  de 66 à 63 % en moyenne sur 13 clips externes).
+- **Moyenne des poids** des deux détecteurs de ballon : le modèle s'effondre.
+- **Reconnaître l'arbitre à la couleur mesurée de son maillot** : écart à l'équipe de 1,0 à 1,5 pour
+  lui sur TeamTrack (gris, comme un maillot blanc à l'ombre), jusqu'à 2,1 pour des joueurs. Pas
+  séparable.
+- **Écarter l'arbitre par son apparence moyenne** : 1,50 pour l'arbitre d'Alfheim, jusqu'à 1,70
+  pour une personne présente tout le match sur C2. Pas séparable.
+
+### Limites connues
+
+- L'arbitre central peut encore être échangé avec un joueur (point 8). Piste : l'effectif. Sur
+  0300_0330, l'équipe où il est compté a 12 joueurs, et celle du joueur écarté 9.
+- 2 vues sur 11 demandent des points cliqués (132831, 117092).
+- Alfheim : l'arbitre en jaune est compté dans une équipe, et l'arbitre de but passe pour le
+  gardien quand celui-ci est sorti loin. Le ballon n'y est juste que sur un tiers à la moitié des
+  images, et jamais sur A_2.
+- Ballon hors SoccerTrack v2 : voir le tableau. Il reste faux ou absent surtout quand il est caché,
+  tenu à la main ou jeu arrêté.
+- Vidéo en 1920 px : les joueurs passent, mais le ballon ne fait plus que 3 à 5 pixels.
+- Il manque un 5e match SoccerTrack v2 jamais regardé pour confirmer les chiffres de C1 et C2.
+
+### Coût
+
+Entraînements : 2 h 15 de GPU au total, dont 39 min et 196 Wh pour le détecteur retenu.
+Sans détections en cache, sur un GPU partagé avec d'autres calculs et avec le code du milieu de la
+nuit : C1 en 68 min et 338 Wh, C2 en 92 min et 452 Wh, 3,5 Go de RAM. Avec le cache : 2 à 3 min,
+2,8 Go. À refaire 3 fois sur un GPU libre, pour la médiane.

@@ -50,9 +50,39 @@ vérifié sur 12 images réparties dans le clip et à l'œil).
 distorsion** (cartes `mapx`, au format OpenCV int16) vers le terrain, dans le repère avec
 l'origine au coin. Elle ne marche pas sur l'image brute.
 
-### TeamTrack
+### TeamTrack (24/12)
 
-Pas encore étudié.
+[TeamTrack](https://atomscott.github.io/TeamTrack), licence MIT, lu sur le
+[miroir Hugging Face](https://huggingface.co/datasets/trackbench/teamtrack) (vidéos et
+`annotations/boxes.parquet`). Sert à mesurer le pipeline sur une caméra jamais vue, et à entraîner.
+
+- 66 clips de foot de 30 s (`F_20200220_1_*`, `F_20220220_1_*`), 2 matchs, 6500 × 1000, 25 im/s,
+  750 images : image rectiligne très large, comprimée (~10 Mo par clip). `*_fisheye_*` =
+  handball, `Q*` = basket ;
+- boîtes `x, y, w, h` en pixels, une par piste et par image. Pistes 0 à 10 et 11 à 21 : les deux
+  équipes ; **piste 22 : le ballon**, annoté à la main sur chaque image, aussi en l'air, flou ou
+  caché. Arbitres non annotés. Le ballon annoté est parfois décalé de 20 à 30 px pendant une
+  frappe (images 402 à 439 de `F_20200220_1_0600_0630`, vu à l'œil) : à 20 px de tolérance, notre
+  ballon, juste, y est compté faux ;
+- boîtes des joueurs plus larges que celles de SoccerTrack v2 (IoU médiane 0,6 avec nos
+  détections) : `evaluer_externe.py` apparie à IoU ≥ 0,3 ;
+- clips de mesure, jamais dans l'entraînement, regardés pour corriger les défauts :
+  `F_20200220_1_{0000_0030,0300_0330,0570_0600,0600_0630,0720_0750}` et
+  `F_20220220_1_{1170_1200,1410_1440,1500_1530,1680_1710,1830_1860,1950_1980}` (les trois derniers
+  = test officiel) ;
+- test aveugle, ne rien régler dessus : `F_20200220_1_{0540_0570,0690_0720,0810_0840}` et
+  `F_20220220_1_{0990_1020,1230_1260,1470_1500}`.
+
+### Alfheim (24/12)
+
+[Alfheim](https://datasets.simula.no/alfheim/) (Simula), match Tromsø – Tottenham du 28/11/2013,
+de nuit, stade professionnel, panoramique 4450 × 2000, 25 im/s, segments `.h264` de 3 s.
+**Recherche non commerciale seulement ; interdiction d'identifier les joueurs ou d'établir leurs
+statistiques.** Sert uniquement à mesurer, jamais à entraîner.
+
+- `ball/track/<segment>_track.txt` : « image x y » du ballon en pixels sur chaque image,
+  à 20 – 30 px près (vérifié à l'œil sur 21 images), y compris hors du terrain ;
+- positions des joueurs de Tromsø au capteur (ZXY), non utilisées.
 
 ## Protocole de mesure (depuis le 24/11, SCRUM-122)
 

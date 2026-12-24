@@ -63,11 +63,15 @@ def separer_maillots(moyennes, etiquettes, regularisation=10.0, tours=10):
 
 
 def lisser_etats(couts, penalite):
-    """Suite d'états la moins chère (Viterbi) ; chaque changement coûte `penalite`."""
+    """Suite d'états la moins chère (Viterbi) ; chaque changement coûte `penalite`.
+
+    `penalite` : un nombre, ou un par ligne (n,) pour le changement juste avant cette ligne.
+    """
     n, k = couts.shape
+    penalite = np.broadcast_to(penalite, n)
     cumul, retour = couts[0].copy(), np.zeros((n, k), dtype=int)
     for t in range(1, n):
-        mieux = cumul.min() + penalite
+        mieux = cumul.min() + penalite[t]
         retour[t] = np.where(cumul <= mieux, np.arange(k), cumul.argmin())
         cumul = np.minimum(cumul, mieux) + couts[t]
     etats = np.empty(n, dtype=int)
@@ -86,13 +90,44 @@ def plus_proches(references, valeurs):
     )
 
 
-def equipe_par_apparence(images, ids, apparences, autre, rangs, roles, fps, penalite):
+def changement_possible(images, vues, touche, marge):
+    """Une piste a-t-elle pu passer d'une personne à une autre avant chacune de ses vignettes ?
+
+    Seulement si sa boîte en a touché une autre, ou si la piste a eu un trou, à `marge` images
+    près. Sinon c'est la même personne, même si le détecteur change d'avis en cours de route.
+
+    Parameters
+    ----------
+    images : np.ndarray
+        Images (n,) d'une piste, dans l'ordre.
+    vues : np.ndarray
+        Images (m,) qui ont une vignette, dans l'ordre.
+    touche : np.ndarray
+        Booléens (n,) : la boîte en touche une autre.
+    marge : int
+
+    Returns
+    -------
+    np.ndarray
+        Booléens (m,).
+    """
+    trous = np.flatnonzero(np.diff(images) > 1)
+    doutes = np.sort(np.concatenate([images[touche], images[trous], images[trous + 1]]))
+    precedentes = np.concatenate([vues[:1], vues[:-1]])
+    return np.searchsorted(doutes, vues + marge, "right") > np.searchsorted(
+        doutes, precedentes - marge, "left"
+    )
+
+
+def equipe_par_apparence(images, ids, boites, apparences, autre, rangs, roles, fps, penalite):
     """Équipe ou non-joueur de chaque détection, constante par morceaux le long des pistes.
 
     Parameters
     ----------
     images, ids : np.ndarray
         Image et piste (n,) de chaque détection.
+    boites : np.ndarray
+        Boîtes (n, 4) : x, y, largeur, hauteur.
     apparences, autre : np.ndarray
         Descripteurs (m, d) et probabilité « pas un joueur » (m,) des vignettes.
     rangs : np.ndarray
@@ -103,7 +138,8 @@ def equipe_par_apparence(images, ids, apparences, autre, rangs, roles, fps, pena
     fps : float
         Images par seconde.
     penalite : float
-        Coût d'un changement d'équipe le long d'une piste.
+        Coût d'un changement d'équipe le long d'une piste, là où il est possible (voir
+        `changement_possible`).
 
     Returns
     -------
@@ -131,6 +167,7 @@ def equipe_par_apparence(images, ids, apparences, autre, rangs, roles, fps, pena
     joueur = np.clip(1 - p, 0.03, 0.97)
     couts = -np.log(np.column_stack([joueur * (1 - proba_1), joueur * proba_1, 1 - joueur]))
 
+    touche = dans_un_croisement(images, boites, np.zeros(len(ids)), 0.01)
     rang_vue = np.full(len(ids), -1)
     rang_vue[vues] = np.arange(len(vues))
     for piste in np.unique(ids):
@@ -140,7 +177,8 @@ def equipe_par_apparence(images, ids, apparences, autre, rangs, roles, fps, pena
         if len(avec) == 0:
             etats[lignes] = np.bincount(roles[lignes], minlength=3).argmax()
             continue
-        suite = lisser_etats(couts[rang_vue[avec]], penalite)
+        possible = changement_possible(images[lignes], images[avec], touche[lignes], int(fps))
+        suite = lisser_etats(couts[rang_vue[avec]], np.where(possible, penalite, np.inf))
         etats[lignes] = suite[plus_proches(images[avec], images[lignes])]
     return etats
 
@@ -364,18 +402,165 @@ def regrouper(m, fps, reglages):
         groupe[groupe == b] = a
 
 
-def preparer(images, ids, positions, boites, roles, gardiens, apparences, autre, rangs, fps, regl):
+def suites(images, ids, etats):
+    """Numéro (n,) de chaque suite de détections d'une même piste avec le même rôle."""
+    ordre = np.lexsort((images, ids))
+    change = (np.diff(ids[ordre]) != 0) | (np.diff(etats[ordre]) != 0)
+    numeros = np.empty(len(ids), dtype=int)
+    numeros[ordre] = np.r_[0, np.cumsum(change)]
+    return numeros
+
+
+def dans_le_jeu(positions, dimensions, retrait_m=5.0):
+    """Booléens (n,) : à plus de `retrait_m` mètres des lignes, donc ni staff ni juge de touche."""
+    return np.minimum(positions, np.asarray(dimensions) - positions).min(axis=1) >= retrait_m
+
+
+def rappeler_joueurs(
+    images,
+    pistes,
+    etats,
+    positions,
+    gardiens,
+    apparences,
+    autre,
+    rangs,
+    dimensions,
+    joueurs_max,
+    etrangete_max=1.79,
+    etrangete_sure=1.35,
+):
+    """Rend à son équipe un joueur que le détecteur prend un moment pour un arbitre.
+
+    Il n'est rendu que s'il manque quelqu'un à son équipe à ce moment-là. L'étrangeté d'une
+    personne est sa distance au maillot (1 = joueur médian) plus la probabilité, d'après le
+    détecteur, qu'elle ne soit pas un joueur.
+
+    - Près des lignes (2 à 5 m), un juge de touche est possible : étrangeté de `etrangete_max`
+      au plus.
+    - Au milieu du jeu, il n'y a qu'un arbitre, l'arbitre central ; les autres sont des joueurs,
+      sauf si le détecteur est sûr à 90 % du contraire (juge de touche entré sur le terrain).
+      L'arbitre central est d'abord celui dont le détecteur est sûr ou dont l'équipe la plus
+      ressemblante est complète, puis celui qu'on voit le plus longtemps.
+    - L'arbitre central a pu être pris pour un joueur. Si une personne de l'équipe est douteuse
+      (étrangeté de plus de `etrangete_sure`), présente en même temps que le candidat et plus
+      loin du maillot que lui (0,1 au moins), les deux échangent leur rôle.
+
+    Returns
+    -------
+    np.ndarray
+        Rôle (n,), copie corrigée de `etats`.
+    """
+    etats = etats.copy()
+    au_milieu = dans_le_jeu(positions, dimensions)
+    dedans = dans_le_jeu(positions, dimensions, retrait_m=2.0)
+    centres, normales, effectifs = [], [], []
+    for equipe in (0, 1):
+        ici = (etats == equipe) & (rangs >= 0) & ~gardiens
+        if not ici.any():
+            return etats
+        a = apparences[rangs[ici]]
+        centres.append(a.mean(axis=0))
+        distances = np.linalg.norm(a - centres[-1], axis=1)
+        _, groupe = np.unique(pistes[ici], return_inverse=True)
+        normales.append(np.median(np.bincount(groupe, distances) / np.bincount(groupe)))
+        effectifs.append(np.bincount(images[etats == equipe], minlength=images.max() + 1))
+    candidats, douteux = [], []
+    for piste in np.unique(pistes[dedans & ~gardiens]):
+        lignes = np.flatnonzero(pistes == piste)
+        vues = rangs[lignes[rangs[lignes] >= 0]]
+        if len(vues) < 3 or dedans[lignes].mean() < 0.5:
+            continue
+        loin = [
+            np.linalg.norm(apparences[vues] - centres[e], axis=1).mean() / max(normales[e], 1e-6)
+            for e in (0, 1)
+        ]
+        refus, role = autre[vues].mean(), etats[lignes[0]]
+        milieu = au_milieu[lignes].mean() >= 0.5
+        if role == AUTRE:
+            etrangete, equipe = min(loin) + refus, int(np.argmin(loin))
+            if milieu or etrangete <= etrangete_max:
+                candidats.append((etrangete, min(loin), refus, equipe, milieu, lignes))
+        elif milieu and loin[role] + refus > etrangete_sure:
+            douteux.append((loin[role], role, lignes))
+
+    def ordre(candidat):
+        etrangete, _, refus, equipe, milieu, lignes = candidat
+        if not milieu or etrangete <= etrangete_sure:
+            return 0, 0, etrangete
+        manque = np.median(effectifs[equipe][images[lignes]]) < joueurs_max
+        return 1, manque and refus < 0.9, -len(lignes)
+
+    candidats.sort(key=ordre)
+    arbitre_central = np.zeros(images.max() + 1, dtype=bool)
+
+    def ecarter(lignes, equipe):
+        etats[lignes] = AUTRE
+        effectifs[equipe][images[lignes]] -= 1
+        arbitre_central[images[lignes]] = True
+
+    for etrangete, loin, refus, equipe, milieu, lignes in candidats:
+        quand = images[lignes]
+        seul = arbitre_central[quand].mean() <= 0.8
+        complete = np.median(effectifs[equipe][quand]) >= joueurs_max
+        if milieu and refus < 0.9 and (complete or seul):
+            rivaux = [
+                (d, k)
+                for k, (d, e, siennes) in enumerate(douteux)
+                if e == equipe
+                and d > loin + 0.1
+                and np.isin(quand, images[siennes]).mean() > 0.5
+                and etats[siennes[0]] == equipe
+            ]
+            if rivaux:
+                ecarter(douteux[max(rivaux)[1]][2], equipe)
+                seul = False
+        est_arbitre = refus >= 0.9 or (seul and etrangete > etrangete_sure)
+        if milieu and est_arbitre:
+            arbitre_central[quand] = True
+        elif np.median(effectifs[equipe][quand]) < joueurs_max:
+            etats[lignes] = equipe
+            effectifs[equipe][quand] += 1
+        elif milieu:
+            arbitre_central[quand] = True
+    return etats
+
+
+def preparer(
+    images,
+    ids,
+    positions,
+    boites,
+    roles,
+    gardiens,
+    apparences,
+    autre,
+    rangs,
+    fps,
+    regl,
+    dimensions=(105.0, 68.0),
+):
     """Étapes 1 et 2 : rôles, joueurs, morceaux et leur résumé (voir `identifier`)."""
     etats = equipe_par_apparence(
-        images, ids, apparences, autre, rangs, roles, fps, regl["penalite_equipe"]
+        images, ids, boites, apparences, autre, rangs, roles, fps, regl["penalite_equipe"]
     )
     # Le gardien ne porte pas la couleur de son équipe : on garde celle de `roles_et_equipes`
     etats[gardiens] = roles[gardiens]
     # Une piste qui change d'équipe devient plusieurs pistes
-    ordre = np.lexsort((images, ids))
-    change = (np.diff(ids[ordre]) != 0) | (np.diff(etats[ordre]) != 0)
-    pistes = np.empty(len(ids), dtype=int)
-    pistes[ordre] = np.r_[0, np.cumsum(change)]
+    pistes = suites(images, ids, etats)
+    etats = rappeler_joueurs(
+        images,
+        pistes,
+        etats,
+        positions,
+        gardiens,
+        apparences,
+        autre,
+        rangs,
+        dimensions,
+        regl.get("joueurs_max", 11),
+    )
+    pistes = suites(images, ids, etats)
 
     j = np.flatnonzero(etats != AUTRE)
     if len(j) == 0:
@@ -409,13 +594,33 @@ def attribuer(images, pistes, morceaux, groupes, debuts):
     return ids
 
 
-def intrus(images, ids, equipes, positions, gardiens, apparences, autre, rangs, seuil, fps):
+def intrus(
+    images,
+    ids,
+    equipes,
+    positions,
+    gardiens,
+    apparences,
+    autre,
+    rangs,
+    seuil,
+    fps,
+    arbitre_present,
+    dimensions=(105.0, 68.0),
+    joueurs_max=11,
+):
     """Personnes comptées comme joueurs à tort : décision par personne, sur tout l'extrait.
 
     - Gardiens : un seul par but. Une autre personne présente en même temps près du même but
       (ramasseur, remplaçant derrière la ligne) n'est pas un gardien.
     - Autres : distance moyenne au maillot de l'équipe (1 = joueur médian) plus probabilité
-      « pas un joueur » au-dessus de `seuil`.
+      « pas un joueur » au-dessus de `seuil`, pour quelqu'un qui ne porte pas le maillot
+      (distance de plus de 1,15). Sauf s'il est au milieu du jeu alors que l'arbitre central y
+      est déjà (`arbitre_present`, un booléen par image) et que l'équipe n'est pas trop
+      nombreuse : c'est un joueur.
+    - Équipe de plus de `joueurs_max` personnes en même temps (médiane sur les images de la
+      personne) : on écarte la plus loin du maillot parmi les douteuses (0,1 sous le seuil).
+      Un joueur mal vu, souvent au premier plan, passe ainsi après l'arbitre.
 
     Returns
     -------
@@ -424,6 +629,7 @@ def intrus(images, ids, equipes, positions, gardiens, apparences, autre, rangs, 
     """
     personnes = np.unique(ids[ids >= 0])
     lignes = {i: np.flatnonzero(ids == i) for i in personnes}
+    dedans = dans_le_jeu(positions, dimensions)
     au_but = {i: gardiens[lignes[i]].mean() > 0.5 for i in personnes}
     ecartes, titulaires = [], []
     milieu = np.median(positions[:, 0])
@@ -454,12 +660,36 @@ def intrus(images, ids, equipes, positions, gardiens, apparences, autre, rangs, 
                 etrangete[i] = distances[miennes].mean(), autre[rangs[ici]][miennes].mean()
         if etrangete:
             normale = np.median([d for d, _ in etrangete.values()])
-            ecartes += [i for i, (d, a) in etrangete.items() if d / normale + a > seuil]
+            loin = {i: d / normale for i, (d, _) in etrangete.items()}
+            etrangete = {i: loin[i] + a for i, (_, a) in etrangete.items()}
+            presents = (equipes == equipe) & (ids >= 0) & ~np.isin(ids, ecartes)
+            effectif = np.bincount(images[presents], minlength=images.max() + 1)
+            surs = {i: loin[i] > 1.15 and etrangete[i] > seuil for i in loin}
+            for i in sorted(loin, key=lambda i: (surs[i], loin[i]), reverse=True):
+                siennes = images[presents & (ids == i)]
+                if etrangete[i] <= seuil - 0.1 or not len(siennes):
+                    continue
+                en_trop = np.median(effectif[siennes]) > joueurs_max
+                en_jeu = dedans[lignes[i]].mean() > 0.5 and arbitre_present[siennes].mean() > 0.8
+                if en_trop or (surs[i] and not en_jeu):
+                    ecartes.append(i)
+                    effectif[siennes] -= 1
     return ecartes
 
 
 def identifier(
-    images, ids, positions, boites, roles, gardiens, apparences, autre, rangs, fps, reglages
+    images,
+    ids,
+    positions,
+    boites,
+    roles,
+    gardiens,
+    apparences,
+    autre,
+    rangs,
+    fps,
+    reglages,
+    dimensions=(105.0, 68.0),
 ):
     """Rôle et identifiant de chaque détection, revus sur tout l'extrait.
 
@@ -479,6 +709,8 @@ def identifier(
         Images par seconde.
     reglages : dict
         Section `identites` de la config.
+    dimensions : tuple of float, optional
+        (longueur, largeur) du terrain, en mètres.
 
     Returns
     -------
@@ -489,12 +721,25 @@ def identifier(
         Rôle (n,) : 0, 1 ou AUTRE.
     """
     etats, pistes, j, morceaux, resume = preparer(
-        images, ids, positions, boites, roles, gardiens, apparences, autre, rangs, fps, reglages
+        images,
+        ids,
+        positions,
+        boites,
+        roles,
+        gardiens,
+        apparences,
+        autre,
+        rangs,
+        fps,
+        reglages,
+        dimensions,
     )
     bruts = pistes + len(ids)  # non-joueurs : leur piste, numérotée après tous les groupes
     if len(j):
         groupes = regrouper(resume, fps, reglages)
         bruts[j] = attribuer(images[j], pistes[j], morceaux, groupes, resume["debut"])
+        arbitre_present = np.zeros(images.max() + 1, dtype=bool)
+        arbitre_present[images[(etats == AUTRE) & dans_le_jeu(positions, dimensions)]] = True
         ecartes = intrus(
             images[j],
             bruts[j],
@@ -506,6 +751,9 @@ def identifier(
             rangs[j],
             reglages["etrangete_max"],
             fps,
+            arbitre_present,
+            dimensions,
+            reglages.get("joueurs_max", 11),
         )
         ecartees = j[np.isin(bruts[j], ecartes)]
         etats[ecartees] = AUTRE

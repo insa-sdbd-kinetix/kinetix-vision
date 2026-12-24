@@ -25,6 +25,12 @@ def main():
     parseur.add_argument("--device", default="0")
     parseur.add_argument("--projet", default="donnees/entrainement/runs")
     parseur.add_argument("--nom", default="ballon")
+    parseur.add_argument(
+        "--lr0",
+        type=float,
+        default=0.0,
+        help="pas de départ (AdamW) ; 0 = choisi par Ultralytics (0,002, trop fort pour affiner)",
+    )
     parseur.add_argument("--cache", default="ram", help="ram, disk ou vide (pas de cache)")
     parseur.add_argument(
         "--temporel",
@@ -42,7 +48,9 @@ def main():
     energie.start()
     t0 = time.perf_counter()
     modele = YOLO(args.modele)
+    pas = {"optimizer": "AdamW", "lr0": args.lr0, "cos_lr": True} if args.lr0 else {}
     modele.train(
+        **pas,
         data=args.data,
         imgsz=args.imgsz,
         epochs=args.epochs,
@@ -75,6 +83,7 @@ def main():
         "patience": args.patience,
         "batch": args.batch,
         "device": args.device,
+        "lr0": args.lr0 or "auto",
         "temporel": args.temporel,
         "duree_s": round(duree, 1),
         "energie_wh": round(float(energie.final_emissions_data.energy_consumed) * 1000, 2),

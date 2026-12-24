@@ -157,3 +157,54 @@ def lisser_piste(images, positions, fps, duree_s=0.5, ordre=2):
             continue
         lissees[debut:fin] = savgol_filter(morceau, fenetre, ordre, axis=0)
     return lissees
+
+
+def positions_ballon(images, positions, fps, longueur, largeur, marge=2.0, v_max=40.0):
+    """Position au sol du ballon, corrigée quand il est en l'air.
+
+    Un ballon en l'air se projette plus loin de la caméra qu'il n'est : hors du terrain, ou avec
+    un bond impossible. Ces images prennent la position en ligne droite entre la dernière et la
+    prochaine position plausible.
+
+    Parameters
+    ----------
+    images : array_like
+        Numéros d'image (n,), dans l'ordre croissant.
+    positions : array_like
+        Projections au sol (n, 2), en mètres, NaN acceptés.
+    fps : float
+        Images par seconde.
+    longueur, largeur : float
+        Dimensions du terrain, en mètres.
+    marge : float, optional
+        Distance acceptée hors des lignes, en mètres.
+    v_max : float, optional
+        Vitesse maximale au sol, en m/s (un tir atteint 35 m/s).
+
+    Returns
+    -------
+    np.ndarray
+        Positions (n, 2) en mètres, toujours sur le terrain à la marge près.
+    """
+    images = np.asarray(images, dtype=float)
+    positions = np.asarray(positions, dtype=float).reshape(-1, 2)
+    bornes = np.array([longueur, largeur])
+    if len(images) == 0:
+        return positions
+    plausible = dans_terrain(positions, longueur, largeur, marge)
+    # Une position est gardée si on peut l'atteindre depuis la dernière gardée
+    derniere = None
+    for i in np.flatnonzero(plausible):
+        if derniere is not None:
+            duree = (images[i] - images[derniere]) / fps
+            distance = np.linalg.norm(positions[i] - positions[derniere])
+            if distance > v_max * duree + 1.0 and duree < 1.0:
+                plausible[i] = False
+                continue
+        derniere = i
+    if not plausible.any():
+        return np.nan_to_num(positions, nan=0.0).clip(-marge, bornes + marge)
+    corrigees = np.column_stack(
+        [np.interp(images, images[plausible], positions[plausible, axe]) for axe in (0, 1)]
+    )
+    return corrigees

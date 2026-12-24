@@ -2,8 +2,11 @@
 # Ce qui change d'un match à l'autre ; le reste est dans configs/football.yaml.
 
 calibration:
-  type: soccertrack_v2
+  # Caméra ajustée sur les 65 points fournis (24/12). Plus juste que la correction fournie
+  # (carte_distorsion + homographie, type: soccertrack_v2), voir eval/journal.md.
+  type: points
+  points: donnees/soccertrack_v2/raw/128057/128057_keypoints.json
+  taille: [4096, 1080]
   carte_distorsion: donnees/soccertrack_v2/raw/128057/128057_mapx.npy
   homographie_terrain_vers_image: donnees/soccertrack_v2/raw/128057/128057_homography.npy
-  points: donnees/soccertrack_v2/raw/128057/128057_keypoints.json
   table: donnees/cache/table_128057.npy

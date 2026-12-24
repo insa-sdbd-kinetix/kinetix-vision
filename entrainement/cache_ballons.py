@@ -93,7 +93,7 @@ def main():
         if ballon is not None:
             classes = {"ballons": ids_ballon(ballon.names)}
             cache[numero]["ballons"] = detecter_ballons(
-                ballon, classes, image, cfg, voisins=(avant, apres)
+                [ballon], classes, image, cfg, voisins=(avant, apres)
             )
         if joueurs is not None:
             cache[numero]["personnes"] = detecter(

@@ -1,11 +1,23 @@
 # Configuration du pipeline football : réglages communs à tous les matchs.
 # Ce qui dépend du match (calibration) est dans configs/matchs/<match>.yaml.
 sport: football
-match: "128057"       # match par défaut ; run.py --match pour un autre
+match: "128057"       # match par défaut des scripts ; run.py le déduit du nom de la vidéo
 
 terrain:
   longueur_m: 105.0   # SoccerTrack v2 : 105 x 68 m (fiche Hugging Face)
   largeur_m: 68.0
+  # Calibration automatique (lignes blanches) refusée sous cet accord : 0,35 à 0,57 pour les vues
+  # justes, 0,30 au plus pour les deux ratées. Et seules comptent les caméras où les joueurs ont
+  # une taille humaine : 1,7 à 2,0 m pour les justes, 1,0 et 2,7 m pour deux fausses (24/12).
+  accord_min: 0.35
+  taille_joueurs_m: [1.4, 2.3]
+
+reference:
+  # Vidéos sur lesquelles les réglages en pixels et en images ont été mis au point
+  # (SoccerTrack v2). run.py les adapte à la taille des joueurs et à la cadence d'une autre vidéo.
+  hauteur_joueur_px: 45.0   # médiane sur 4 matchs (33 à 52), détection à pleine résolution
+  largeur_px: 4096
+  fps: 25.0
 
 detection:
   # YOLO11s affiné sur les clips MOT des 6 matchs d'entraînement SoccerTrack v2 (SCRUM-203,
@@ -19,6 +31,13 @@ detection:
   tuiles:             # découpage en tuiles (principe de SAHI), avec --tuiles
     taille: 1280
     recouvrement: 0.2
+  imgsz_max: 6528     # mémoire du GPU (RTX A4500, 20 Go)
+  # Vidéo à plat très large : au bord, les gens sont étirés en largeur. Au-delà de 1,5 fois,
+  # chaque image est redressée avant la détection (terrain/camera.py, 24/12).
+  etirement_max: 1.5
+  # Hauteur médiane des joueurs dans la vue redressée (31 px dans TeamTrack : agrandie 2 fois).
+  # À 45 px (la référence), le ballon sort moins souvent en tête : 35 % des images contre 48 %.
+  hauteur_vue_px: 64
 
 filtre_hors_terrain:
   marge_m: 2.0        # décision 3 : après la détection, avant le suivi
@@ -61,6 +80,7 @@ identites:            # qui est qui sur tout l'extrait (vision/modules/suivi/ide
   # Personne écartée des joueurs : distance au maillot (1 = joueur médian) + proba non-joueur.
   # Sur 4 matchs : vrais joueurs 1,28 au plus, intrus 1,45 au moins.
   etrangete_max: 1.35
+  joueurs_max: 11           # au-delà, même quelqu'un qui porte le maillot peut être écarté
   combler_max: 12           # trous de 0,5 s au plus comblés en ligne droite (interpolated)
 
 ballon:
@@ -70,7 +90,25 @@ ballon:
   # kinetix = détecteur affiné de l'équipe, retenu le 17/12 (92 % juste sur C1 et C2, vérité
   # pixel de 160 images).
   methode: kinetix
-  marge_tuiles_m: 5.0   # tuiles ballon sautées si entièrement à plus de 5 m du terrain
+  hauteur_max_m: 15.0   # ballon cherché aussi dans l'air au-dessus du terrain (tirs, longues passes)
+  # Un ballon posé et en jeu (coup franc, six mètres) est à l'intérieur des lignes, ou dans un
+  # coin (corner) ; au bord, il attend la remise en jeu ; plus loin, il est forcément en l'air.
+  # Ailleurs, un candidat qui ne bouge pas est du décor ou un ballon de réserve : retiré (24/12).
+  retrait_pose_m: 1.0
+  bord_m: 5.0
+  decor:                # revu au même endroit sur la moitié des 20 s autour
+    fenetre: 250        # images avant et après, une sur 5 regardée
+    rayon_px: 4.0
+    part: 0.5
+    pas: 5
+    conf_sol: 0.05      # sur le terrain, seulement les candidats plus faibles (ligne blanche)
+    fenetre_loin: 50    # à plus de `bord_m` des lignes : 2 s, revu sur 1 image sur 5
+    part_loin: 0.2
+  dehors:               # lent et hors des lignes : ballon de réserve, sauf s'il est le seul
+    malus: 1.0          # à 2, un vrai ballon qui attend la remise en jeu est perdu (24/12)
+    fenetre: 12
+    rayon_px: 4.0
+    part: 0.5
   soccana:
     # YOLO11n entraîné en 1280 px sur Soccana_player_ball_detection_v1 (classes Player, Ball,
     # Referee). Aucune licence indiquée sur la fiche Hugging Face. Poids téléchargés la
@@ -92,9 +130,12 @@ ballon:
     # Poids sous donnees/ (jamais dans Git), à copier à la main sur chaque poste.
     dossier: donnees/modeles/ballon_kinetix
     fichier: best.pt
+    # Second détecteur (24/12), entraîné en plus sur TeamTrack et des ballons de toutes les
+    # couleurs : meilleur sur d'autres caméras, un peu moins bon sur SoccerTrack v2. La confiance
+    # est la moyenne des deux avis. Sans cette ligne : un seul détecteur, moins de calcul.
+    second: universel.pt
     # Seuil bas (17/12 après-midi) : les candidats faibles (ballon en l'air, flou de bougé)
-    # ne servent qu'aux ponts entre deux détections sûres (`ponts`), la trajectoire ne prend
-    # que ceux au-dessus de `conf_trajectoire`.
+    # comptent peu dans la trajectoire et servent aux ponts entre deux détections.
     conf: 0.01
     imgsz: 1280         # utilisé seulement sans tuiles
     # Demi-précision sur GPU (17/12) : 224 -> 133 ms par image sur RTX A4500, mêmes candidats
@@ -123,20 +164,15 @@ ballon:
     fenetre: 50
     rayon_px: 4.0
     part: 0.9
-  conf_trajectoire: 0.05  # candidats pris par la trajectoire ; les plus faibles : ponts seuls
   trajectoire:
-    # SoccerTrack : 4096 px pour ~110 m à 25 im/s ; tir à ~30 m/s = ~1,2 m soit 40-60 px,
-    # bien plus près de la caméra ou en l'air. Avec 60 px et un coût de 0,3, la trajectoire
-    # contournait le ballon d'un tir ou d'une passe en l'air (17/12 après-midi) : 150 px et 0,05.
-    v_max_px: 150.0
-    trou_max: 6         # images sans candidat tolérées dans une trajectoire (0,24 s)
-    poids_distance: 0.05
-    penalite_trou: 0.1
-    score_min: 1.2
-    chaines_max: 20
-    interpoler: true    # images comblées notées state: interpolated dans le result.json
-  # chaines_max vaut par fenêtre de 250 images (10 s) : un clip de 4 min en a 24.
-  fenetre_images: 250
+    # Meilleur score total sur tout l'extrait, « pas de ballon » compris (24/12). Remplace les
+    # trajectoires prises une à une par fenêtre de 10 s, qui forçaient un ballon en arrêt de jeu.
+    conf_neutre: 0.15   # confiance qui ne rapporte ni ne coûte rien
+    cout_depart: 8.0    # prix d'une nouvelle trajectoire
+    cout_vitesse: 5.0   # prix d'un déplacement à v_max_px par image (au carré de la vitesse)
+    cout_trou: 0.2      # prix d'une image sans candidat
+    v_max_px: 60.0
+    trou_max: 25        # images sans candidat tolérées dans une trajectoire (1 s)
   ponts:                # trous entre deux détections comblés (vision/modules/ballon, relier_trous)
     # Chemin le plus cohérent parmi les candidats faibles, puis ligne droite ; aucun pont
     # entre deux positions incompatibles. Le ballon lent (conduite) est collé au pied proche.
@@ -162,4 +198,5 @@ equipes:
   part_hors_lignes: 0.5       # part des détections hors des lignes (arbitres de touche, staff)
   marge_lignes_m: 0.3
   part_autre: 0.5             # 0,2-0,3 : moins de faux joueurs, mais 5 % de joueurs en arbitres
+  arbitres_max: 5             # plus d'« autres » dans le terrain : c'est une équipe (24/12)
   ecart_couleur_max: 1.7      # 1,5 à 2,2 essayés sur C1 / C2 (journal du 17/12)

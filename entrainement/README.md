@@ -14,3 +14,25 @@ Trois fichiers, jamais dans Git, à placer sous `donnees/modeles/` sur chaque po
 
 Après un changement du modèle d'apparence ou du suivi, relancer `run.py --sauver-suivi` sur les
 matchs annotés, puis `identites.py`, et recopier les coefficients dans `configs/football.yaml`.
+
+## Détecteurs valables sur d'autres caméras (24/12)
+
+Le premier détecteur de ballon ne connaissait que les caméras de SoccerTrack v2, avec un ballon
+blanc. Un **second** détecteur (`donnees/modeles/ballon_kinetix/universel.pt`) apprend en plus
+TeamTrack et des ballons de toutes les couleurs ; `run.py` fait la moyenne des deux avis.
+
+```bash
+# Tuiles de 320 px autour du ballon annoté de TeamTrack
+python entrainement/preparer_teamtrack.py --help
+python entrainement/tuiles_ballon_teamtrack.py --help
+# Copies avec un ballon orange, jaune, rose... et un autre éclairage
+python entrainement/varier_ballon.py <train.txt> --sortie <dossier>
+python entrainement/entrainer_ballon.py <data.yaml> --modele <poids de départ> --epochs 8
+```
+
+Essayé et **pas retenu** (chiffres dans le [journal](../eval/journal.md)) : joueurs réentraînés sur
+TeamTrack et 7 tailles de tuiles (`jeu_joueurs.py`), ballon affiné sur ses propres erreurs
+(`erreurs_ballon_teamtrack.py`), moyenne des poids de deux modèles.
+
+Les clips TeamTrack de mesure et toutes les images d'Alfheim restent hors de l'entraînement (liste
+dans [eval/README.md](../eval/README.md)).

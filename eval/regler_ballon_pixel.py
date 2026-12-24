@@ -56,7 +56,7 @@ def plus_confiant(numeros, candidats):
     return choix
 
 
-def choisir(numeros, candidats, personnes, reglages, simple=False):
+def choisir(numeros, candidats, personnes, reglages, simple=False, zones=None):
     """Ballon de chaque image, comme `run.choisir_ballons_extrait`.
 
     `reglages["choix"]` (essais) : `mode` = trajectoire (défaut), simple_imm (le plus
@@ -74,7 +74,7 @@ def choisir(numeros, candidats, personnes, reglages, simple=False):
     if mode == "simple_imm":
         gardes, _ = retirer_immobiles(candidats, **reglages.get("immobiles", {}))
         return {n: c[:3] for n, c in plus_confiant(numeros, gardes).items()}
-    trajectoire = choisir_ballons(numeros, candidats, personnes, reglages)
+    trajectoire = choisir_ballons(numeros, candidats, personnes, reglages, zones)
     choix = {
         n: (*centres(np.asarray(b)[None, :5])[0], interpole)
         for n, (b, interpole) in trajectoire.items()
@@ -106,8 +106,11 @@ def main():
         charger_cache,
         charger_config,
         charger_table,
+        charger_zone_ballon,
+        dans_zone,
         filtre_joueur_ballon,
         filtre_terrain,
+        zones_ballon_pose,
     )
 
     cfg = charger_config(args.config, args.match)
@@ -134,9 +137,9 @@ def main():
         nom, reglage = texte.split(":", 1)
         simple = reglage.startswith("simple")
         reglages = appliquer(cfg["ballon"], reglage.removeprefix("simple").lstrip(","))
-        marge = reglages.get("marge_m")
+        zone = charger_zone_ballon({**cfg, "ballon": reglages}, table)
         bruts = [cache[n]["ballons"] for n in numeros]
-        bruts = [b[filtre_terrain(b, table, cfg, marge)] for b in bruts]
+        bruts = [b[dans_zone(b, zone)] for b in bruts]
         conf_min = reglages.get("conf_min", 0.0)
         bruts = [b[b[:, 4] >= conf_min] for b in bruts]
         filtre = filtre_joueur_ballon({"ballon": {**reglages, "methode": "kinetix"}})
@@ -144,7 +147,8 @@ def main():
             b[~sur_un_joueur(b, p, **filtre)] if filtre.get("part_haute", 1) > 0 else b
             for b, p in zip(bruts, personnes, strict=True)
         ]
-        choix = choisir(numeros, candidats, personnes, reglages, simple)
+        zones = zones_ballon_pose(table, {**cfg, "ballon": reglages})
+        choix = choisir(numeros, candidats, personnes, reglages, simple, zones)
         tous = comparer(verite, {n: c[:2] for n, c in choix.items()})
         detectes = comparer(verite, {n: c[:2] for n, c in choix.items() if not c[2]})
         print(

@@ -1,8 +1,11 @@
 # Match 132877 de SoccerTrack v2 : validation du détecteur de joueurs, jamais utilisé pour les réglages.
 
 calibration:
-  type: soccertrack_v2
+  # Caméra ajustée sur les 65 points fournis (24/12). Plus juste que la correction fournie
+  # (carte_distorsion + homographie, type: soccertrack_v2), voir eval/journal.md.
+  type: points
+  points: donnees/soccertrack_v2/raw/132877/132877_keypoints.json
+  taille: [4096, 1084]
   carte_distorsion: donnees/soccertrack_v2/raw/132877/132877_mapx.npy
   homographie_terrain_vers_image: donnees/soccertrack_v2/raw/132877/132877_homography.npy
-  points: donnees/soccertrack_v2/raw/132877/132877_keypoints.json
   table: donnees/cache/table_132877.npy

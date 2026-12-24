@@ -76,11 +76,11 @@ def main():
 
     from ultralytics import YOLO
 
-    from run import charger_config
+    from run import charger_config, charger_table
 
     cfg = charger_config(args.config, args.match)
     verite = yaml.safe_load(open(args.videos, encoding="utf-8"))["matchs"][args.match]
-    table = np.load(cfg["calibration"]["table"])
+    table = charger_table(cfg)
     arbre = arbre_inverse(table)
     longueur, largeur = cfg["terrain"]["longueur_m"], cfg["terrain"]["largeur_m"]
     centre = np.array([longueur / 2, largeur / 2])

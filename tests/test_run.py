@@ -1,6 +1,7 @@
 """Fonctions utilitaires de run.py (cache des détections, réglages du suivi)."""
 
 import numpy as np
+import pytest
 
 from run import charger_cache, filtre_joueur_ballon, lire_reglages, sauver_cache
 
@@ -76,3 +77,83 @@ def test_filtre_joueur_par_detecteur():
     assert filtre_joueur_ballon(cfg) == {"part_haute": 0.0}
     cfg["ballon"]["methode"] = "soccana"
     assert filtre_joueur_ballon(cfg) == commun
+
+
+def test_video_sans_config(tmp_path):
+    """Une vidéo inconnue : calibration automatique, rien à écrire dans configs/matchs."""
+    from run import charger_config, match_de_la_video
+
+    (tmp_path / "matchs").mkdir()
+    (tmp_path / "foot.yaml").write_text('match: "1"\n', encoding="utf-8")
+    (tmp_path / "matchs" / "1234.yaml").write_text("calibration: {}\n", encoding="utf-8")
+    (tmp_path / "1234_1ere_mi-temps.mp4").write_bytes(b"abc")
+    assert match_de_la_video(tmp_path / "1234_1ere_mi-temps.mp4", tmp_path / "foot.yaml") == "1234"
+    (tmp_path / "derby.mp4").write_bytes(b"abc")
+    match = match_de_la_video(tmp_path / "derby.mp4", tmp_path / "foot.yaml")
+    # Une autre vidéo du même nom n'hérite pas de la caméra de la première
+    (tmp_path / "derby.mp4").write_bytes(b"abcdef")
+    assert match_de_la_video(tmp_path / "derby.mp4", tmp_path / "foot.yaml") != match
+    calibration = charger_config(tmp_path / "foot.yaml", match)["calibration"]
+    assert calibration["type"] == "auto" and "derby" in calibration["camera"]
+
+
+def test_reglages_adaptes_a_la_video():
+    """Mêmes réglages pour les vidéos de référence, suivant la taille et la cadence ailleurs."""
+    from run import adapter_reglages, lire_yaml
+
+    cfg = lire_yaml("configs/football.yaml")
+    imgsz, tuile = cfg["detection"]["imgsz"], cfg["ballon"]["kinetix"]["tuiles"]["taille"]
+    v_max, trou = cfg["ballon"]["trajectoire"]["v_max_px"], cfg["ballon"]["ponts"]["trou_max"]
+    for hauteur, largeur in ((53, 4096), (39, 3840)):  # les 2 clips de test
+        cfg = lire_yaml("configs/football.yaml")
+        assert adapter_reglages(cfg, hauteur, largeur, 25.0) == {"echelle": 1.0, "cadence": 1.0}
+        assert cfg == lire_yaml("configs/football.yaml")
+        assert cfg["detection"]["imgsz"] == imgsz
+
+    cfg = lire_yaml("configs/football.yaml")
+    echelle = adapter_reglages(cfg, 22.5, 2048, 50.0)  # joueurs deux fois plus petits, 50 im/s
+    assert echelle == {"echelle": 0.5, "cadence": 2.0}
+    assert cfg["ballon"]["kinetix"]["tuiles"]["taille"] == tuile / 2
+    assert cfg["ballon"]["trajectoire"]["v_max_px"] == v_max / 4
+    assert cfg["ballon"]["ponts"]["trou_max"] == trou * 2
+    assert cfg["detection"]["imgsz"] == imgsz
+
+
+def test_zones_ou_un_ballon_peut_etre_pose():
+    """2 : six mètres et corner ; 1 : au pied du poteau, touche ; 0 : loin des lignes, ciel."""
+    from run import zones_ballon_pose
+
+    cfg = {
+        "terrain": {"longueur_m": 105.0, "largeur_m": 68.0},
+        "ballon": {"retrait_pose_m": 1.0, "bord_m": 5.0},
+    }
+    points = [(5.5, 30.0), (0.2, 0.3), (105.3, 68.2), (0.3, 29.0), (-0.8, 38.0), (50.0, -4.0)]
+    points += [(50.0, -7.0), (np.nan, 0.0)]
+    table = np.array([points], np.float32)
+    assert zones_ballon_pose(table, cfg).tolist() == [[2, 2, 2, 1, 1, 1, 0, 0]]
+
+
+@pytest.mark.parametrize("trouvee", [{"accord": 0.5, "parametres": [0.0]}, {"accord": 0.2}, None])
+def test_camera_mal_trouvee_refusee(tmp_path, monkeypatch, trouvee):
+    """Lignes mal suivies, ou aucune caméra possible : on demande des points, sans rien garder."""
+    import run
+
+    monkeypatch.setattr(run, "fond_video", lambda video: None)
+    monkeypatch.setattr(run, "observer_joueurs", lambda *a: np.ones((30, 4)))
+    monkeypatch.setattr(run, "calibrer", lambda *a: trouvee)
+    cfg = {
+        "match": "essai",
+        "calibration": {"type": "auto", "camera": tmp_path / "camera.json"},
+        "terrain": {
+            "longueur_m": 105.0,
+            "largeur_m": 68.0,
+            "accord_min": 0.35,
+            "taille_joueurs_m": [1.4, 2.3],
+        },
+    }
+    if trouvee and trouvee["accord"] > 0.35:
+        assert run.trouver_camera(cfg, "essai.mp4", None) == trouvee
+    else:
+        with pytest.raises(ValueError, match="mal reconnues"):
+            run.trouver_camera(cfg, "essai.mp4", None)
+    assert (tmp_path / "camera.json").exists() == bool(trouvee and trouvee["accord"] > 0.35)

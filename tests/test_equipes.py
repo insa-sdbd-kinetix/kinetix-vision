@@ -5,6 +5,7 @@ from vision.modules.equipes.equipes import (
     descripteurs_maillots,
     etiqueter_equipes,
     gardiens,
+    joueurs_pris_pour_arbitres,
     lisser_equipe,
     roles_et_equipes,
 )
@@ -120,3 +121,34 @@ def test_kmeans_ajuste_sur_les_joueurs_seulement():
     etiquettes, _, _ = etiqueter_equipes(x, ajuster=ajuster)
     assert len(set(etiquettes[:40])) == 1 and len(set(etiquettes[40:80])) == 1
     assert etiquettes[0] != etiquettes[40]
+
+
+def test_gardien_malgre_un_arbitre_de_but():
+    """Quelqu'un derrière la ligne, ou un « autre » plus près du but, ne prend pas sa place."""
+    images = np.repeat(np.arange(40), 3)
+    ids = np.tile([1, 2, 3], 40)
+    # 1 : gardien avancé ; 2 : arbitre à côté du but ; 3 : gardien d'en face
+    positions = np.tile([[9.0, 34.0], [-1.5, 26.0], [104.0, 34.0]], (40, 1))
+    assert gardiens(images, ids, positions, DIMENSIONS) == {1, 3}
+    positions[ids == 2, 0] = 0.8
+    assert gardiens(images, ids, positions, DIMENSIONS, autres=ids == 2) == {1, 3}
+    # Le détecteur prend le gardien pour un « autre », personne d'autre près du but
+    positions[ids == 2, 0] = 40.0
+    assert gardiens(images, ids, positions, DIMENSIONS, autres=ids == 1) == {1, 3}
+
+
+def test_equipe_en_noir_prise_pour_des_arbitres():
+    """11 « autres » dans le terrain : une équipe, sauf l'arbitre d'une autre couleur."""
+    rng = np.random.default_rng(0)
+    couleurs = [[200.0, 0]] * 11 + [[-200.0, 0]] * 11 + [[0.0, 900.0]]
+    n_images = 20
+    images = np.repeat(np.arange(n_images), 23)
+    descripteurs = np.tile(couleurs, (n_images, 1)) + rng.normal(0, 5, (23 * n_images, 2))
+    positions = np.tile(np.column_stack([np.linspace(10, 95, 23), np.full(23, 30.0)]), (20, 1))
+    qui = np.tile(np.arange(23), n_images)
+    corriges = joueurs_pris_pour_arbitres(images, qui >= 11, positions, descripteurs, DIMENSIONS)
+    assert corriges[qui < 22].all() and not corriges[qui == 22].any()
+    # Match ordinaire, un seul arbitre : la classe est fiable, rien ne change
+    assert not joueurs_pris_pour_arbitres(
+        images, qui == 22, positions, descripteurs, DIMENSIONS
+    ).any()
