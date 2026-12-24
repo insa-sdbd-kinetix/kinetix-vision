@@ -255,6 +255,33 @@ def positions_tuiles(longueur_image, taille, pas):
     return positions
 
 
+def tuiles_sur_carte(image, coins, taille, imgsz):
+    """Lot de tuiles agrandies, préparé d'un coup sur la carte graphique.
+
+    Donner les tuiles une par une à Ultralytics fait agrandir et envoyer chacune par le
+    processeur. Ici l'image est envoyée une fois, découpée et agrandie sur la carte.
+
+    Parameters
+    ----------
+    image : torch.Tensor
+        Image BGR (h, w, 3) en uint8, déjà sur la carte.
+    coins : list of tuple
+        Coin haut gauche (x, y) de chaque tuile, entière dans l'image.
+    taille, imgsz : int
+        Côté de la tuile dans l'image, puis à l'entrée du modèle.
+
+    Returns
+    -------
+    torch.Tensor
+        Lot RGB (n, 3, imgsz, imgsz) entre 0 et 1.
+    """
+    lot = torch.stack([image[y : y + taille, x : x + taille] for x, y in coins])
+    lot = lot.permute(0, 3, 1, 2).flip(1).float() / 255
+    if imgsz == taille:
+        return lot
+    return torch.nn.functional.interpolate(lot, (imgsz, imgsz), mode="bilinear").clamp_(0, 1)
+
+
 def detecter_tuiles(
     modele,
     image,
@@ -321,11 +348,18 @@ def detecter_tuiles(
     if masque is not None:
         coins = [(x0, y0) for x0, y0 in coins if masque[y0 : y0 + taille, x0 : x0 + taille].any()]
     morceaux = [np.zeros((0, 6), np.float32)]
+    appareil = getattr(modele, "device", None)
+    sur_carte = getattr(appareil, "type", None) == "cuda"
+    if sur_carte and min(hauteur, largeur) >= taille and imgsz % 32 == 0:
+        image = torch.from_numpy(np.ascontiguousarray(image)).to(appareil)
     # Les tuiles passent par lots : un appel au modèle pour plusieurs tuiles (bien plus rapide
     # sur GPU quand les tuiles sont petites et nombreuses).
     for debut in range(0, len(coins), lot):
         paquet = coins[debut : debut + lot]
-        tuiles = [image[y0 : y0 + taille, x0 : x0 + taille] for x0, y0 in paquet]
+        if isinstance(image, torch.Tensor):
+            tuiles, echelle = tuiles_sur_carte(image, paquet, taille, imgsz), taille / imgsz
+        else:
+            tuiles, echelle = [image[y : y + taille, x : x + taille] for x, y in paquet], 1.0
         options = {} if precision is None else {"quantize": precision}
         resultats = modele.predict(
             tuiles, imgsz=imgsz, conf=conf, classes=liste_classes(classes), verbose=False, **options
@@ -333,6 +367,7 @@ def detecter_tuiles(
         for (x0, y0), resultat in zip(paquet, resultats, strict=True):
             tableau = boites_vers_tableau(resultat.boxes)
             # Coordonnées de la tuile -> coordonnées de l'image entière
+            tableau[:, :4] *= echelle
             tableau[:, 0] += x0
             tableau[:, 1] += y0
             morceaux.append(tableau)

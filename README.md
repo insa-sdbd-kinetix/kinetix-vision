@@ -87,4 +87,6 @@ extrait doit tenir dans une seule mi-temps, car le sens d'attaque est supposé f
 
 Fiabilité mesurée (`eval/journal.md`, entrée du 24/12) : bonne pour la possession, les distances, les
 vitesses et la forme du bloc ; correcte pour les passes (environ 4 sur 5 justes) ; indicative pour les
-récupérations (1 sur 2) ; pas encore validée pour les tirs.
+récupérations (1 sur 2) ; pas encore validée pour les tirs. Buts, touches et numéros de maillot : pas
+de faux sur les extraits mesurés, mais des oublis (4 touches trouvées sur 7, un numéro lu pour un
+joueur sur trois en 4 minutes).

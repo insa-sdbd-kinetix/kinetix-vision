@@ -24,6 +24,7 @@ main { max-width: 1120px; margin: 0 auto; padding: 32px 20px 64px; display: grid
 h1 { font-size: 26px; margin: 0; letter-spacing: -.01em; }
 h2 { font-size: 17px; margin: 0 0 4px; }
 p { margin: 0; max-width: 72ch; color: var(--texte-2); }
+main > * { min-width: 0; }
 section > p { margin-bottom: 16px; }
 .duo { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 24px; }
 .carte { background: var(--surface); border: 1px solid var(--trait); border-radius: 8px;
@@ -76,7 +77,9 @@ svg .axe { fill: var(--texte-2); font-weight: 400; }
   <section>
     <h2>Les deux équipes</h2>
     <p>Possession, distances et forme du bloc sont fiables. Environ quatre passes sur cinq sont justes ;
-      récupérations et tirs sont à prendre comme des indications.</p>
+      récupérations et tirs sont à prendre comme des indications. Les remises en jeu affichées sont
+      presque toujours justes, mais il en manque. Un numéro entre parenthèses est celui du suivi : le
+      numéro du maillot n'a pas pu être lu.</p>
     <div class="defile"><table id="equipes"></table></div>
   </section>
 
@@ -184,12 +187,15 @@ function fil() {
     svg += `<rect x="${x(a)}" y="${y[p.team] + .4}" width="${Math.max(x(b) - x(a) - .08, .1)}" height="4.2" rx=".3"
       fill="${couleur(p.team)}" data-bulle="${NOMS[p.team]} de ${minutes(a)} à ${minutes(b)}"/>`;
   }
-  for (const e of A.events.filter((e) => e.type === "shot")) {
-    svg += `<g data-bulle="Tir de ${NOMS[e.team]}, joueur ${numero(e.player)}, à ${minutes(e.timestamp_s)}">
+  // Les buts après les tirs : le cercle du but entoure le point du tir qui l'a donné
+  for (const type of ["shot", "goal"]) for (const e of A.events.filter((e) => e.type === type)) {
+    const but = type === "goal", auteur = e.player ? `, joueur ${numero(e.player)}` : "";
+    svg += `<g data-bulle="${but ? "But" : "Tir"} de ${NOMS[e.team]}${auteur}, à ${minutes(e.timestamp_s)}">
+      ${but ? `<circle cx="${x(e.timestamp_s)}" cy="${y[e.team] + 2.5}" r="2" fill="var(--surface)" stroke="var(--texte)" stroke-width=".4"/>` : ""}
       <circle cx="${x(e.timestamp_s)}" cy="${y[e.team] + 2.5}" r="1.1" fill="var(--texte)" stroke="var(--surface)" stroke-width=".3"/></g>`;
   }
   return `<svg viewBox="-.5 -.5 101 13.6" role="img" aria-label="Possession au fil du temps">${svg}</svg>
-    <div class="legende">${legendeEquipes()}<span><i style="background:var(--texte)"></i>tir</span></div>`;
+    <div class="legende">${legendeEquipes()}<span><i style="background:var(--texte)"></i>tir, entouré si but</span></div>`;
 }
 
 const legendeEquipes = () => ["home", "away"].filter((e) => A.teams[e]).map((e) =>
@@ -233,7 +239,7 @@ const COLONNES = [
   ["Passes", "passes", (j) => j.passes],
   ["Réussite", "pass_accuracy", (j) => pourcent(j.pass_accuracy)],
   ["Récupérations", "balls_recovered", (j) => j.balls_recovered],
-  ["Tirs", "shots", (j) => j.shots],
+  ["Tirs", "shots", (j) => j.shots], ["Buts", "goals", (j) => j.goals],
 ];
 let tri = { cle: "distance_m", sens: -1 }, choisi = null;
 
@@ -271,9 +277,10 @@ function montrer(id) {
 }
 
 const tirs = A.events.filter((e) => e.type === "shot").length;
+const score = Object.entries(A.teams).map(([e, t]) => `${NOMS[e]} ${t.goals}`).join(", ");
 $("titre").textContent = "Analyse de match";
 $("resume").textContent = `Extrait de ${minutes(A.metadata.duration_s)}. ${A.players.length} joueurs, ` +
-  `${A.events.filter((e) => e.type === "pass").length} passes, ${tirs} tir${tirs > 1 ? "s" : ""}. ` +
+  `${A.events.filter((e) => e.type === "pass").length} passes, ${tirs} tir${tirs > 1 ? "s" : ""}. Buts dans l'extrait : ${score}. ` +
   `Le ballon est bien vu sur ${pourcent(A.metadata.ball_seen)} des images : les passes et la possession sont estimées sur ce temps-là.`;
 $("possession-note").textContent = `Sur les ${pourcent(A.metadata.possession_known)} du temps où l'on sait qui a le ballon.`;
 $("possession").innerHTML = Object.entries(A.teams).filter(([, t]) => t.possession).map(([e, t]) =>

@@ -1618,7 +1618,9 @@ touche, c'était une passe ratée (24 fois sur 28 dans les annotations), sinon u
 - Le seul corner de C1 est manqué, pour la même raison. La règle n'est vérifiée que sur les positions
   vraies : 2 corners reconnus, aucun faux.
 - 6 mètres, sur les positions vraies : 10 reconnus, 4 confondus avec un gardien qui garde le ballon,
-  4 non annotés comme sorties. À lire avec prudence.
+  4 non annotés comme sorties (tirs à côté, 35 s plus tôt). À lire avec prudence.
+- **Coups francs, non retenus** : dans les annotations, un joueur arrêté 5 s sans adversaire à moins de
+  9 m est le plus souvent un défenseur qui construit. La place des joueurs ne suffit pas.
 
 ### Buts : déduits de l'engagement
 
@@ -1662,9 +1664,21 @@ sur 100 : de dos, côté caméra. `suivi/numeros.py` lit ces vignettes (réseau 
 - Limites : seuils choisis sur C1 et C2. Un joueur presque toujours de face n'aura pas de numéro. Pas
   de lecture sur Alfheim : sa licence interdit d'identifier les joueurs.
 
-### Recherche ciblée du ballon, prête mais coupée
+### Temps de calcul : recherche ciblée du ballon, prête mais coupée
 
-La recherche du ballon prend l'essentiel du temps. `ballon.fouille.pas` fouille l'image entière une
-fois sur N, et entre deux seulement autour des candidats et de leur trajet. Sur 80 images de C1, le
-ballon choisi est le même sur toutes les images avec N = 3, 5 ou 8, pour 49, 37 et 34 % des tuiles.
-80 images ne suffisent pas : coupé (`pas: 1`) jusqu'à la mesure sur 4 minutes.
+La recherche du ballon prend l'essentiel du temps : 64 min sur 68 pour 4 min de match, sur une carte
+partagée. À ce rythme, un match entier prendrait une journée. Deux changements :
+
+- **Fouille ciblée** (`ballon.fouille`) : image entière une fois sur N, et entre deux seulement
+  autour des candidats de ces deux images et de leur trajet.
+
+| Tuiles fouillées, même ballon choisi | N = 3 | N = 5 | N = 8 |
+|---|---:|---:|---:|
+| C1, jeu courant, 80 images | 55 %, 100 % | 44 %, 100 % | 41 %, 100 % |
+| C2, tir et but, 80 images | 48 %, 100 % | 39 %, 100 % | 31 %, 100 % |
+
+  160 images et un seul des deux détecteurs : pas assez pour l'activer. Coupé (`pas: 1`) jusqu'à la
+  mesure sur les 4 minutes de C1 et C2. Mettre `pas: 5` pour l'essayer.
+- **Tuiles préparées sur la carte graphique** (`joueurs.tuiles_sur_carte`) : l'image est envoyée une
+  fois, puis découpée et agrandie sur la carte, au lieu de passer tuile par tuile par le processeur.
+  Mêmes boîtes à 0,04 px près sur 8 tuiles réelles. Gain de temps à chronométrer sur gpu1.
