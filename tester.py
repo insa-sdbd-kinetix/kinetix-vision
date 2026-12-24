@@ -52,7 +52,7 @@ def bilan(resultat, analyse):
     reussies = bleus["passes_completed"] + oranges["passes_completed"]
     return [
         f"Joueurs : {sum(map(len, joueurs)) / n:.1f} par image, {identites} identités "
-        "(22 et 22 attendus sans remplacement)",
+        "(attendu : 22 et 22, sans remplacement)",
         f"Ballon : montré sur {part(ballon / n)} des images",
         f"Passes : {compte('passes')}, dont {reussies} réussies",
         f"Possession : bleus {part(bleus['possession'])}, oranges {part(oranges['possession'])}",
@@ -80,7 +80,17 @@ def main():
     lancer("run.py", video, "--sortie", chemin, "--captures", dossier)
     lancer("analyser.py", chemin, "--rapport", dossier / "rapport.html")
     brut = dossier / "video_brute.mp4"
-    lancer("eval/rendu_video.py", chemin, "--video", video, "--analyse", analyse, "--sortie", brut)
+    lancer(
+        "eval/rendu_video.py",
+        chemin,
+        "--video",
+        video,
+        "--analyse",
+        analyse,
+        "--sortie",
+        brut,
+        "--zoom",
+    )
     if shutil.which("ffmpeg"):  # H.264 : lisible par les navigateurs et les téléphones
         commande = ["ffmpeg", "-nostdin", "-y", "-loglevel", "error", "-i", str(brut)]
         commande += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "25"]

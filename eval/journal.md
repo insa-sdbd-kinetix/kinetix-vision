@@ -1747,6 +1747,23 @@ Le masquage (`ballon.incertain`) cachait à tort un vrai ballon sur 1500. Seuils
 sur 13 vidéos : 84,2 % de justes et 9,6 % de faux sans masquage, 83,5 / 7,8 à 15 %, 82,4 / 7,0 à
 20 %. Chaque seuil échange un faux contre un vrai : pas de raison de changer.
 
+### Pourquoi le ballon est raté sur TeamTrack
+
+11 extraits, 8 250 images annotées. Le vrai ballon est parmi les candidats sur 91 % des images (84 %
+au-dessus de 0,05 de confiance). Sur les 17,5 % d'images manquées, 12,4 viennent du détecteur et 5 de
+la trajectoire. 32 de ces ballons regardés un par un : la plupart ne se voient pas non plus à l'œil
+(dans les mains du gardien, derrière un joueur, très haut devant les arbres).
+
+**Morceau de ligne pris pour le ballon** (0300, trois fois au même endroit du rond central) : la
+règle du décor ne retirait sur le terrain que les candidats sous 0,05 de confiance. Seuil porté à
+0,3 (`ballon.decor.conf_sol`), mesuré sur 21 vidéos de 5 matchs :
+
+| Seuil | 0300 : justes / faux | C1 | Moyenne TeamTrack |
+|---|---:|---:|---:|
+| 0,05 | 71,2 % / 26,5 % | 91,6 % / 6,0 % | 82,9 % / 6,0 % |
+| **0,3** | 69,5 % / 3,1 % | 91,6 % / 4,8 % | 82,9 % / 4,7 % |
+| 0,6 | pareil | pareil | pareil |
+
 ### Lecteur de numéros refait avec le script du dépôt
 
 Les poids du matin venaient d'essais. `numeros_maillots.py entrainer` fait maintenant 6 fois plus de

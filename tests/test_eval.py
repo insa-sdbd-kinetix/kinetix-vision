@@ -11,6 +11,7 @@ from eval.mesures import (
     part_vitesses_aberrantes,
     taux_ballon,
 )
+from eval.rendu_video import suivre_le_jeu
 
 
 def _vt(n=20):
@@ -121,3 +122,15 @@ def test_infos_extrait():
     }
     extrait = infos_extrait(videos, "v9")
     assert extrait["source"] == "clip7.mp4" and extrait["debut"] == 10 and extrait["match"] == "7"
+
+
+def test_vue_agrandie_suit_le_ballon_sans_sortir_de_l_image():
+    joueur = {"type": "player", "video_bbox_px": [500, 300, 8, 20]}
+    ballons = [[{"type": "ball", "video_bbox_px": [x, 300, 10, 10]}] for x in range(0, 4000, 10)]
+    ballons[200] = []  # ballon perdu une image : la vue ne saute pas vers le joueur
+    frames = [{"objects": [joueur, *ballon]} for ballon in ballons]
+    coins, taille = suivre_le_jeu(frames, (4000, 1000), 25)
+    np.testing.assert_allclose(taille, [640, 640 / 3])  # joueurs de 20 px montrés à 60 px
+    assert (coins >= 0).all() and (coins + taille <= [4000, 1000]).all()
+    assert abs(coins[100, 0] + taille[0] / 2 - 1005) < 5
+    assert np.abs(np.diff(coins[:, 0])).max() < 60

@@ -250,14 +250,14 @@ def test_decor_retire_hors_du_terrain_seulement():
     assert not any((g[:, 4] == 0.5).any() for g in gardes)
 
 
-@pytest.mark.parametrize(("confiance", "gardes"), [(0.04, 0), (0.6, 200)])
+@pytest.mark.parametrize(("confiance", "gardes"), [(0.2, 0), (0.6, 200)])
 def test_ligne_blanche_retiree_mais_pas_un_ballon_arrete(confiance, gardes):
     """Sur le terrain, un objet fixe n'est retiré que s'il est à peine reconnu."""
     from vision.modules.ballon.ballon import retirer_decor
 
     candidats = [np.array([[50, 50, 8, 8, confiance]], dtype=np.float32) for _ in range(200)]
     zones = np.full((100, 100), 2, dtype=np.uint8)
-    restants = retirer_decor(candidats, zones, conf_sol=0.05)
+    restants = retirer_decor(candidats, zones, conf_sol=0.3)
     assert sum(len(c) for c in restants) == gardes
 
 
