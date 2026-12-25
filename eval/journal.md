@@ -2606,3 +2606,93 @@ d'un coup les morceaux compatibles d'un groupe vers l'autre s'ils font au moins 
 
 Le seuil de 60 % n'a pas été choisi finement : 60 ou 80 % donnent la même chose. Aucun extrait d'entraînement
 n'a ce défaut, le gain n'est donc vu que sur les matchs de mesure.
+
+### Terrain : la touche lointaine était posée 3 à 4 m trop loin
+
+**Le constat.** Beaucoup de sorties du côté lointain étaient manquées. La cause n'était pas le ballon : la
+calibration automatique posait la touche du fond sur des lettres peintes derrière elle. À cette distance, la
+vraie ligne fait un pixel, pâle, et le détecteur de lignes ne la voit pas à côté des lettres. Un ballon sorti
+de 2 m semblait encore en jeu.
+
+**Ce qui change** (`terrain/lignes.py`, `terrain/camera.py`) :
+
+1. **Courbure** : un 12e paramètre de caméra. Un panoramique assemblé monte ou descend un peu vers les bords,
+   de la même façon sur trois matchs (-0,061, -0,060, -0,060). Sur les points connus de 117093, l'erreur
+   verticale passe de 1,46 à 0,82 px (points non vus).
+2. **Calage final sur l'image** (`caler_sur_image`) : les touches et les lignes de but sont cherchées en
+   partant de l'intérieur du terrain, sur le trait continu le plus proche. Les écarts sont pesés selon la
+   distance : un pixel vaut 60 cm au fond et 5 cm devant. 4 secondes par caméra, une seule fois.
+
+| Calibration automatique contre les points connus | Erreur médiane | 90e centile | Touche du fond |
+|---|---|---|---|
+| 117093 | 1,27 -> **0,64 m** | 4,19 -> **1,32 m** | +3,9 -> **+1,1 m** |
+| 128057 | 0,87 -> **0,51 m** | 2,67 -> **1,41 m** | +2,1 -> **+0,5 m** |
+| 132877 | 1,09 -> **0,55 m** | 3,48 -> **1,43 m** | +3,2 -> **+0,9 m** |
+
+Les points fournis sont eux-mêmes environ 2 px sous la ligne peinte, soit 1 à 1,5 m au fond : le reste de
+l'écart vient surtout d'eux. Vérifié à l'oeil sur deux autres caméras jamais utilisées pour ce réglage :
+TeamTrack (la touche du fond et les surfaces tombent sur les lignes, l'ancienne était 4 m trop loin) et
+Alfheim (plus proche ou identique). Limite : 132831, aux lignes trop effacées, est toujours refusé sans
+points cliqués.
+
+Effet sur les 8 tranches d'entraînement (match jugé non appris) et les 4 clips de mesure :
+
+| | Avant | Après |
+|---|---|---|
+| Joueurs près de la touche du fond, décalage médian (118575 / 128058, au centre) | +2,6 / +2,7 m | **+0,5 / +0,6 m** |
+| Erreur médiane des joueurs contre l'annotation (118575 / 128058) | 2,23 / 2,42 m | **1,95 / 2,12 m** |
+| Sorties justes / annoncées / vraies | 40 / 84 / 111 | **43** / 91 / 111 |
+| Touches justes / annoncées / vraies | 35 / 41 / 69 | 34 / 41 / 69 |
+| Passes (F1) | 0,844 | 0,841 |
+| Tirs justes / annoncés / vrais | 20 / 35 / 37 | 20 / 35 / 37 |
+
+Le gain est surtout dans les positions. Les sorties progressent peu : une partie des `OUT` annotés sont des
+fautes en plein terrain, et plusieurs « fausses » sont la bonne sortie, annoncée 2 à 3 s trop tard. Les
+caméras déjà en cache restent valables ; il faut effacer `donnees/cache/camera_*.json` pour en profiter.
+
+### L'erreur de position officielle monte, et pourquoi
+
+Les caméras ajustées sur les points fournis profitent aussi de la courbure. Sur des points que l'ajustement n'a
+pas vus, elles sont meilleures sur les 4 matchs. Mais contre les positions annotées des joueurs, l'erreur
+**augmente**, et C1 repasse au-dessus de l'objectif de 1,5 m :
+
+| | Points non vus | Erreur contre les joueurs annotés |
+|---|---|---|
+| 128057 (C1) | 0,40 -> **0,33 m** | 1,12 -> 1,57 m |
+| 132831 (C2) | 1,19 -> **0,83 m** | 1,36 -> 1,84 m |
+| 117093 | 0,31 -> **0,22 m** | non refait |
+| 132877 | 0,47 -> **0,31 m** | non refait |
+
+Une troisième référence départage : au coup d'envoi, le ballon est au centre exact. Vu à 11 cm du sol, il
+doit apparaître à -0,7 m du centre (vers le fond). Sur C1, l'ancienne caméra dit -2,3 m, la nouvelle -1,7 m, et
+celle calée sur l'image -1,0 m. Sur 118578 et 128058, la calibration automatique dit -0,6 et -0,7 m. Ce sont
+donc les positions annotées des joueurs qui sont décalées d'environ 2 m au milieu du terrain.
+
+**À valider par l'équipe** : juger la projection sur les points du terrain, et plus sur les positions
+annotées des joueurs, qui ne sont pas assez justes pour départager deux caméras à 2 m près.
+
+| Clips de mesure (caméras refaites) | C1 | C2 |
+|---|---|---|
+| Rappel joueurs | 0,943 -> 0,948 | 0,951 -> 0,950 |
+| Précision joueurs | 0,998 | 0,983 |
+| IDF1 | 0,903 -> 0,908 | 0,921 -> 0,926 |
+| Changements d'identifiant | 130 -> 132 | 105 -> 104 |
+| Ballon juste / faux (positions relues à l'oeil) | 79 / 1 -> 80 / 0 sur 83 | 73 / 4 -> 72 / 5 sur 77 |
+| Passes (F1) | 0,791 -> 0,784 | 0,824 -> 0,821 |
+
+### Passes données au bon joueur, distances
+
+Sur les deux premières mi-temps de mesure, le passeur annoncé est le bon joueur dans **85 %** (117093) et
+**89 %** (132877) des passes justes. Distance courue par joueur : erreur médiane 0,8 et 2,2 %, 6 % au pire.
+Vitesse de pointe : 0,13 m/s d'écart.
+
+### Essayé, pas gardé
+
+- **Deuxième avis avant de choisir où chercher le ballon**, et candidats immobiles qu'on ne cherche plus : le
+  ballon est « détecté » plus souvent (75 -> 80 % sur 128058), mais 3 événements gagnés pour 3 perdus sur 330,
+  et passes 0,856 -> 0,842. Sur 118576, 1 gagné et 2 perdus sur 360. C1 et C2 identiques.
+- **Réseau d'actions réappris sur les positions recalées** : F1 des passes 0,837 contre 0,841, tirs 14 justes
+  sur 27 au lieu de 20 sur 35. L'ancien réseau supporte très bien le décalage.
+- **Récupérations** : règles plus strictes ou plus larges, F1 de 0,31 à 0,42 à 2 s près. Aucune ne dépasse
+  clairement la règle actuelle.
+- **Terrain plus petit que 105 x 68** : hypothèse fausse, l'ajustement libre sur 65 points donne 105,0 x 68,0.

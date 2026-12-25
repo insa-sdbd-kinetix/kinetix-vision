@@ -15,7 +15,7 @@ from scipy.optimize import least_squares
 from scipy.spatial.transform import Rotation
 
 PROJECTIONS = ("perspective", "cylindre", "sphere", "fisheye")
-POINTS_MIN = 6  # points nécessaires pour ajuster les 11 paramètres (5 ont un a priori)
+POINTS_MIN = 6  # points nécessaires pour ajuster les 12 paramètres (6 ont un a priori)
 
 
 def projeter_rayon(rayons, projection):
@@ -48,22 +48,34 @@ def rayon_image(normalises, projection):
 
 
 def _repere(parametres, taille):
-    """Paramètres bruts -> centre de l'image, focale, étirement, distorsion, rotation, position."""
+    """Paramètres bruts -> centre, focale, étirement, (distorsion, courbure), rotation, position."""
     largeur, hauteur = taille
+    courbure = parametres[11] if len(parametres) > 11 else 0.0  # caméra d'avant le 25/12
     focale = np.exp(parametres[0]) * largeur
     # Le centre de l'image n'est pas toujours l'axe de la caméra : image recadrée
     centre = np.array(
         [largeur / 2 + parametres[10] * largeur, hauteur / 2 + parametres[1] * hauteur]
     )
     rotation = Rotation.from_rotvec(parametres[2:5]).as_matrix()
-    return centre, focale, np.exp(parametres[8]), parametres[9], rotation, parametres[5:8]
+    formes = (parametres[9], courbure)
+    return centre, focale, np.exp(parametres[8]), formes, rotation, parametres[5:8]
 
 
-def _sans_distorsion(deformes, k):
-    """Coordonnées normalisées sans la distorsion radiale, par point fixe."""
+def deformer(normalises, k, courbure):
+    """Distorsion radiale, puis courbure verticale : un panoramique assemblé monte ou descend un
+    peu vers les bords (SoccerTrack v2 : -0,06, soit 2 m au fond du terrain si on l'oublie)."""
+    deformes = normalises * (1 + k * (normalises**2).sum(axis=-1, keepdims=True))
+    deformes[..., 1] += np.squeeze(courbure * normalises[..., :1] ** 2, axis=-1)
+    return deformes
+
+
+def sans_deformation(deformes, k, courbure):
+    """Inverse de `deformer`, par point fixe."""
     normalises = deformes.copy()
     for _ in range(12):
-        normalises = deformes / (1 + k * (normalises**2).sum(1))[:, None]
+        droits = deformes.copy()
+        droits[..., 1] -= np.squeeze(courbure * normalises[..., :1] ** 2, axis=-1)
+        normalises = droits / (1 + k * (normalises**2).sum(axis=-1, keepdims=True))
     return normalises
 
 
@@ -84,24 +96,23 @@ def terrain_vers_image(points_m, camera, hauteur=0.0):
     np.ndarray
         Pixels (n, 2).
     """
-    centre, focale, etirement, k, rotation, position = _repere(
+    centre, focale, etirement, formes, rotation, position = _repere(
         np.asarray(camera["parametres"]), camera["taille"]
     )
     points = np.column_stack(
         [np.asarray(points_m, dtype=float), np.full(len(points_m), -float(hauteur))]
     )
     normalises = projeter_rayon((points - position) @ rotation.T, camera["projection"])
-    normalises = normalises * (1 + k * (normalises**2).sum(1))[:, None]
-    return centre + focale * normalises * [1, etirement]
+    return centre + focale * deformer(normalises, *formes) * [1, etirement]
 
 
 def image_vers_terrain(points_px, camera):
     """Position au sol (n, 2), en mètres, de points de l'image. NaN au-dessus de l'horizon."""
-    centre, focale, etirement, k, rotation, position = _repere(
+    centre, focale, etirement, formes, rotation, position = _repere(
         np.asarray(camera["parametres"]), camera["taille"]
     )
     deformes = (np.asarray(points_px, dtype=float) - centre) / (focale * np.array([1, etirement]))
-    rayons = rayon_image(_sans_distorsion(deformes, k), camera["projection"]) @ rotation
+    rayons = rayon_image(sans_deformation(deformes, *formes), camera["projection"]) @ rotation
     with np.errstate(divide="ignore", invalid="ignore"):
         distance = -position[2] / rayons[:, 2]
     distance[~(distance > 0)] = np.nan
@@ -143,7 +154,7 @@ def _depart(taille, dimensions, distance, hauteur, focale):
     droite = np.array([1.0, 0.0, 0.0])
     bas = np.cross(avant, droite)
     rotation = Rotation.from_matrix(np.stack([droite, bas, avant])).as_rotvec()
-    return np.concatenate([[np.log(focale), 0.0], rotation, position, [0.0, 0.0, 0.0]])
+    return np.concatenate([[np.log(focale), 0.0], rotation, position, [0.0, 0.0, 0.0, 0.0]])
 
 
 def _ajuster(points_px, points_m, taille, dimensions, projection, departs):
@@ -151,7 +162,7 @@ def _ajuster(points_px, points_m, taille, dimensions, projection, departs):
     largeur_image = taille[0]
     # A priori faibles : centre vertical, étirement et distorsion proches de zéro, sinon les
     # points au bord du terrain ne suffisent pas à les fixer.
-    poids = np.array([0.0, 4.0, 0, 0, 0, 0, 0, 0, 15.0, 8.0, 30.0])
+    poids = np.array([0.0, 4.0, 0, 0, 0, 0, 0, 0, 15.0, 8.0, 30.0, 3.0])
 
     def residus(parametres):
         camera = {"parametres": parametres, "taille": taille, "projection": projection}
@@ -275,9 +286,9 @@ def redresser_camera(camera, etirement_max=1.5, agrandissement=1.0):
     """
     largeur, hauteur = camera["taille"]
     parametres = np.array(camera["parametres"], dtype=float)
-    centre, focale, etirement, k, _, _ = _repere(parametres, camera["taille"])
+    centre, focale, etirement, formes, _, _ = _repere(parametres, camera["taille"])
     bords = (np.array([[0.0, centre[1]], [largeur, centre[1]]]) - centre) / focale
-    angles = np.arctan(_sans_distorsion(bords, k)[:, 0])
+    angles = np.arctan(sans_deformation(bords, *formes)[:, 0])
     if camera["projection"] != "perspective" or 1 / np.cos(angles).min() < etirement_max:
         return camera, None
 
@@ -287,6 +298,7 @@ def redresser_camera(camera, etirement_max=1.5, agrandissement=1.0):
     centre_vue = np.array([-angles[0] * focale_vue, centre[1] / hauteur * hauteur_vue])
     parametres[0] = np.log(focale_vue / largeur_vue)
     parametres[9] = 0.0
+    parametres[11:] = 0.0
     parametres[10] = centre_vue[0] / largeur_vue - 0.5
     vue = {
         "projection": "cylindre",
@@ -300,8 +312,7 @@ def redresser_camera(camera, etirement_max=1.5, agrandissement=1.0):
         pixels = np.column_stack([colonnes, np.full(largeur_vue, float(ligne))])
         rayons = rayon_image((pixels - centre_vue) / (echelles * agrandissement), "cylindre")
         normalises = projeter_rayon(rayons, "perspective")
-        normalises = normalises * (1 + k * (normalises**2).sum(1))[:, None]
-        carte[ligne] = centre + echelles * normalises
+        carte[ligne] = centre + echelles * deformer(normalises, *formes)
     return vue, carte
 
 

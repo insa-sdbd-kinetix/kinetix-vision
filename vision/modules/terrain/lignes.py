@@ -4,6 +4,8 @@
 2. Lignes : pixels plus blancs que le gazon, allongés, avec leur orientation.
 3. Recherche : beaucoup de caméras au hasard, on garde celles dont le terrain dessiné tombe sur
    les lignes trouvées, avec la bonne orientation, puis on les affine.
+4. Calage final sur l'image elle-même : au fond du terrain la touche ne fait qu'un pixel, pâle, et
+   l'étape 2 lui préfère ce qui est peint derrière elle.
 """
 
 import os
@@ -11,7 +13,7 @@ from concurrent.futures import ProcessPoolExecutor
 
 import cv2
 import numpy as np
-from scipy.ndimage import map_coordinates
+from scipy.ndimage import map_coordinates, uniform_filter1d
 from scipy.optimize import least_squares
 from scipy.spatial.transform import Rotation
 
@@ -34,6 +36,10 @@ SENSIBILITES = ((3.0, 5.0, 1.0), (2.5, 4.0, 0.3))
 N_DEPARTS = 12  # caméras affinées pour chaque projection
 ELEVATION_MIN = 0.1  # rad, angle sous lequel la caméra voit le centre du terrain (6 degrés)
 A_PRIORI = np.array([0, 2.0, 0, 0, 0, 0, 0, 0, 15.0, 8.0, 8.0])
+# Calage final : la courbure en plus, et les formes (distorsion, courbure) essayées
+BAS_FIN, HAUT_FIN = np.append(BAS, -0.15), np.append(HAUT, 0.15)
+A_PRIORI_FIN = np.append(A_PRIORI, 5.0)
+FORMES = ((0.04, -0.06), (0.0, 0.0), (-0.04, 0.06))
 # Dispersion de départ de la recherche locale, dans le même ordre
 DISPERSION = np.array([0.1, 0.03, 0.05, 0.05, 0.05, 3.0, 4.0, 2.0, 0.01, 0.03, 0.02])
 
@@ -571,6 +577,135 @@ def _chercher_cameras(force, angle, pieds, dimensions, projection, n, graine):
     return trouvees
 
 
+def _traits(gris, pixels, normales, ecarts, cotes):
+    """Clarté (n, m) d'un trait à chaque écart en travers des lignes, en niveaux de gris.
+
+    C'est la clarté au-dessus du plus clair des deux côtés : une bande de tonte ou le bord du gazon,
+    clairs d'un seul côté, ne comptent pas. Moyenne sur 2,5 m le long de la ligne.
+    """
+
+    def lire(distances):
+        x = pixels[:, :1] + normales[:, :1] * distances
+        y = pixels[:, 1:] + normales[:, 1:] * distances
+        return uniform_filter1d(map_coordinates(gris, [y, x], order=1, mode="nearest"), 5, axis=0)
+
+    voisins = np.maximum(lire(ecarts - cotes[:, None]), lire(ecarts + cotes[:, None]))
+    return lire(ecarts[None]) - voisins
+
+
+def _sommets(valeurs, seuil):
+    """Booléens (n, m) : maximums locaux de chaque ligne du tableau, au-dessus du seuil."""
+    sommets = np.zeros(valeurs.shape, dtype=bool)
+    milieu = valeurs[:, 1:-1]
+    sommets[:, 1:-1] = (milieu >= valeurs[:, :-2]) & (milieu >= valeurs[:, 2:])
+    return sommets & (valeurs >= seuil)
+
+
+def _limite_interieure(traits, ecarts, seuil):
+    """Écart (n,) du trait continu le plus à l'intérieur, pour les points d'une limite du terrain.
+
+    Vote sur 30 m de ligne, chaque point plafonné : des lettres plus blanches que la touche, mais
+    avec des trous, ne l'emportent pas. `ecarts` va de l'intérieur vers l'extérieur.
+    """
+    votes = uniform_filter1d(np.clip(traits, 0, 1.5 * seuil), 61, axis=0, mode="nearest")
+    votes = uniform_filter1d(votes, 3, axis=1, mode="nearest")
+    return ecarts[_sommets(votes, 0.5 * votes.max(axis=1, keepdims=True)).argmax(axis=1)]
+
+
+def caler_sur_image(image, camera, dimensions=(105.0, 68.0), rayons=(10, 6, 4, 3)):
+    """Cale une caméra déjà proche sur les traits clairs de l'image, courbure comprise.
+
+    Les touches et les lignes de but sont cherchées depuis l'intérieur du terrain : derrière elles,
+    il peut y avoir des lettres peintes, un muret ou un autre terrain. Au fond, un pixel vaut 60 cm
+    et devant 5 cm : les écarts sont pesés en conséquence.
+
+    Parameters
+    ----------
+    image : np.ndarray
+        Terrain vide (h, w, 3) en BGR, voir `fond_video`.
+    camera : dict
+        Caméra juste à une dizaine de pixels près (pour une image de 4096 px de large).
+    dimensions : tuple of float, optional
+        Longueur et largeur du terrain, en mètres.
+    rayons : sequence of float, optional
+        Distance de recherche de chaque tour, en pixels pour une image de 4096 px.
+
+    Returns
+    -------
+    dict
+        Copie de `camera` aux paramètres recalés, ou `camera` si trop peu de lignes sont visibles.
+    """
+    gris = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY).astype(float)
+    hauteur, largeur = gris.shape
+    unite = largeur / 4096
+    points, directions = modele_lignes(dimensions, pas=0.5)
+    vers_dehors = np.where(points <= 0, -1.0, np.where(points >= np.array(dimensions), 1.0, 0.0))
+    # Une surface touche la ligne de but par le bout : elle n'est pas une limite du terrain
+    limite = np.abs((vers_dehors * directions[:, ::-1]).sum(axis=1)) > 0.5
+    travers = np.where(limite[:, None], vers_dehors, directions[:, ::-1] * [1, -1])
+    cotes_terrain = [limite & (vers_dehors[:, axe] == sens) for axe in (0, 1) for sens in (-1, 1)]
+    parametres = np.append(camera["parametres"], np.zeros(12 - len(camera["parametres"])))
+
+    def projeter(p, choix=slice(None)):
+        return terrain_vers_image(points[choix], {**camera, "parametres": p})
+
+    for rayon in rayons:
+        pixels, angles, longueurs = _dessiner(
+            points, directions, parametres, camera["taille"], camera["projection"]
+        )
+        normales = np.column_stack([-np.sin(angles), np.cos(angles)])
+        pas = terrain_vers_image(points + 0.1 * travers, {**camera, "parametres": parametres})
+        px_par_m = ((pas - pixels) * normales).sum(axis=1) * 10
+        normales[limite & (px_par_m < 0)] *= -1
+        px_par_m = np.nan_to_num(np.abs(px_par_m))
+        ecarts = np.arange(-rayon, rayon + 0.01, 0.5) * unite
+        cotes = np.maximum(2 * unite, 0.1 * px_par_m + 1.5 * unite)
+        traits = _traits(gris, pixels, normales, ecarts, cotes)
+        # Une limite se cherche à 4 m au plus : la surface de but est à 5,5 m
+        portee = np.where(limite, np.clip(4 * px_par_m, 4 * unite, rayon * unite), rayon * unite)
+        traits[np.abs(ecarts) > portee[:, None]] = 0
+        visibles = (longueurs > 0) & (pixels > 5).all(axis=1)
+        visibles &= (pixels < np.array([largeur, hauteur]) - 5).all(axis=1)
+        if (visibles & ~limite).sum() < 100:
+            return camera
+        seuil = max(6.0, 0.25 * np.median(traits[visibles & ~limite].max(axis=1)))
+        for cote in cotes_terrain:
+            choix = np.flatnonzero(cote & visibles)
+            if len(choix) > 20:
+                milieu = _limite_interieure(traits[choix], ecarts, seuil)
+                loin = np.abs(ecarts - milieu[:, None]) > 1.5 * unite
+                traits[choix] = np.where(loin, 0, traits[choix])
+        sommets = _sommets(traits, np.where(limite, 0.4, 1.0)[:, None] * seuil)
+        proches = np.exp(-((ecarts / (rayon * unite)) ** 2))
+        preferes = np.where(sommets, traits * np.where(limite[:, None], 1.0, proches), 0)
+        trouves = visibles & sommets.any(axis=1)
+        if trouves.sum() < 100:
+            return camera
+        normales = normales[trouves]
+        cible = pixels[trouves] + normales * ecarts[preferes.argmax(axis=1)[trouves], None]
+        poids = np.median(px_par_m[trouves]) / np.maximum(px_par_m[trouves], 0.5)
+        poids = np.sqrt(poids).clip(0.3, 4)
+
+        def residus(p, cible=cible, poids=poids, trouves=trouves, normales=normales):
+            ecart = ((projeter(p, trouves) - cible) * normales).sum(axis=1) / unite
+            return np.concatenate([np.nan_to_num(ecart, nan=1e3) * poids, 3 * A_PRIORI_FIN * p])
+
+        def descendre(depart, bas=BAS_FIN, haut=HAUT_FIN, residus=residus):
+            depart = np.clip(depart, bas + 1e-7, haut - 1e-7)
+            options = {"loss": "soft_l1", "f_scale": 3.0, "max_nfev": 100, "x_scale": "jac"}
+            return least_squares(residus, depart, bounds=(bas, haut), **options)
+
+        # La descente reste bloquée sur la forme de départ : on en impose d'autres, puis on libère
+        essais = [descendre(parametres)]
+        for forme in FORMES:
+            bas, haut, depart = BAS_FIN.copy(), HAUT_FIN.copy(), parametres.copy()
+            depart[[9, 11]] = forme
+            bas[[9, 11]], haut[[9, 11]] = np.array(forme) - 1e-5, np.array(forme) + 1e-5
+            essais.append(descendre(descendre(depart, bas, haut).x))
+        parametres = min(essais, key=lambda essai: essai.cost).x
+    return {**camera, "parametres": [float(p) for p in parametres]}
+
+
 def calibrer(
     image,
     joueurs=None,
@@ -655,4 +790,4 @@ def calibrer(
         camera["accord"] = float(np.mean([_accords(*juge, *carte)[0] for carte in juges]))
         if meilleure is None or camera["accord"] > meilleure["accord"]:
             meilleure = camera
-    return meilleure
+    return meilleure and caler_sur_image(image, meilleure, dimensions)

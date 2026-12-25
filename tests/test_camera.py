@@ -24,7 +24,7 @@ def camera_test(projection="sphere"):
     return {
         "projection": projection,
         "taille": list(TAILLE),
-        "parametres": [np.log(0.37), -0.03, -1.35, 0.0, 0.0, 51.2, 83.0, -7.7, 0.0, 0.0, 0.0],
+        "parametres": [np.log(0.37), -0.03, -1.35, 0, 0, 51.2, 83, -7.7, 0, 0, 0, -0.06],
     }
 
 
@@ -49,6 +49,38 @@ def test_aller_retour(projection):
     np.testing.assert_allclose(
         image_vers_terrain(terrain_vers_image(points, camera), camera), points, atol=1e-3
     )
+
+
+def test_camera_d_avant_sans_courbure():
+    """Une caméra gardée en cache avant l'ajout de la courbure se relit telle quelle."""
+    droite = camera_test()
+    droite["parametres"][11] = 0.0
+    ancienne = {**droite, "parametres": droite["parametres"][:11]}
+    points = [[5.0, 2.0], [100.0, 60.0]]
+    np.testing.assert_allclose(
+        terrain_vers_image(points, ancienne), terrain_vers_image(points, droite)
+    )
+
+
+def test_touche_calee_sur_la_vraie_ligne():
+    """Lettres blanches derrière une touche pâle : la caméra posée dessus revient sur la ligne."""
+    taille = (4096, 1080)
+    camera = {**camera_test(), "taille": list(taille)}
+    image = np.full((taille[1], taille[0], 3), (50, 120, 70), np.uint8)
+    points, _ = modele_lignes(pas=0.05)
+    lettres = np.array([[x, -2.5] for x in np.arange(30, 75, 0.05) if x % 3 < 2])
+    for trait, clarte in ((points, 170), (lettres, 250)):
+        for x, y in terrain_vers_image(trait, camera):
+            cv2.circle(image, (int(round(x)), int(round(y))), 1, (clarte,) * 3, -1)
+    decalee = np.array(camera["parametres"])
+    decalee[1] -= 4 / taille[1]  # la touche lointaine tombe sur les lettres
+    trouvee = lignes.caler_sur_image(image, {**camera, "parametres": decalee})
+    grille = np.array([[x, y] for x in range(10, 100, 10) for y in (0, 20, 34, 60)], float)
+    ecarts = image_vers_terrain(terrain_vers_image(grille, camera), trouvee) - grille
+    assert np.abs(ecarts).max() < 0.4
+    # Rien à suivre : la caméra reste telle quelle
+    vide = np.full_like(image, 90)
+    assert lignes.caler_sur_image(vide, camera) is camera
 
 
 def test_points_cliques():
@@ -125,7 +157,7 @@ def test_taille_des_personnes():
 def test_camera_ecartee_si_les_joueurs_n_ont_pas_une_taille_humaine(monkeypatch, taille, acceptee):
     """Suivre les lignes ne suffit pas : une caméra fausse peut y arriver par hasard."""
     camera = camera_test()
-    trouvees = [("sphere", np.array(camera["parametres"]))]
+    trouvees = [("sphere", np.array(camera["parametres"][:11]))]  # la recherche : sans courbure
     monkeypatch.setattr(lignes, "_chercher_cameras", lambda *a: trouvees)
     options = {"projections": ("sphere",), "graines": (0,), "sensibilites": 1}
     trouvee = calibrer(terrain_dessine(camera), joueurs_debout(camera, taille), **options)
