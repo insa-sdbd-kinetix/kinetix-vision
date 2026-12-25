@@ -552,16 +552,53 @@ def engagements(positions, equipes, sens, dimensions, fps, reglages):
     return resultat
 
 
-def buts(liste, trouvees, equipes, positions, sens, dimensions, fps, reglages):
+def arrivee_au_but(ballon_m, debut, fin, sens, dimensions, fps, marge_m=2.0, pause_s=15.0):
+    """Image où le ballon arrive dans le but, la dernière fois avant un engagement.
+
+    Entre le but et l'engagement, on va chercher le ballon au fond des filets puis on le rapporte
+    au centre : son dernier passage devant le but est celui du but marqué.
+
+    Parameters
+    ----------
+    ballon_m : np.ndarray
+        Position (T, 2) du ballon en mètres, NaN si absent.
+    debut, fin : int
+        Images entre lesquelles chercher.
+    sens : int
+        1 si l'équipe qui marque attaque vers les x croissants, -1 sinon.
+    dimensions : tuple of float
+    fps : float
+    marge_m : float, optional
+        Distance acceptée autour des poteaux et devant la ligne.
+    pause_s : float, optional
+        Le ballon est souvent perdu dans les filets : un trou plus court ne coupe pas le passage.
+
+    Returns
+    -------
+    int or None
+    """
+    ligne = dimensions[0] if sens > 0 else 0.0
+    ecarts = np.abs(ballon_m[debut:fin] - [ligne, dimensions[1] / 2])
+    dedans = np.flatnonzero((ecarts[:, 0] <= marge_m) & (ecarts[:, 1] <= 7.32 / 2 + marge_m))
+    if len(dedans) == 0:
+        return None
+    coupures = np.flatnonzero(np.diff(dedans) > pause_s * fps)
+    return debut + int(dedans[coupures[-1] + 1 if len(coupures) else 0])
+
+
+def buts(liste, trouvees, equipes, positions, ballon_m, sens, dimensions, fps, reglages):
     """Buts, déduits des engagements : l'équipe qui engage vient de l'encaisser.
+
+    Le but est daté par le dernier tir de l'équipe qui marque avant l'arrivée du ballon dans le but
+    (voir `arrivee_au_but`), sinon par cette arrivée, sinon par la dernière possession.
 
     Parameters
     ----------
     liste : list of tuple
         Voir `possessions`.
     trouvees : list of dict
-        Actions déjà trouvées : le dernier tir de l'équipe qui marque date le but.
-    equipes, positions, sens, dimensions, fps, reglages
+        Actions déjà trouvées.
+    equipes, positions, ballon_m, sens, dimensions, fps, reglages
         Voir `actions`.
 
     Returns
@@ -576,13 +613,18 @@ def buts(liste, trouvees, equipes, positions, sens, dimensions, fps, reglages):
         if fin <= 0:  # début de mi-temps
             continue
         marque = 1 - encaisse
+        debut = max(int(fin - limites["attente_s"] * fps), 0)
+        arrivee = arrivee_au_but(ballon_m, debut, int(fin), sens[marque], dimensions, fps)
+        avant, apres = (fin - 60 * fps, fin) if arrivee is None else (arrivee - 10 * fps, arrivee)
         tirs = [
             a
             for a in trouvees
-            if a["type"] == "tir" and a["equipe"] == marque and fin - 60 * fps < a["image"] < fin
+            if a["type"] == "tir" and a["equipe"] == marque and avant < a["image"] <= apres
         ]
         if tirs:
             quand, joueur, depart = tirs[-1]["image"], tirs[-1]["joueur"], tirs[-1]["depart"]
+        elif arrivee is not None:
+            quand, joueur, depart = arrivee, None, None
         else:
             avant = [f for debut, f, _ in liste if debut < fin]
             quand, joueur, depart = min(avant[-1] if avant else fin, fin), None, None
@@ -791,7 +833,7 @@ def actions(liste, equipes, positions, ballon_m, vu, sens, dimensions, fps, regl
         resultat = tirs_deduits(
             liste, genres, resultat, equipes, positions, sens, dimensions, fps, reglages
         )
-    marques = buts(liste, resultat, equipes, positions, sens, dimensions, fps, reglages)
+    marques = buts(liste, resultat, equipes, positions, ballon_m, sens, dimensions, fps, reglages)
     for image in une_par_arret(dehors, liste, [but["image"] for but in marques]):
         depart = lieux.get(image, ballon_m[image])
         resultat.append({"type": "sortie", "image": image, "image_fin": image, "depart": depart})

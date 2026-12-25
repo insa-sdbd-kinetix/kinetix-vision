@@ -13,9 +13,16 @@ from vision.modules.ballon.mains import (
     vignettes_corps,
 )
 
-# Ballon bien vu dans les pieds du gardien, avant et après
-PRES = {0: np.array([115.0, 140.0, 10.0, 10.0]), 99: np.array([115.0, 140.0, 10.0, 10.0])}
+PIEDS = np.array([115.0, 140.0, 10.0, 10.0])  # ballon dans les pieds du gardien
 LOIN = np.array([900.0, 500.0, 10.0, 10.0])
+
+
+def vu(boite, *instants):
+    """Ballon bien vu à cet endroit pendant 5 images, à partir de chaque instant."""
+    return {t + k: boite for t in instants for k in range(5)}
+
+
+PRES = vu(PIEDS, 0, 95)
 
 
 def gardien(n, avis):
@@ -69,11 +76,13 @@ def test_ballon_tenu_seulement_si_le_detecteur_l_a_vu_arriver_ou_repartir():
     avis[30:70] = 0.9
     lignes = gardien(100, avis)
     assert ballons_tenus(*lignes, {}, fps=25) == {}
-    assert ballons_tenus(*lignes, {10: LOIN, 85: LOIN}, fps=25) == {}
+    assert ballons_tenus(*lignes, vu(LOIN, 10, 85), fps=25) == {}
+    # Un gant pris pour un ballon sur une image ne compte pas
+    assert ballons_tenus(*lignes, {10: PIEDS}, fps=25) == {}
     # Vu ailleurs pendant qu'il devrait le tenir
     assert ballons_tenus(*lignes, PRES | {t: LOIN for t in range(35, 60)}, fps=25) == {}
     # Arrivé à l'image 10, jamais revu ensuite : tenu de 10 à la fin du passage
-    tenus = ballons_tenus(*lignes, {10: PRES[0]}, fps=25)
+    tenus = ballons_tenus(*lignes, vu(PIEDS, 6), fps=25)
     assert min(tenus) == 10 and 65 <= max(tenus) <= 75
 
 
@@ -81,14 +90,14 @@ def test_deux_passages_reunis_si_le_ballon_n_est_pas_vu_entre_les_deux():
     avis = np.full(200, 0.05)
     avis[30:70] = avis[130:170] = 0.9
     lignes = gardien(200, avis)
-    assert set(range(10, 165)) <= set(ballons_tenus(*lignes, {10: PRES[0]}, fps=25))
-    separes = ballons_tenus(*lignes, {10: PRES[0], 100: LOIN}, fps=25)
+    assert set(range(10, 165)) <= set(ballons_tenus(*lignes, vu(PIEDS, 6), fps=25))
+    separes = ballons_tenus(*lignes, vu(PIEDS, 6) | vu(LOIN, 100), fps=25)
     assert 50 in separes and 100 not in separes and 150 not in separes
 
 
 def test_ballon_tenu_montre_meme_si_le_gardien_ne_bouge_pas():
     images, ids, boites, avis = gardien(150, np.full(150, 0.9))
-    tenus = ballons_tenus(images, ids, boites, avis, {0: PRES[0]}, fps=25)
+    tenus = ballons_tenus(images, ids, boites, avis, vu(PIEDS, 0), fps=25)
     tenus = {t: ballon for t, (ballon, _) in tenus.items()}
     vides = [np.zeros((0, 5))] * 150
     joueurs = [np.zeros((0, 7))] * 150

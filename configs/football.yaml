@@ -227,7 +227,7 @@ ballon:
     duree_s: 0.5
     conf: 0.5           # confiance de ce ballon : un ballon bien vu ailleurs l'emporte
     # Le détecteur doit avoir vu le ballon près du gardien juste avant ou juste après, et pas
-    # ailleurs. Sur 90 min : 25 passages justes (65 s), 4 faux (18 s).
+    # ailleurs. Sur 90 min : 23 passages justes (67 s), 4 faux (18 s).
     conf_sure: 0.45     # ballon bien vu
     pres: 2.0           # en tailles de gardien
     part_ailleurs: 0.2
@@ -301,6 +301,7 @@ actions:
     tolerance: 1            # joueur mal placé accepté
     joueurs_min: 14         # sinon, trop de joueurs non vus pour conclure
     retour_s: 15.0          # temps minimal entre le but et l'engagement
+    attente_s: 180.0        # temps maximal (joueur blessé, longue célébration)
   remises:
     touche_m: 0.7           # passeur debout au moins à cette distance derrière la ligne de touche
     corner_m: 3.0           # passeur à cette distance du coin, côté but adverse

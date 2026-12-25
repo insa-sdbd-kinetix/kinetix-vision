@@ -122,6 +122,44 @@ def avis_mains(modele, vignettes):
     return torch.sigmoid(cotes.float()).cpu().numpy()
 
 
+def vus_durablement(vus, fps, part=0.5, autour_s=0.25, pas=5.0):
+    """Ballons vus aussi, au même endroit ou presque, sur la plupart des images voisines.
+
+    Un gant ou une tête passe pour un ballon sur une image ou deux, un vrai ballon reste visible.
+
+    Parameters
+    ----------
+    vus : dict
+        {numéro d'image: boîte (≥4,)}.
+    fps : float
+    part : float, optional
+        Part minimale des images voisines où le ballon est vu, d'un côté au moins.
+    autour_s : float, optional
+        Durée regardée de chaque côté.
+    pas : float, optional
+        Déplacement maximal d'une image à la suivante, en tailles de ballon.
+
+    Returns
+    -------
+    dict
+        Sous-ensemble de `vus`.
+    """
+    n = max(round(autour_s * fps), 1)
+    gardes = {}
+    for t, boite in vus.items():
+        portee = pas * max(boite[2:4])
+        cotes = [
+            sum(
+                t + k in vus and np.hypot(*(vus[t + k][:2] - boite[:2])) <= portee * abs(k)
+                for k in cote
+            )
+            for cote in (range(-n, 0), range(1, n + 1))
+        ]
+        if max(cotes) >= part * n:
+            gardes[t] = boite
+    return gardes
+
+
 def ballon_du_passage(vus, instants, boites, fps, pres=2.0, part_ailleurs=0.2, autour_s=4.0):
     """Le ballon vu par le détecteur confirme-t-il que ce gardien le tient ?
 
@@ -211,6 +249,7 @@ def ballons_tenus(
         {numéro d'image: (boîte du ballon (5,), boîte du gardien (4,))}.
     """
     tenus = {}
+    vus = vus_durablement(vus, fps)
     demi = max(round(lissage_s * fps / 2), 1)
     regardes = ~np.isnan(avis)
     for piste in np.unique(ids[regardes]):
