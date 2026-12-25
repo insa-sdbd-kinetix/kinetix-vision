@@ -512,7 +512,7 @@ def avec_touches(liste, touches):
     return sorted(libres + list(touches))
 
 
-def remises(liste, equipes, positions, sens, dimensions, fps, reglages, touches=()):
+def remises(liste, equipes, positions, sens, dimensions, fps, reglages, touches=(), arretes=()):
     """Remise en jeu de chaque possession, et image où le ballon était sorti juste avant.
 
     Returns
@@ -533,6 +533,9 @@ def remises(liste, equipes, positions, sens, dimensions, fps, reglages, touches=
         )
         if (debut, fin, joueur) in touches:
             genre = "touche"
+        for _, frappe, tireur, genre_arrete in arretes:
+            if (fin, joueur) == (frappe, tireur):
+                genre = genre_arrete
         genres.append(genre)
         sorties_avant.append(avant[-1] if genre and avant else None)
     return genres, sorties_avant
@@ -730,6 +733,7 @@ def actions(
     lances=None,
     tirs=(),
     refuses=(),
+    arretes=(),
 ):
     """Passes, tirs, buts, conduites, récupérations et sorties, dans l'ordre du temps.
 
@@ -759,6 +763,8 @@ def actions(
     refuses : set of tuple, optional
         Possessions de `liste` qui ne finissent pas par un tir, même si le ballon part vers le but :
         sinon, la moitié des centres seraient des tirs.
+    arretes : list of tuple, optional
+        Voir `arrets.coups_arretes`.
 
     Returns
     -------
@@ -777,11 +783,13 @@ def actions(
         if not any(debut <= t <= fin + vol for debut, fin, _ in touches)
     ]
     genres, avant_remise = remises(
-        liste, equipes, positions, sens, dimensions, fps, reglages, touches
+        liste, equipes, positions, sens, dimensions, fps, reglages, touches, arretes
     )
     # Sortie déduite de la remise en jeu, si le ballon n'a pas été vu dehors entre-temps
     lieux = {}
     for (debut, _, joueur), genre, image in zip(liste, genres, avant_remise, strict=True):
+        if genre == "coup_franc":  # une faute : le ballon n'est pas sorti
+            continue
         if image is not None and not any(image - 3 * fps <= t <= debut for t in dehors):
             sortie = min(debut, image + round(reglages["remises"]["sortie_s"] * fps))
             dehors.append(sortie)
@@ -814,6 +822,8 @@ def actions(
         lance = lances is not None and (debut, fin, joueur) in lances
         vitesse = vitesse_apres(ballon_m, vu, fin, fps)
         tir = vise_le_but(depart, vitesse, sens[equipe], dimensions, reglages)
+        if genres[k] == "corner":
+            tir = False
         if (lance or lances is None) and (tir or (debut, fin, joueur) in tirs):
             frappe = {"type": "tir", "image": fin, "image_fin": fin, "depart": depart, **commun}
             if (debut, fin, joueur) not in refuses:

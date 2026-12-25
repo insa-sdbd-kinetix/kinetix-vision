@@ -48,7 +48,12 @@ NOMS_ACTIONS = {
     "recovery": "recuperation",
     "ball_out": "sortie",
 }
-NOMS_REMISES = {"throw_in": "touche", "corner": "corner", "goal_kick": "6 metres"}
+NOMS_REMISES = {
+    "throw_in": "touche",
+    "corner": "corner",
+    "free_kick": "coup franc",
+    "goal_kick": "6 metres",
+}
 
 
 def couleur_objet(objet):

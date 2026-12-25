@@ -27,6 +27,7 @@ from vision.modules.actions.actions import (
     taille_pres_du_ballon,
     touches_possibles,
 )
+from vision.modules.actions.arrets import avec_arrets, coups_arretes
 from vision.modules.actions.reseau import charger_reseau, lire_actions
 from vision.modules.ballon.touches import lancers, ramasses
 from vision.modules.statistiques.statistiques import (
@@ -53,7 +54,12 @@ TYPES = {
     "recuperation": "recovery",
     "sortie": "ball_out",
 }
-REMISES = {"touche": "throw_in", "corner": "corner", "six_metres": "goal_kick"}
+REMISES = {
+    "touche": "throw_in",
+    "corner": "corner",
+    "coup_franc": "free_kick",
+    "six_metres": "goal_kick",
+}
 
 
 def tableaux(resultat):
@@ -129,14 +135,18 @@ def trouver_actions(t, fps, dimensions, reglages, reseau=None):
     vu &= ~ramasses(t["mains"], t["positions"], dimensions[1], touches)
     liste = possessions(distances, cassure, vu, t["equipes"], t["positions"], fps, reglages)
     touches = touches_possibles(touches, liste, fps, reglages["remises"]["delai_touche_s"])
-    liste = avec_touches(liste, touches)
     sens = sens_attaque(t["positions"], t["equipes"], dimensions[0])
+    arretes = coups_arretes(
+        t["ballon_m"], t["positions"], t["equipes"], sens, dimensions, fps, reglages["remises"]
+    )
+    liste = avec_arrets(avec_touches(liste, touches), arretes, fps)
     contacts, lances, tirs, refuses = liste, None, (), ()
     if reseau is not None:
         contacts, lances, tirs, refuses = lire_actions(
             reseau, t, sens, taille, dimensions, fps, reglages["reseau"]
         )
-        contacts, lances = avec_touches(contacts, touches), lances | set(touches)
+        contacts = avec_arrets(avec_touches(contacts, touches), arretes, fps)
+        lances = lances | set(touches) | {(fin, fin, joueur) for _, fin, joueur, _ in arretes}
     trouvees = actions(
         contacts,
         t["equipes"],
@@ -151,6 +161,7 @@ def trouver_actions(t, fps, dimensions, reglages, reseau=None):
         lances,
         tirs,
         refuses,
+        arretes,
     )
     return {"vu": vu, "possessions": liste, "sens": sens, "actions": trouvees}
 

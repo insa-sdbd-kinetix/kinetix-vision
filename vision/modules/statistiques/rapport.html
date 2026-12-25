@@ -212,7 +212,7 @@ function equipes() {
     ["Adversaires éliminés par les passes", (t) => t.opponents_bypassed],
     ["Passes sous pression (adversaire à moins de 3 m)", (t) => t.passes_under_pressure],
     ["Centres", (t) => t.crosses], ["Buts", (t) => t.goals], ["Tirs", (t) => t.shots],
-    ["Touches, corners, 6 mètres", (t) => Object.values(t.set_pieces).join(" / ")],
+    ["Touches, corners, coups francs, 6 mètres", (t) => Object.values(t.set_pieces).join(" / ")],
     ["Ballons récupérés", (t) => t.balls_recovered],
     ["Distance parcourue", (t) => nombre(t.distance_m / 1000, 1) + " km"],
     ["Sprints", (t) => t.sprints],

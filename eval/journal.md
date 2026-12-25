@@ -2544,3 +2544,44 @@ la règle « ballon rapide vers le but » ne les distingue pas. Le réseau d'act
 
 La correction précédente ne casse rien sur 117093 et 132877 : F1 des passes 0,841 et 0,884 (avant 0,840 et
 0,884), possession juste 95,3 et 96,1 %, 21 tirs justes au lieu de 20, 4 buts sur 4.
+
+## 25/12 (matin) — SCRUM-203 : corners et coups francs
+
+**Le constat.** Le corner de C1 à 2:41 n'était pas compté : le tireur, au bord de l'image, n'est détecté que
+juste après sa frappe. Sur 8 tranches de 15 min des matchs d'entraînement, 4 corners sur 10 étaient
+reconnus, et les coups francs ne l'étaient jamais.
+
+**L'idée.** Dans un coup de pied arrêté, le ballon attend, posé, puis part d'un coup. Pas besoin de voir le
+tireur : le ballon suffit (`vision/modules/actions/arrets.py`).
+
+- ballon posé 2 s au coin : un corner, tiré par l'attaquant le plus proche à une seconde près ;
+- ballon posé 5 s ailleurs, parti à plus de 4 m/s : un coup franc, tiré par le joueur le plus proche ;
+- ballon reposé au même endroit avant 10 s : seule la dernière pose compte.
+
+| 8 tranches d'entraînement | Justes avant | Justes après | Annoncés | Vrais | Bonne équipe |
+|---|---|---|---|---|---|
+| Corners | 4 | **8** | 8 | 10 | 8 sur 8 |
+| Coups francs | 0 | **7** | 8 | 15 | 7 sur 7 |
+
+Les passes ne changent pas (F1 0,842 puis 0,844). Le résultat bouge peu autour de ces réglages : 7 coups
+francs justes sur 10 avec un rayon de 0,4, 0,7 ou 1 m. Un penalty serait compté comme un coup franc :
+aucun n'est annoté pour vérifier.
+
+### Tirs : le filtre d'hier était trop sévère
+
+Sur les deux premières mi-temps complètes (117093 et 132877), `tir_min: 0.03` retirait 7 faux tirs mais
+aussi 6 vrais, alors qu'il ne perdait rien à l'entraînement. Il passe à 0,01, choisi avec toutes ces
+données. Ces deux mi-temps ne sont donc plus un contrôle neutre pour les tirs.
+
+| Justes / annoncés / vrais | Sans filtre | 0,01 | 0,03 |
+|---|---|---|---|
+| Entraînement (match jugé non appris) | 20 / 43 / 37 | **20 / 35 / 37** | 20 / 31 / 37 |
+| Premières mi-temps de mesure | 22 / 37 / 30 | **21 / 30 / 30** | 16 / 24 / 30 |
+
+### Essayé, pas gardé
+
+- **Touches retrouvées par la place du lanceur** (joueur arrêté derrière la ligne) : 3 à 5 touches de plus
+  sur 34 manquées, et au moins autant de fausses.
+- **Sorties datées d'après la dernière touche de balle** : 37 à 44 justes au lieu de 40 selon le réglage.
+- **Passes hésitantes confirmées par la touche suivante** (note 0,1 à 0,2 au lieu de 0,3) : le rappel monte de
+  0,82 à 0,93, mais la précision tombe de 0,87 à 0,71. F1 0,802 à 0,840 contre 0,844.

@@ -80,7 +80,7 @@ python analyser.py resultat.json --rapport rapport.html --csv
 | `metadata` | celles du résultat, plus `duration_s`, `ball_seen` (part des images où le ballon est assez sûr) et `possession_known` (part des images où l'on sait quelle équipe l'a) |
 | `teams.home`, `teams.away` | sens d'attaque, possession, passes (nombre, réussite, longueur, progression, adversaires éliminés, pression), tirs, récupérations, distance, sprints, ballon par tiers de terrain, forme du bloc avec et sans ballon, gardien, réseau de passes |
 | `players` | par joueur suivi au moins 10 s : numéro de maillot (`shirt_number`, vide s'il n'a pas été assez lu), distance, distance par minute, distance au-dessus de 20 km/h, sprints, vitesse de pointe, position moyenne, ballons joués, passes, récupérations, tirs, `heatmap_s` (secondes par case de 5 m) |
-| `events` | `pass`, `carry`, `recovery`, `shot`, `goal` (déduit de l'engagement qui suit), `ball_out`, avec image, joueur, équipe, départ et arrivée en mètres ; `set_piece` d'une passe : `throw_in`, `corner`, `goal_kick` ou vide |
+| `events` | `pass`, `carry`, `recovery`, `shot`, `goal` (déduit de l'engagement qui suit), `ball_out`, avec image, joueur, équipe, départ et arrivée en mètres ; `set_piece` d'une passe : `throw_in`, `corner`, `free_kick`, `goal_kick` ou vide |
 | `possession`, `on_ball` | morceaux de temps où une équipe, puis un joueur, a le ballon |
 
 Dans `<résultat>.json`, l'objet `ball` porte aussi `held_by` (par exemple `player_12`) quand un gardien
@@ -97,6 +97,6 @@ Fiabilité mesurée sur deux mi-temps de 45 min jamais apprises (`eval/journal.m
 - bonne : possession (95 % à la bonne équipe), distances, vitesses, forme du bloc, buts (4 sur 4) ;
 - correcte : passes (87 % des passes annoncées sont vraies, 86 % des vraies sont trouvées), touches (27
   justes sur 30 annoncées, 38 vraies) ;
-- indicative : tirs (20 justes sur 33 annoncés, 30 vrais), récupérations (moins d'une sur deux) ;
+- indicative : tirs (21 justes sur 30 annoncés, 30 vrais), récupérations (moins d'une sur deux) ;
 - numéros de maillot : pas de faux sur les extraits mesurés, mais un numéro lu pour un joueur sur trois
   en 4 minutes.
