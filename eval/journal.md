@@ -2743,3 +2743,62 @@ maintenant placée au plus tard 2,5 s après le dernier joueur qui a touché le 
 Délai choisi à l'entraînement : 33 justes à 1,2 s, 44 à 1,8 s, 47 à 49 de 2,1 à 3,1 s, 45 à 3,5 s. Le gain est petit sur les
 matchs jamais appris. Les passes, la possession, les tirs et les buts ne changent pas. Les sorties restent une
 information **indicative** : une sur deux est juste à la seconde près.
+
+### Test aveugle refait avec le code final
+
+Les 6 clips TeamTrack jamais appris, caméra recalibrée de zéro. « Avant » est l'analyse du 24/12 au soir.
+
+| Moyenne des 6 clips | Avant | Code final |
+|---|---:|---:|
+| Joueurs trouvés (rappel) | 0,971 | 0,969 |
+| Joueurs annoncés justes (précision) | 0,996 | 0,991 |
+| IDF1 | 0,969 | 0,972 |
+| Changements d'identifiant par clip de 30 s | 2,5 | 3,2 |
+| Ballon juste | 0,912 | 0,915 |
+| Ballon faux | 0,031 | 0,033 |
+| Ballon absent | 0,057 | 0,052 |
+
+Le ballon ne bouge pas à l'erreur de mesure près. La précision baisse à cause d'un seul clip, 0690_0720 (0,999
+à 0,971) : relancé avec l'ancienne puis la nouvelle caméra, seul le changement de caméra explique l'écart. Le
+suivi y échange l'arbitre central et un joueur, donc l'arbitre compte comme joueur sur 459 images. Sur ce
+même clip, les gens derrière la touche du fond étaient placés 2 à 3 m dans le terrain ; ils sont maintenant
+sur la ligne ou dehors. Rien n'est réglé sur ces clips : l'échange est noté, pas corrigé.
+
+### Contrôle à l'aveugle : deux secondes mi-temps jamais apprises ni regardées
+
+Protocole fixé avant de lancer : 117093 et 132877, 2es mi-temps, un seul passage, code figé (`1bf1dd8`), aucun
+réglage fait dessus. Chaque mi-temps est analysée en 3 tranches de 15 min, 93 min de vidéo en tout.
+
+| Justes / annoncés / vrais | 117093 | 132877 | Total | Rappel : 1res mi-temps |
+|---|---|---|---|---|
+| Passes | 504 / 602 / 609 | 503 / 582 / 612 | 1007 / 1184 / 1221 | |
+| Passes : précision, rappel | 0,837 / 0,828 | 0,864 / 0,822 | **0,851 / 0,825** | 0,87 / 0,86 |
+| Possession à la bonne équipe | 0,959 | 0,959 | **0,959** | 0,95 |
+| Buts | 1 / 2 / 3 | 1 / 1 / 1 | 2 / 3 / 4 | 4 / 4 / 4 |
+| Touches | 9 / 12 / 12 | 13 / 16 / 20 | 22 / 28 / 32 | 26 / 29 / 38 |
+| Sorties | 9 / 34 / 32 | 16 / 36 / 35 | 25 / 70 / 67 | 37 / 78 / 78 |
+| Tirs | 3 / 14 / 11 | 4 / 9 / 15 | **7 / 23 / 26** | 21 / 30 / 30 |
+
+- **Passes et possession tiennent** à 2 à 4 points près : c'est utilisable pour comparer deux équipes.
+- **Les tirs ne tiennent pas.** Un sur trois est juste, un sur quatre est trouvé. Les chiffres des premières
+  mi-temps étaient trop optimistes : elles avaient servi à choisir `tir_min`. Ce sont ceux-ci qu'il faut citer.
+- Les buts reposent sur peu de cas (4) : 2 trouvés, 1 inventé.
+
+**Pourquoi les tirs sont manqués** (regardé après la lecture : ces mi-temps ne sont donc plus aveugles pour les
+tirs). Souvent la frappe est vue au bon moment mais appelée « passe », puis suivie d'une sortie 2 s après. Des
+centres sont pris pour des tirs. À l'entraînement, 17 tirs sur 37 n'ont aucune frappe reconnue à moins d'une
+seconde : devant le but, le ballon est peu visible et la note du réseau reste entre 0,15 et 0,30.
+
+**Essayé, pas gardé : un petit modèle qui juge aussi la suite du jeu.** Candidats = pics, même faibles, de la note
+de tir (33 tirs sur 37 couverts au lieu de 20), puis régression logistique sur 15 traits : distance au but,
+ballon vu, sortie, temps d'arrêt, joueurs dans la surface. Seuil choisi à l'entraînement, match jugé exclu.
+
+| Tirs justes / annoncés / vrais | Règles actuelles | Petit modèle |
+|---|---|---|
+| Entraînement | 17 / 35 / 37 | 16 / 37 / 37 |
+| 1res mi-temps de mesure | 17 / 30 / 30 | 15 / 33 / 30 |
+| 2es mi-temps de mesure | 7 / 23 / 26 | 7 / 26 / 26 |
+
+(Ici un tir compté deux fois ne compte qu'une fois, d'où 17 et non 20 ou 21 pour les règles.) Aucun gain : c'est
+le nombre d'exemples qui manque, 37 tirs seulement. Les 7 tranches de 15 min restantes des premières mi-temps
+d'entraînement sont en cours d'analyse sur gpu1, puis le réseau sera réappris sur 15 tranches au lieu de 8.
