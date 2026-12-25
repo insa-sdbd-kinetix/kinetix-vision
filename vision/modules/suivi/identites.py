@@ -11,6 +11,7 @@ l'apparence (`apparence.py`) :
    Deux morceaux présents en même temps ne sont jamais réunis.
 4. `intrus` : personnes comptées comme joueurs à tort (arbitre, remplaçant, second gardien).
 5. `rattacher` : les morceaux restés seuls sont rendus au joueur absent à ce moment.
+6. `reunir_blocs` : un joueur coupé en deux longs groupes est réuni, puis `rattacher` de nouveau.
 
 Les coefficients de la probabilité sont appris par `entrainement/identites.py`.
 Idée de départ : GTA-Link (Sun et al., 2024, https://github.com/sjc042/gta-link).
@@ -540,6 +541,60 @@ def rattacher(groupes, matrices, longueurs, fps, reglages, lus=None, ecartes=(),
     return noms[g]
 
 
+def reunir_blocs(groupes, matrices, longueurs, reglages, lus=None, ecartes=()):
+    """Réunit deux groupes du même joueur que quelques morceaux mal placés tiennent séparés.
+
+    `regrouper` refuse d'unir deux groupes présents ensemble, même une seconde, et `rattacher`
+    déplace un morceau à la fois : ceux d'un même groupe se retiennent entre eux. Ici, le groupe le
+    plus court rejoint d'un coup le plus long si ses morceaux compatibles font au moins
+    `part_bloc` de son temps et si leur preuve moyenne dépasse `preuve_min`. Les autres morceaux
+    restent où ils sont : `rattacher` les replace ensuite.
+
+    Parameters
+    ----------
+    groupes, matrices, longueurs, reglages, lus, ecartes
+        Voir `rattacher`.
+
+    Returns
+    -------
+    np.ndarray
+        Numéro de groupe (n,) de chaque morceau.
+    """
+    somme, poids, interdit = matrices
+    groupes = groupes.copy()
+    for _ in range(len(np.unique(groupes))):
+        noms, g = np.unique(groupes, return_inverse=True)
+        appartient = np.eye(len(noms))[g]
+        preuve, poids_groupe, genes = (
+            tableau.astype(float) @ appartient for tableau in (somme, poids, interdit)
+        )
+        presence = longueurs @ appartient
+        joueur = ~np.isin(noms, list(ecartes))
+        maillots = np.zeros((len(noms), len(noms)))
+        if lus is not None:
+            p = probabilites(appartient.T @ lus)
+            maillots = reglages["poids_numero"] * meme_numero(p, p)
+        meilleur, deplacement = reglages["preuve_min"], None
+        for a in np.flatnonzero(joueur):
+            siens = np.flatnonzero(g == a)
+            libre = genes[siens] == 0
+            part = (longueurs[siens][:, None] * libre).sum(axis=0) / presence[a]
+            total = (poids_groupe[siens] * libre).sum(axis=0)
+            permis = joueur & (presence > presence[a]) & (part >= reglages["part_bloc"])
+            permis &= total > 1e-6
+            if not permis.any():
+                continue
+            score = (preuve[siens] * libre).sum(axis=0) / np.maximum(total, 1e-9) + maillots[a]
+            score[~permis] = -np.inf
+            b = int(score.argmax())
+            if score[b] > meilleur:
+                meilleur, deplacement = score[b], (siens[libre[:, b]], noms[b])
+        if deplacement is None:
+            break
+        groupes[deplacement[0]] = deplacement[1]
+    return groupes
+
+
 def suites(images, ids, etats):
     """Numéro (n,) de chaque suite de détections d'une même piste avec le même rôle."""
     ordre = np.lexsort((images, ids))
@@ -902,7 +957,10 @@ def identifier(
             dimensions,
             reglages.get("joueurs_max", 11),
         )
-        groupes = rattacher(groupes, matrices, resume["longueur"], fps, reglages, lus, ecartes)
+        longueurs = resume["longueur"]
+        groupes = rattacher(groupes, matrices, longueurs, fps, reglages, lus, ecartes)
+        groupes = reunir_blocs(groupes, matrices, longueurs, reglages, lus, ecartes)
+        groupes = rattacher(groupes, matrices, longueurs, fps, reglages, lus, ecartes)
         bruts[j] = attribuer(images[j], pistes[j], morceaux, groupes, resume["debut"])
         ecartees = j[np.isin(bruts[j], ecartes)]
         etats[ecartees] = AUTRE

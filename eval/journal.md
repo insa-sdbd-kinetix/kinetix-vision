@@ -2588,3 +2588,21 @@ données. Ces deux mi-temps ne sont donc plus un contrôle neutre pour les tirs.
 - **Sorties datées d'après la dernière touche de balle** : 37 à 44 justes au lieu de 40 selon le réglage.
 - **Passes hésitantes confirmées par la touche suivante** (note 0,1 à 0,2 au lieu de 0,3) : le rappel monte de
   0,82 à 0,93, mais la précision tombe de 0,87 à 0,71. F1 0,802 à 0,840 contre 0,844.
+
+### Joueurs coupés en deux numéros
+
+Sur une mi-temps, un joueur gardait parfois deux longs numéros. `regrouper` refuse d'unir deux groupes vus
+ensemble, même une seconde : un seul petit morceau mal rangé suffit à les séparer. `reunir_blocs` déplace
+d'un coup les morceaux compatibles d'un groupe vers l'autre s'ils font au moins 60 % de son temps, puis
+`rattacher` replace les autres.
+
+| IDF1 (joueurs) | Avant | Après |
+|---|---|---|
+| 4 extraits d'entraînement de 15 min | 0,942 / 0,963 / 0,910 / 0,914 | identiques |
+| 117093, 1re mi-temps | 0,907 | 0,907 (29 numéros au lieu de 31) |
+| 132877, 1re mi-temps | 0,929 | **0,947** |
+| C1 (4 min) | 0,897 | **0,903** |
+| C2 (4 min) | 0,921 | identique |
+
+Le seuil de 60 % n'a pas été choisi finement : 60 ou 80 % donnent la même chose. Aucun extrait d'entraînement
+n'a ce défaut, le gain n'est donc vu que sur les matchs de mesure.

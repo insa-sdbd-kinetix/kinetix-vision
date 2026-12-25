@@ -8,6 +8,7 @@ from vision.modules.suivi.identites import (
     peser,
     rattacher,
     regrouper,
+    reunir_blocs,
 )
 
 with open("configs/football.yaml", encoding="utf-8") as f:
@@ -237,3 +238,22 @@ def test_morceau_seul_rendu_au_joueur_absent():
     # Le joueur 0 est en fait un arbitre : le morceau ne lui est pas rendu
     ecartes = rattacher(groupes, matrices, longueurs, 25.0, REGLAGES, ecartes=[0])
     assert ecartes.tolist() == [0, 1, 1, 3]
+
+
+def test_joueur_coupe_en_deux_groupes_malgre_un_intrus():
+    """Morceaux 0, 1 et 2 du même joueur ; 3 est un autre, rangé à tort avec 2, présent avec 1."""
+    longueurs = np.array([1000, 500, 900, 60])
+    interdit = np.zeros((4, 4), dtype=bool)
+    interdit[[1, 3], [3, 1]] = True
+    poids = np.ones((4, 4))
+    groupes = np.array([0, 0, 2, 2])
+    reglages = REGLAGES | {"part_bloc": 0.6}
+    # L'intrus reste seul : `rattacher` le replacera
+    unis = reunir_blocs(groupes, (0 * poids, poids, interdit), longueurs, reglages)
+    assert unis.tolist() == [0, 0, 0, 2]
+    # Preuve trop faible, ou groupes trop souvent présents ensemble : rien ne bouge
+    faible = reunir_blocs(groupes, (-9 * poids, poids, interdit), longueurs, reglages)
+    assert faible.tolist() == groupes.tolist()
+    interdit[[0, 2], [2, 0]] = True
+    ensemble = reunir_blocs(groupes, (0 * poids, poids, interdit), longueurs, reglages)
+    assert ensemble.tolist() == groupes.tolist()

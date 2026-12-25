@@ -84,6 +84,7 @@ identites:            # qui est qui sur tout l'extrait (vision/modules/suivi/ide
   preuve_min: -3.0          # on réunit au-dessus : il y a 22 joueurs, pas 60
   memoire_s: 60             # entre deux morceaux plus éloignés, la preuve compte moins
   poids_presence: 2.0       # morceau resté seul : rendu au joueur absent, vu longtemps de préférence
+  part_bloc: 0.6            # deux groupes réunis si l'un est absent de l'autre au moins cette part du temps
   # Personne écartée des joueurs : distance au maillot (1 = joueur médian) + proba non-joueur.
   # Sur 4 matchs : vrais joueurs 1,28 au plus, intrus 1,45 au moins.
   etrangete_max: 1.35
