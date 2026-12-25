@@ -220,19 +220,32 @@ ballon:
   mains:                # ballon tenu par le gardien, invisible pour le détecteur (25/12)
     # Réseau de vision/modules/ballon/mains.py, entrainement/ballon_tenu.py. Sans ce fichier :
     # étape sautée.
-    modele: donnees/modeles/ballon_kinetix/mains.pt
+    modele: donnees/modeles/ballon_kinetix/mains_v2.pt
     surface_m: [18.0, 44.0]   # personnes regardées : la surface de réparation et une marge
     seuil: 0.5          # probabilité moyenne sur `lissage_s`, pendant `duree_s` au moins
     lissage_s: 1.0
     duree_s: 0.5
     conf: 0.5           # confiance de ce ballon : un ballon bien vu ailleurs l'emporte
     # Le détecteur doit avoir vu le ballon près du gardien juste avant ou juste après, et pas
-    # ailleurs. Sur 90 min : 23 passages justes (67 s), 4 faux (18 s).
+    # ailleurs. Sur 90 min : 23 passages justes (67 s), 4 faux (18 s). Un passage commencé dure
+    # tant que l'avis reste au-dessus de 65 % du seuil (`mains.passages_surs`).
     conf_sure: 0.45     # ballon bien vu
     pres: 2.0           # en tailles de gardien
     part_ailleurs: 0.2
     autour_s: 4.0
     pause_s: 4.0        # deux passages réunis si le ballon n'est vu nulle part entre les deux
+    # Touche : même réseau, sur les joueurs au bord du terrain. Deux mi-temps jamais apprises :
+    # 25 touches justes sur 28 annoncées, 38 vraies.
+    lanceur:
+      seuil: 0.7
+      lissage_s: 0.8
+      duree_s: 0.4
+      part_ailleurs: 0.5  # refusé si le ballon est bien vu loin du joueur sur cette part
+      loin: 2.0           # en tailles de joueur
+      conf: 0.5
+      dedans_m: 3.5       # côté loin, la position d'un joueur est fausse de 1 à 3 m
+      apres_s: 4.0        # puis le ballon est bien vu à moins de `apres` tailles de joueur
+      apres: 8.0
   arrets:               # ballon sorti : le suivi prend une chaussure ou l'arbitre (24/12)
     # Passage peu sûr retiré quand le passage sûr voisin touche le bord du terrain, sauf près du
     # lieu de la sortie (ballon posé pour la touche). Sur 9 matchs : 3 957 images de ballon
@@ -306,6 +319,13 @@ actions:
   tir_deduit_s: 8.0         # dernière action avant un six mètres ou un corner : un tir non vu,
   tir_deduit_m: 30.0        # si elle est à moins de cette distance du but (0 s = ne rien déduire)
   tir_garde_s: 6.0          # pareil si la défense garde ensuite le ballon dans sa surface : arrêt
+  reseau:                   # qui touche le ballon, entrainement/actions_match.py (25/12)
+    modele: donnees/modeles/actions/actions.pt   # sans ce fichier : règles seules
+    lance: 0.3              # notes à partir desquelles un contact compte
+    conduite: 0.3
+    defense: 0.35
+    tir: 0.4
+    portee: 2.0             # en tailles de joueur
   engagement:               # un but est toujours suivi d'un engagement
     rayon_m: 4.5            # joueur le plus proche du centre
     marge_m: 1.0            # chaque équipe dans son camp, à cette marge près
@@ -320,6 +340,8 @@ actions:
     pause_s: 5.0            # corner et 6 mètres : personne d'autre n'a eu le ballon depuis
     passe_dehors_m: 8.0     # dernier joueur à cette distance de la touche : passe ratée, pas conduite
     sortie_s: 1.8           # délai médian entre la dernière action et la sortie, 82 annotées
+    delai_touche_s: 1.6     # touche : au moins ce délai depuis le joueur d'avant, 198 annotées
+    vol_s: 1.0              # ballon lancé d'une touche : pas de sortie pendant ce vol
 
 statistiques:
   lissage_s: 1.0            # moyenne glissante des positions avant distances et vitesses

@@ -35,6 +35,7 @@ from vision.modules.ballon.ballon import (
     fusionner_candidats,
     masquer_arrets,
     sur_un_joueur,
+    trier_candidats,
     zone_a_fouiller,
 )
 from vision.modules.ballon.corners import chercher_corners, place_du_ballon
@@ -43,9 +44,10 @@ from vision.modules.ballon.mains import (
     ballons_tenus,
     charger_mains,
     pres_des_buts,
+    pres_des_touches,
     vignettes_corps,
 )
-from vision.modules.ballon.touches import ballons_en_touche
+from vision.modules.ballon.touches import ballons_en_touche, lanceurs_reconnus
 from vision.modules.ballon.verificateur import ECARTS, charger_verificateur, verifier
 from vision.modules.equipes.equipes import (
     ARBITRE,
@@ -93,7 +95,7 @@ from vision.modules.trajectoires.trajectoires import (
 
 ETAPES = ["lecture", "detection", "projection_filtre", "suivi", "equipes", "ballon"]
 # Réglages de `ballon.mains` qui ne sont pas ceux de `ballons_tenus`
-HORS_MAINS = ("modele", "surface_m", "conf_sure")
+HORS_MAINS = ("modele", "surface_m", "conf_sure", "lanceur")
 
 # Méthodes de détection du ballon (`ballon.methode` dans la config, ou --ballon)
 METHODES_BALLON = ["coco", "soccana", "kinetix"]
@@ -926,7 +928,7 @@ def detecter_ballons(modeles, classes, image, cfg, voisines=None, masque=None):
     return fusionner_candidats(*candidats, rayon_px=(tuiles or {}).get("taille", 320) / 40)
 
 
-def choisir_ballons_extrait(images, cfg, table, fps, avis_gardiens=None):
+def choisir_ballons_extrait(images, cfg, table, fps, avis_gardiens=None, avis_joueurs=None):
     """Choisit le ballon de chaque image à partir des candidats de tout l'extrait.
 
     Voir `ballon.choisir_ballons` (candidats immobiles retirés, trajectoire la plus
@@ -946,26 +948,37 @@ def choisir_ballons_extrait(images, cfg, table, fps, avis_gardiens=None):
     avis_gardiens : tuple of np.ndarray or None, optional
         Images, identifiants, boîtes et avis « il tient le ballon » des gardiens, voir
         `mains.ballons_tenus`. None = étape sautée.
+    avis_joueurs : tuple of np.ndarray or None, optional
+        Pareil pour les autres joueurs, voir `touches.lanceurs_reconnus`.
     """
     candidats = [im["candidats_ballon"] for im in images]
     numeros = [im["numero"] for im in images]
     joueurs = [im["pistes"] for im in images]
     zones = zones_ballon_pose(table, cfg)
-    trajectoire = choisir_ballons(numeros, candidats, joueurs, cfg["ballon"], zones)
+    tries = trier_candidats(candidats, cfg["ballon"], zones)
+    trajectoire = choisir_ballons(numeros, candidats, joueurs, cfg["ballon"], tries=tries)
     tenus = {}
     if avis_gardiens is not None:
         reglages = {c: v for c, v in cfg["ballon"]["mains"].items() if c not in HORS_MAINS}
         conf_sure = cfg["ballon"]["mains"]["conf_sure"]
         vus = {t: b for t, (b, devine) in trajectoire.items() if not devine and b[4] >= conf_sure}
-        tenus = ballons_tenus(*avis_gardiens, vus, fps, **reglages)
+        if avis_joueurs is not None and cfg["ballon"]["mains"].get("lanceur"):
+            numeros_j, ids_j, boites_j, avis_j = avis_joueurs
+            lanceur = (numeros_j, ids_j, boites_j, hors_touche(boites_j, table, cfg), avis_j)
+            tenus = lanceurs_reconnus(*lanceur, vus, fps, **cfg["ballon"]["mains"]["lanceur"])
+        tenus.update(ballons_tenus(*avis_gardiens, vus, fps, **reglages))
     if tenus:
         mains = {t: ballon for t, (ballon, _) in tenus.items()}
-        trajectoire = choisir_ballons(numeros, candidats, joueurs, cfg["ballon"], zones, mains)
-    # Tenu à hauteur du torse, le ballon est au-dessus des pieds du gardien, pas plus loin derrière
+        trajectoire = choisir_ballons(
+            numeros, candidats, joueurs, cfg["ballon"], tenus=mains, tries=tries
+        )
+    # Tenu dans les mains, le ballon est au-dessus des pieds du joueur, pas plus loin derrière
     appuis = {t: pieds(boite[None, :4])[0] for t, (boite, _) in trajectoire.items()}
-    for t, (ballon, gardien) in tenus.items():
-        if t in appuis and np.abs(appuis[t] - pieds(ballon[None, :4])[0]).max() < gardien[3] / 3:
-            appuis[t] = pieds(gardien[None])[0]
+    porteurs = {}
+    for t, (ballon, porteur) in tenus.items():
+        if t in appuis and np.abs(appuis[t] - pieds(ballon[None, :4])[0]).max() < porteur[3] / 3:
+            appuis[t] = pieds(porteur[None])[0]
+            porteurs[t] = porteur
     if cfg["ballon"].get("arrets") and trajectoire:
         dimensions = np.array([cfg["terrain"]["longueur_m"], cfg["terrain"]["largeur_m"]])
         rangs = [k for k, numero in enumerate(numeros) if numero in trajectoire]
@@ -973,13 +986,24 @@ def choisir_ballons_extrait(images, cfg, table, fps, avis_gardiens=None):
         au_sol = projeter(np.array([appuis[t] for t in vus]), table)
         positions = np.full((len(numeros), 2), np.nan)
         positions[rangs] = positions_ballon(vus, au_sol, fps, *dimensions)
-        trajectoire = masquer_arrets(
+        visibles = masquer_arrets(
             numeros, trajectoire, positions, dimensions, **cfg["ballon"]["arrets"]
         )
+        # Le ballon tenu par un joueur n'est pas une fausse détection, même pendant un arrêt
+        trajectoire = {t: v for t, v in trajectoire.items() if t in visibles or t in porteurs}
     for im in images:
         if im["numero"] in trajectoire:
             im["ballon"], im["ballon_interpole"] = trajectoire[im["numero"]]
             im["appui_ballon"] = appuis[im["numero"]]
+            if im["numero"] in porteurs:
+                ici = np.flatnonzero((im["pistes"][:, :4] == porteurs[im["numero"]]).all(axis=1))
+                im["porteur_ballon"] = int(im["pistes"][ici[0], 4]) if len(ici) else None
+
+
+def hors_touche(boites, table, cfg):
+    """Distance (n,) en mètres derrière la ligne de touche, négative dans le terrain."""
+    y = projeter(pieds(boites[:, :4]), table)[:, 1]
+    return np.maximum(-y, y - cfg["terrain"]["largeur_m"])
 
 
 def poser_ballons_corners(images, cfg, table, fps):
@@ -1020,21 +1044,23 @@ def poser_ballons_corners(images, cfg, table, fps):
 def placer_ballons_touche(images, cfg, table, fps):
     """Met la position au sol du ballon d'une touche aux pieds du lanceur.
 
-    Voir `touches.ballons_en_touche`. Modifie `images` sur place : clé `appui_ballon`.
+    Voir `touches.ballons_en_touche`. Modifie `images` sur place : clés `appui_ballon` et
+    `porteur_ballon`.
     """
     ballons = {im["numero"]: im["ballon"] for im in images if im["ballon"] is not None}
     joueurs = [im["pistes"][im["roles"] != ARBITRE] for im in images]
     instants = [im["numero"] for im in images]
     numeros = np.concatenate([np.full(len(j), t) for j, t in zip(joueurs, instants, strict=True)])
     joueurs = np.concatenate(joueurs)
-    y = projeter(pieds(joueurs[:, :4]), table)[:, 1]
-    hors_ligne = np.maximum(-y, y - cfg["terrain"]["largeur_m"])
+    hors_ligne = hors_touche(joueurs, table, cfg)
     lanceurs = ballons_en_touche(
         numeros, joueurs[:, 4], joueurs[:, :4], hors_ligne, ballons, fps, **cfg["ballon"]["touches"]
     )
     for im in images:
         if im["numero"] in lanceurs:
-            im["appui_ballon"] = pieds(joueurs[lanceurs[im["numero"]], :4][None])[0]
+            lanceur = joueurs[lanceurs[im["numero"]]]
+            im["appui_ballon"] = pieds(lanceur[None, :4])[0]
+            im["porteur_ballon"] = int(lanceur[4])
 
 
 def lire_avis(personnes, tenus):
@@ -1213,10 +1239,12 @@ def detecter_images(args, cfg, modele, temps, cache, detecteur_ballon, carte, zo
             debout = np.concatenate(
                 [detections["personnes"], detections.get("autres", np.zeros((0, 5)))]
             )
-            surface_m = cfg["ballon"]["mains"]["surface_m"]
-            debout = debout[
-                pres_des_buts(projeter(pieds(debout[:, :4]), table), dimensions, surface_m)
-            ].copy()
+            places = projeter(pieds(debout[:, :4]), table)
+            regardes = pres_des_buts(places, dimensions, cfg["ballon"]["mains"]["surface_m"])
+            if cfg["ballon"].get("touches"):  # sans les « autres » : remplaçants, arbitre de touche
+                places = places[: len(detections["personnes"])]
+                regardes = np.union1d(regardes, pres_des_touches(places, dimensions))
+            debout = debout[regardes].copy()
             vues = [voisines.get(ecart, image) for ecart in ecarts_avis(cfg)]
             debout[:, 4] = avis_mains(mains, vignettes_corps(vues, debout))
             detections["tenus"] = debout
@@ -1244,6 +1272,9 @@ def detecter_en_parallele(args, cfg):
     Une image se détecte sans les autres : seuls la lecture et le modèle comptent. Un processus seul
     n'occupe la carte qu'à 60 %. Le suivi se fait ensuite en une fois, sur tout l'extrait.
 
+    Un morceau en échec (mémoire de la carte prise par un autre programme, souvent) est refait une
+    fois, seul. Les morceaux finis d'un essai interrompu sont repris.
+
     Returns
     -------
     dict
@@ -1251,6 +1282,7 @@ def detecter_en_parallele(args, cfg):
     """
     import torch
 
+    torch.cuda.empty_cache()  # mémoire de la recherche de l'échelle, rendue aux processus
     cartes = os.environ.get("CUDA_VISIBLE_DEVICES")
     cartes = cartes.split(",") if cartes else [str(k) for k in range(torch.cuda.device_count())]
     pas = cfg["ballon"]["fouille"]["pas"]
@@ -1262,13 +1294,21 @@ def detecter_en_parallele(args, cfg):
         if cartes:
             environnement["CUDA_VISIBLE_DEVICES"] = cartes[k % len(cartes)]
         morceau = argparse.Namespace(**{**vars(args), "debut": debut, "fin": fin})
-        lances.append((subprocess.Popen(commande, env=environnement), chemin_cache(morceau, cfg)))
-    codes = [processus.wait() for processus, _ in lances]
-    if any(codes):
-        sys.exit(f"détection : {sum(map(bool, codes))} processus en échec sur {len(codes)}")
+        chemin = chemin_cache(morceau, cfg)
+        processus = None if chemin.exists() else subprocess.Popen(commande, env=environnement)
+        lances.append((processus, commande, environnement, chemin))
+    for processus, *_ in lances:
+        if processus is not None:
+            processus.wait()
+    for processus, commande, environnement, _ in lances:
+        if processus is not None and processus.returncode:
+            print("détection : un morceau en échec, refait")
+            if subprocess.run(commande, env=environnement).returncode:
+                sys.exit("détection : morceau en échec deux fois de suite")
     detections = {}
-    for _, chemin in lances:
+    for *_, chemin in lances:
         detections.update(charger_cache(chemin))
+    for *_, chemin in lances:
         chemin.unlink()
     return detections
 
@@ -1514,12 +1554,14 @@ def une_passe(
     # Ballon choisi sur la trajectoire de tout l'extrait, avec les pistes (repli sur le joueur)
     if methode_ballon(cfg) != "coco":
         t0 = time.perf_counter()
-        avis_gardiens = None
+        avis_gardiens = avis_joueurs = None
         if modele_mains(cfg):
             avis = np.concatenate([im["avis_mains"] for im in images])[indices]
             g = est_gardien
             avis_gardiens = (numeros[g], ids_suivi[g], pistes[g, :4], avis[g])
-        choisir_ballons_extrait(images, cfg, table, fps, avis_gardiens)
+            j = ~g & (roles != ARBITRE) & (nouveaux_ids >= 0)
+            avis_joueurs = (numeros[j], nouveaux_ids[j], pistes[j, :4], avis[j])
+        choisir_ballons_extrait(images, cfg, table, fps, avis_gardiens, avis_joueurs)
         if cfg["ballon"].get("corners"):
             poser_ballons_corners(images, cfg, table, fps)
         if cfg["ballon"].get("touches"):
@@ -1648,6 +1690,8 @@ def construire_resultat(args, cfg, table, images, fps, resolution, carte=None, m
                     "state": "interpolated" if im.get("ballon_interpole") else "detected",
                 }
             )
+            if im.get("porteur_ballon") is not None:  # dans les mains du gardien ou du lanceur
+                objets[-1]["held_by"] = f"player_{im['porteur_ballon']}"
 
         frames.append(
             {

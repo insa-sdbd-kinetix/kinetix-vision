@@ -17,6 +17,7 @@ confiance, en pixels.
 
 import cv2
 import numpy as np
+from scipy.spatial import cKDTree
 
 # Réglages par défaut de la trajectoire (vidéo 4096 px de large, 25 images par seconde).
 # `v_max_px` dépend de la vidéo : `run.adapter_reglages` l'adapte.
@@ -187,34 +188,39 @@ def retirer_immobiles(candidats, fenetre=15, rayon_px=4.0, part=0.5, voisins_min
     immobiles : list of np.ndarray
         Candidats retirés, image par image.
     """
-    points = [centres(c) for c in candidats]
-    gardes = []
-    immobiles = []
-    n_images = len(candidats)
-    for t in range(n_images):
-        c = candidats[t]
-        if len(c) == 0:
-            gardes.append(c)
-            immobiles.append(c)
-            continue
-        compte = np.zeros(len(c))
-        n_voisins = 0
-        for s in range(t - fenetre, min(n_images, t + fenetre + 1), pas):
-            if s < 0 or s == t:
+    n = len(candidats)
+    fins = np.cumsum([len(c) for c in candidats])
+    if n == 0 or fins[-1] == 0:
+        return list(candidats), list(candidats)
+    points = np.concatenate([np.reshape(centres(c), (-1, 2)) for c in candidats])
+    rangs = np.repeat(np.arange(n), np.diff(np.r_[0, fins]))
+    compte = np.zeros(len(points))
+    for reste in range(pas):  # les images t, comparées aux images t - fenetre + k * pas
+        ici = np.flatnonzero(rangs % pas == reste)
+        voisins = np.flatnonzero((rangs + fenetre) % pas == reste)
+        for debut in range(0, n, 2 * fenetre):
+            bornes = [debut, debut + 2 * fenetre]
+            a = ici[slice(*np.searchsorted(rangs[ici], bornes))]
+            bornes = [debut - fenetre, debut + 3 * fenetre]
+            b = voisins[slice(*np.searchsorted(rangs[voisins], bornes))]
+            if len(a) == 0 or len(b) == 0:
                 continue
-            n_voisins += 1
-            if len(points[s]) == 0:
-                continue
-            ecarts = points[t][:, None, :] - points[s][None, :, :]
-            distances = np.hypot(ecarts[..., 0], ecarts[..., 1])
-            compte += distances.min(axis=1) < rayon_px
-        if n_voisins >= voisins_min:
-            immobile = compte / n_voisins >= part
-        else:
-            immobile = np.zeros(len(c), dtype=bool)
-        gardes.append(c[~immobile])
-        immobiles.append(c[immobile])
-    return gardes, immobiles
+            arbre = cKDTree(points[a])
+            paires = arbre.sparse_distance_matrix(
+                cKDTree(points[b]), rayon_px, output_type="ndarray"
+            )
+            i, t = a[paires["i"]], rangs[b[paires["j"]]]
+            ecart = np.abs(t - rangs[i])
+            proches = (paires["v"] < rayon_px) & (ecart > 0) & (ecart <= fenetre)
+            revus = np.unique(i[proches] * n + t[proches]) // n  # une fois par image voisine
+            compte += np.bincount(revus, minlength=len(points))
+    decalages = np.arange(-fenetre, fenetre + 1, pas)
+    decalages = decalages[decalages != 0]
+    n_voisins = np.searchsorted(decalages, n - rangs) - np.searchsorted(decalages, -rangs)
+    immobile = (n_voisins >= voisins_min) & (compte >= part * n_voisins)
+    par_image = np.split(immobile, fins[:-1])
+    gardes = [c[~m] for c, m in zip(candidats, par_image, strict=True)]
+    return gardes, [c[m] for c, m in zip(candidats, par_image, strict=True)]
 
 
 def meilleur_chemin(images, points, gains, reglages):
@@ -769,7 +775,15 @@ def masquer_incertains(images, trajectoire, part=0.2, demi_fenetre=3, court=12):
     }
 
 
-def choisir_ballons(images, candidats, joueurs, reglages, zones=None, tenus=None):
+def trier_candidats(candidats, reglages, zones=None):
+    """Étapes 1 et 2 de `choisir_ballons` : candidats gardés et candidats immobiles."""
+    if zones is not None:
+        candidats = retirer_decor(candidats, zones, **reglages.get("decor", {}))
+        candidats = defavoriser_dehors(candidats, zones, **reglages.get("dehors", {}))
+    return retirer_immobiles(candidats, **reglages.get("immobiles", {}))
+
+
+def choisir_ballons(images, candidats, joueurs, reglages, zones=None, tenus=None, tries=None):
     """Ballon de chaque image de l'extrait, à partir des candidats de toutes les images.
 
     Étapes, chacune réglée par sa clé de `reglages` (section `ballon` de la config) :
@@ -795,16 +809,15 @@ def choisir_ballons(images, candidats, joueurs, reglages, zones=None, tenus=None
     tenus : dict or None, optional
         {numéro: boîte (5,)} du ballon dans les mains du gardien (`mains.ballons_tenus`). Ajouté
         après les étapes 1 et 2 : un gardien peut rester immobile.
+    tries : tuple or None, optional
+        Sortie de `trier_candidats`, pour ne pas refaire les étapes 1 et 2.
 
     Returns
     -------
     dict
         {numéro: (boîte (5,), interpolé)}.
     """
-    if zones is not None:
-        candidats = retirer_decor(candidats, zones, **reglages.get("decor", {}))
-        candidats = defavoriser_dehors(candidats, zones, **reglages.get("dehors", {}))
-    gardes, immobiles = retirer_immobiles(candidats, **reglages.get("immobiles", {}))
+    gardes, immobiles = tries or trier_candidats(candidats, reglages, zones)
     if tenus:
         gardes = [
             np.concatenate([np.reshape(c, (-1, 5)), tenus[t][None]]) if t in tenus else c

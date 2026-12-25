@@ -1,13 +1,16 @@
-"""Tests de l'entraînement « ballon tenu par le gardien », sur des exemples fabriqués."""
+"""Tests de l'entraînement « il tient le ballon », sur des exemples fabriqués."""
 
 import numpy as np
 import torch
 
 from entrainement.ballon_tenu import (
+    PARTS,
     augmenter,
+    charger_exemples,
     dessiner_ballons,
     etiqueter,
     lire_etiquettes,
+    lire_touches,
     moments_a_regarder,
     passages_tenus,
     suivre_gardien,
@@ -56,6 +59,29 @@ def test_fichier_d_etiquettes_lisible_et_sans_video_de_mesure():
     refuser_reserves(list(passages))
     assert all(debut <= fin for liste in passages.values() for debut, fin, _ in liste)
     assert {etat for liste in passages.values() for *_, etat in liste} == {"tenu", "ignore"}
+
+
+def test_touches_notees_lisibles_et_sans_video_de_mesure():
+    for match in ("118575", "118576", "118577", "118578", "128058"):
+        refuser_reserves([match])
+        for mi_temps in (1, 2):
+            touches = lire_touches(match, mi_temps)
+            assert all(len(boites) == len(etats) > 0 for boites, etats in touches.values())
+            etats = {etat for _, ici in touches.values() for etat in ici}
+            assert {"tient", "autre"} <= etats <= {"tient", "autre", "geste"}
+    assert lire_touches("117093", 1) == {}
+
+
+def test_poids_de_chaque_groupe_d_exemples(tmp_path):
+    images = np.zeros((6, 96, 96, 15), np.uint8)
+    np.savez(tmp_path / "clip.npz", X=images[:3], Y=np.array([1, 0, 0]))
+    durs = np.array([False, False, False, False, True, True])
+    np.savez(tmp_path / "touches_1_1.npz", X=images, Y=np.array([1, 1, 0, 0, 0, 0]), durs=durs)
+    _, y, poids, _ = charger_exemples(tmp_path, None)
+    assert y.tolist() == [1, 0, 0, 1, 1, 0, 0, 0, 0]
+    groupes = ["teamtrack", "teamtrack sans", "touche", "touche sans", "touche geste"]
+    sommes = [poids[[0]], poids[[1, 2]], poids[[3, 4]], poids[[5, 6]], poids[[7, 8]]]
+    assert np.allclose([s.sum() for s in sommes], [PARTS[g] for g in groupes])
 
 
 def test_ballon_dessine_sur_le_torse_ou_a_cote():

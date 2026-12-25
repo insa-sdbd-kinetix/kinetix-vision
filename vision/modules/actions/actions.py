@@ -490,6 +490,20 @@ def remise_en_jeu(place, pause_s, adversaires, sens, dimensions, reglages):
     return None
 
 
+def touches_possibles(touches, liste, fps, delai_s=1.6):
+    """Touches lancées au moins `delai_s` après la dernière possession d'un autre joueur.
+
+    Plus tôt, le ballon n'a pas eu le temps de sortir et d'être ramassé : c'est un ballon aérien
+    contrôlé près de la ligne. Sur 198 touches annotées de 5 matchs, le délai est d'au moins 1,7 s.
+    """
+    gardees = []
+    for debut, fin, joueur in touches:
+        avant = [f for d, f, j in liste if j != joueur and d < debut]
+        if not avant or fin - max(avant) >= delai_s * fps:
+            gardees.append((debut, fin, joueur))
+    return gardees
+
+
 def avec_touches(liste, touches):
     """Possessions, plus celles des lanceurs, qui remplacent les possessions du même moment."""
     libres = [
@@ -701,7 +715,20 @@ def tirs_deduits(liste, genres, trouvees, equipes, positions, sens, dimensions, 
     return resultat
 
 
-def actions(liste, equipes, positions, ballon_m, vu, sens, dimensions, fps, reglages, touches=()):
+def actions(
+    liste,
+    equipes,
+    positions,
+    ballon_m,
+    vu,
+    sens,
+    dimensions,
+    fps,
+    reglages,
+    touches=(),
+    lances=None,
+    tirs=(),
+):
     """Passes, tirs, buts, conduites, récupérations et sorties, dans l'ordre du temps.
 
     Parameters
@@ -724,6 +751,9 @@ def actions(liste, equipes, positions, ballon_m, vu, sens, dimensions, fps, regl
         Section `actions` de la config.
     touches : list of tuple, optional
         Possessions de `liste` où le joueur tient le ballon au-dessus de la tête.
+    lances, tirs : set of tuple, optional
+        Possessions de `liste` finies par un ballon lancé, par un tir, voir
+        `reseau.touches_de_balle`. None : un lancer se déduit de la possession suivante.
 
     Returns
     -------
@@ -734,7 +764,13 @@ def actions(liste, equipes, positions, ballon_m, vu, sens, dimensions, fps, regl
         vu, voir `tirs_deduits`.
     """
     longueur, largeur = dimensions
-    dehors = sorties(ballon_m, vu, dimensions, fps)
+    # Le ballon tenu par le lanceur est déjà sorti ; en l'air juste après, il paraît hors du terrain
+    vol = round(reglages["remises"]["vol_s"] * fps)
+    dehors = [
+        t
+        for t in sorties(ballon_m, vu, dimensions, fps)
+        if not any(debut <= t <= fin + vol for debut, fin, _ in touches)
+    ]
     genres, avant_remise = remises(
         liste, equipes, positions, sens, dimensions, fps, reglages, touches
     )
@@ -770,8 +806,10 @@ def actions(liste, equipes, positions, ballon_m, vu, sens, dimensions, fps, regl
                     **commun,
                 }
             )
+        lance = lances is not None and (debut, fin, joueur) in lances
         vitesse = vitesse_apres(ballon_m, vu, fin, fps)
-        if vise_le_but(depart, vitesse, sens[equipe], dimensions, reglages):
+        tir = vise_le_but(depart, vitesse, sens[equipe], dimensions, reglages)
+        if (lance or lances is None) and (tir or (debut, fin, joueur) in tirs):
             resultat.append(
                 {"type": "tir", "image": fin, "image_fin": fin, "depart": depart, **commun}
             )
@@ -783,9 +821,9 @@ def actions(liste, equipes, positions, ballon_m, vu, sens, dimensions, fps, regl
         sorties_ici = [t for t in dehors if fin <= t < debut_suivant]
         if sorties_ici:
             # Sorti loin du joueur : une passe ratée, 24 fois sur 28. Tout près : une conduite.
-            if genres[k + 1] == "touche" and receveur != joueur:
+            if lance or (lances is None and genres[k + 1] == "touche" and receveur != joueur):
                 distance = float(np.linalg.norm(arrivee - depart))
-                if distance >= reglages["remises"]["passe_dehors_m"]:
+                if lance or distance >= reglages["remises"]["passe_dehors_m"]:
                     adversaires = positions[fin, equipes != equipe]
                     valeur = valeur_passe(depart, arrivee, adversaires, sens[equipe], dimensions)
                     resultat.append(
@@ -805,7 +843,8 @@ def actions(liste, equipes, positions, ballon_m, vu, sens, dimensions, fps, regl
                         }
                     )
             continue
-        if debut_suivant - fin > reglages["passe_max_s"] * fps or receveur == joueur:
+        trop_long = debut_suivant - fin > reglages["passe_max_s"] * fps
+        if not lance and (trop_long or receveur == joueur):
             continue
         if equipes[receveur] != equipe:
             resultat.append(
@@ -819,7 +858,8 @@ def actions(liste, equipes, positions, ballon_m, vu, sens, dimensions, fps, regl
                 }
             )
         distance = float(np.linalg.norm(arrivee - depart))
-        if distance < reglages["passe_min_m"]:  # ballon disputé, pas une passe
+        dispute = distance < reglages["passe_min_m"]  # ballon disputé, pas une passe
+        if not lance and (dispute or lances is not None):
             continue
         # Centre : parti d'une aile du dernier tiers, arrivé devant le but
         but = longueur if sens[equipe] > 0 else 0.0
@@ -832,7 +872,7 @@ def actions(liste, equipes, positions, ballon_m, vu, sens, dimensions, fps, regl
                 "image_fin": debut_suivant,
                 "depart": depart,
                 "arrivee": arrivee,
-                "receveur": receveur,
+                "receveur": receveur if receveur != joueur else None,
                 "reussie": bool(equipes[receveur] == equipe),
                 "longueur_m": distance,
                 "centre": bool(aile and surface),

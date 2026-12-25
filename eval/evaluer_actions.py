@@ -26,7 +26,7 @@ from scipy.optimize import linear_sum_assignment
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from analyser import tableaux, trouver_actions  # noqa: E402
+from analyser import reseau_actions, tableaux, trouver_actions  # noqa: E402
 from eval.chargeurs import charger_ballon, charger_evenements  # noqa: E402
 from vision.modules.actions.actions import PERSONNE, equipe_en_possession  # noqa: E402
 from vision.modules.statistiques.statistiques import (  # noqa: E402
@@ -250,7 +250,7 @@ def evaluer(resultat, verite, cfg, tolerance_s=1.0):
     centre = np.array(dimensions) / 2
     t = tableaux(resultat)
     n = len(t["images"])
-    jeu = trouver_actions(t, fps, dimensions, cfg["actions"], cfg["ballon"].get("touches"))
+    jeu = trouver_actions(t, fps, dimensions, cfg["actions"], reseau_actions(cfg))
     evenements = charger_evenements(verite["evenements"], verite.get("mi_temps", 1))
     debut = verite.get("debut_clip", 0)
     dans_extrait = [

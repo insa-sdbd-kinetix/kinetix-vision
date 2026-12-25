@@ -83,6 +83,9 @@ python analyser.py resultat.json --rapport rapport.html --csv
 | `events` | `pass`, `carry`, `recovery`, `shot`, `goal` (déduit de l'engagement qui suit), `ball_out`, avec image, joueur, équipe, départ et arrivée en mètres ; `set_piece` d'une passe : `throw_in`, `corner`, `goal_kick` ou vide |
 | `possession`, `on_ball` | morceaux de temps où une équipe, puis un joueur, a le ballon |
 
+Dans `<résultat>.json`, l'objet `ball` porte aussi `held_by` (par exemple `player_12`) quand un gardien
+ou le lanceur d'une touche a le ballon dans les mains. Il est alors placé aux pieds de ce joueur.
+
 Dans le rapport et sur la vidéo, un joueur porte son numéro de maillot s'il a été lu, sinon « ? »
 suivi de son identifiant de suivi : « ?8 » n'est pas le numéro 8.
 

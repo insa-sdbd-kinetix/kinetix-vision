@@ -111,6 +111,28 @@ def pres_des_buts(positions, dimensions, surface_m=(18.0, 44.0), nombre=8):
     return dedans[np.argsort(np.hypot(vers_ligne, cote)[dedans], kind="stable")[:nombre]]
 
 
+def pres_des_touches(positions, dimensions, dedans_m=3.5, dehors_m=3.0):
+    """Personnes qui peuvent faire une touche : au bord du terrain, d'un côté ou de l'autre.
+
+    Parameters
+    ----------
+    positions : np.ndarray
+        Positions (n, 2) en mètres, origine au coin.
+    dimensions : tuple of float
+        Longueur et largeur du terrain.
+    dedans_m, dehors_m : float, optional
+        Distance à la ligne, dans le terrain et derrière. Loin de la caméra, la position d'un
+        joueur est fausse de 1 à 3 m.
+
+    Returns
+    -------
+    np.ndarray
+        Indices dans `positions`.
+    """
+    hors_ligne = np.maximum(-positions[:, 1], positions[:, 1] - dimensions[1])
+    return np.flatnonzero((hors_ligne >= -dedans_m) & (hors_ligne <= dehors_m))
+
+
 def avis_mains(modele, vignettes):
     """Probabilité (n,) que chaque personne tienne le ballon : moyenne avec l'image en miroir."""
     if len(vignettes) == 0:
@@ -200,6 +222,41 @@ def ballon_du_passage(vus, instants, boites, fps, pres=2.0, part_ailleurs=0.2, a
     return arrive, repart
 
 
+def passages_surs(instants, avis, fps, seuil, lissage_s, duree_s, maintien=0.65):
+    """Passages où l'avis moyen sur `lissage_s` reste au-dessus de `seuil`, `duree_s` au moins.
+
+    Parameters
+    ----------
+    instants, avis : np.ndarray
+        Images (n,) croissantes d'une même personne, et avis (n,) du réseau.
+    maintien : float, optional
+        Le passage continue, avant et après, tant que l'avis reste au-dessus de cette part du
+        seuil : un joueur qui passe devant ne fait pas lâcher le ballon.
+
+    Returns
+    -------
+    list of np.ndarray
+        Rangs dans `instants` de chaque passage.
+    """
+    demi = max(round(lissage_s * fps / 2), 1)
+    cumul = np.r_[0.0, np.cumsum(avis)]
+    bas = np.searchsorted(instants, instants - demi)
+    haut = np.searchsorted(instants, instants + demi, side="right")
+    moyennes = (cumul[haut] - cumul[bas]) / (haut - bas)
+
+    def suites(rangs):
+        return np.split(rangs, np.flatnonzero(np.diff(instants[rangs]) > demi) + 1)
+
+    surs = [p for p in suites(np.flatnonzero(moyennes >= seuil)) if len(p)]
+    surs = [p for p in surs if np.ptp(instants[p]) >= duree_s * fps]
+    passages = []
+    for large in suites(np.flatnonzero(moyennes >= maintien * seuil)):
+        francs = large[avis[large] >= seuil]  # le lissage déborde après le lâcher
+        if any(p[0] in large for p in surs):
+            passages.append(large[(large >= francs[0]) & (large <= francs[-1])])
+    return passages
+
+
 def ballons_tenus(
     images,
     ids,
@@ -212,6 +269,7 @@ def ballons_tenus(
     duree_s=0.5,
     conf=0.5,
     pause_s=4.0,
+    part_ailleurs=0.2,
     **autour,
 ):
     """Ballon placé sur le torse du gardien pendant qu'il le tient.
@@ -219,8 +277,8 @@ def ballons_tenus(
     Un avis isolé se trompe souvent (gants blancs, bras croisés) : on garde la moyenne sur
     `lissage_s`, au-dessus de `seuil` pendant au moins `duree_s`. Il faut aussi que le ballon ait
     été vu près de ce gardien juste avant ou juste après, et pas ailleurs pendant ce temps. Deux
-    passages proches du même gardien n'en font qu'un si le ballon n'a pas été vu entre les deux :
-    à l'ombre ou de dos, le réseau ne le voit plus.
+    passages proches du même gardien n'en font qu'un si le ballon n'a presque pas été vu entre les
+    deux : à l'ombre ou de dos, le réseau ne le voit plus.
 
     Parameters
     ----------
@@ -240,6 +298,8 @@ def ballons_tenus(
         Confiance donnée à ce ballon : un ballon bien vu ailleurs l'emporte.
     pause_s : float, optional
         Écart maximal entre deux passages réunis.
+    part_ailleurs : float, optional
+        Part des images où le ballon est bien vu ailleurs, au-delà de laquelle il n'est pas tenu.
     **autour
         Réglages de `ballon_du_passage`.
 
@@ -250,40 +310,44 @@ def ballons_tenus(
     """
     tenus = {}
     vus = vus_durablement(vus, fps)
-    demi = max(round(lissage_s * fps / 2), 1)
     regardes = ~np.isnan(avis)
     for piste in np.unique(ids[regardes]):
         lignes = np.flatnonzero(regardes & (ids == piste))
         lignes = lignes[np.argsort(images[lignes], kind="stable")]
         instants = images[lignes]
-        cumul = np.r_[0.0, np.cumsum(avis[lignes])]
-        bas = np.searchsorted(instants, instants - demi)
-        haut = np.searchsorted(instants, instants + demi, side="right")
-        sur = np.flatnonzero((cumul[haut] - cumul[bas]) / (haut - bas) >= seuil)
-        coupures = np.flatnonzero(np.diff(instants[sur]) > demi) + 1
         passages = []
-        for passage in np.split(sur, coupures):
-            if len(passage) == 0 or np.ptp(instants[passage]) < duree_s * fps:
-                continue
+        for passage in passages_surs(instants, avis[lignes], fps, seuil, lissage_s, duree_s):
             fin = instants[passages[-1][-1]] if passages else -np.inf
             entre = range(int(max(fin, instants[0])) + 1, int(instants[passage[0]]))
-            if len(entre) <= pause_s * fps and not any(t in vus for t in entre) and passages:
+            perdu = np.mean([t in vus for t in entre] or [0.0]) < part_ailleurs
+            if len(entre) <= pause_s * fps and perdu and passages:
                 passages[-1] = np.r_[passages[-1], passage]
             else:
                 passages.append(passage)
+        toutes = np.flatnonzero(ids == piste)  # l'avis n'est donné qu'une image sur deux
         for passage in passages:
             arrive, repart = ballon_du_passage(
-                vus, instants[passage], boites[lignes[passage]], fps, **autour
+                vus,
+                instants[passage],
+                boites[lignes[passage]],
+                fps,
+                part_ailleurs=part_ailleurs,
+                **autour,
             )
             if arrive is None and repart is None:
                 continue
             # Le ballon ne quitte pas le gardien entre la dernière vue et la première
             debut = instants[passage[0]] if arrive is None else min(arrive, instants[passage[0]])
             fin = instants[passage[-1]] if repart is None else max(repart, instants[passage[-1]])
-            for i in lignes[(instants >= debut) & (instants <= fin)]:
-                x, y, w, h = boites[i]
-                cote = DIAMETRE_BALLON * h
-                centre = (x + w / 2, y + HAUTEUR_TORSE * h)
-                boite = [centre[0] - cote / 2, centre[1] - cote / 2, cote, cote, conf]
-                tenus[int(images[i])] = (np.array(boite, np.float32), np.array(boites[i], float))
+            for i in toutes[(images[toutes] >= debut) & (images[toutes] <= fin)]:
+                ballon = ballon_dans_les_mains(boites[i], HAUTEUR_TORSE, conf)
+                tenus[int(images[i])] = (ballon, np.array(boites[i], float))
     return tenus
+
+
+def ballon_dans_les_mains(boite, hauteur, conf):
+    """Boîte (5,) d'un ballon tenu à `hauteur` (part du joueur, depuis le haut de sa boîte)."""
+    x, y, w, h = boite[:4]
+    cote = DIAMETRE_BALLON * h
+    centre = (x + w / 2, y + hauteur * h)
+    return np.array([centre[0] - cote / 2, centre[1] - cote / 2, cote, cote, conf], np.float32)

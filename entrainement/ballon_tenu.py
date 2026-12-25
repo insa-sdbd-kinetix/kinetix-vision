@@ -1,6 +1,7 @@
-"""Entraîne le réseau « le gardien tient le ballon » (25/12), voir vision/modules/ballon/mains.py.
+"""Entraîne le réseau « il tient le ballon » (25/12), voir vision/modules/ballon/mains.py.
 
-Aucune annotation ne dit quand un gardien tient le ballon. Quatre étapes :
+Le même réseau reconnaît le gardien et le lanceur d'une touche. Aucune annotation ne dit quand un
+joueur tient le ballon. Cinq étapes :
 
 1. `extraits` cherche dans les événements annotés les moments où il le garde peut-être : deux
    événements éloignés d'au moins 3 s, le second dans une surface de réparation. Seuls ces passages
@@ -9,14 +10,18 @@ Aucune annotation ne dit quand un gardien tient le ballon. Quatre étapes :
    par extrait sert à noter à l'œil quand il tient le ballon : `entrainement/ballon_tenu.csv`.
 3. `teamtrack` tire d'autres exemples de TeamTrack : le ballon annoté reste au même endroit du haut
    du corps d'un joueur pendant une seconde.
-4. `entrainer` apprend, sans les vidéos de mesure. Il y a peu de gardiens : maillots et pelouses
+4. `touches` découpe les personnes de `entrainement/touches.csv` : 138 lanceurs de touches annotées
+   (« tient »), leurs voisins (« autre ») et des gestes trompeurs (« geste » : bras levés, dos
+   penché). Le détecteur a proposé les boîtes, le lanceur a été vérifié à l'œil.
+5. `entrainer` apprend, sans les vidéos de mesure. Il y a peu de gardiens : maillots et pelouses
    changent de couleur, et la moitié des ballons sont dessinés, à moitié à l'ombre ou à contre-jour.
 
 Exemple :
     python entrainement/ballon_tenu.py extraits 118575 1 tenues/
     python entrainement/ballon_tenu.py vignettes tenues/ v/
     python entrainement/ballon_tenu.py teamtrack clip.mp4 clip.txt v/
-    python entrainement/ballon_tenu.py entrainer v/ mains.pt --validation 118576
+    python entrainement/ballon_tenu.py touches 118575 1 118575_panorama_1st_half.mp4 v/
+    python entrainement/ballon_tenu.py entrainer v/ mains_v2.pt --validation 118576
 """
 
 import argparse
@@ -44,7 +49,18 @@ from vision.modules.ballon.mains import (  # noqa: E402
 from vision.modules.ballon.verificateur import ECARTS  # noqa: E402
 
 ETIQUETTES = Path(__file__).with_suffix(".csv")
+TOUCHES = Path(__file__).with_name("touches.csv")
 LONGUEUR, LARGEUR = 105.0, 68.0
+# Part de chaque groupe dans un lot d'entraînement ; « sans » : ne tient pas le ballon
+PARTS = {
+    "gardien": 1.0,
+    "gardien sans": 1.6,
+    "teamtrack": 0.4,
+    "teamtrack sans": 0.64,
+    "touche": 0.6,
+    "touche sans": 0.72,
+    "touche geste": 0.36,
+}
 
 
 def moments_a_regarder(evenements, ballon, nombre=12):
@@ -259,6 +275,33 @@ def decouper_teamtrack(video, annotation, sortie, pas=5, graine=0):
     )
 
 
+def lire_touches(match, mi_temps, chemin=TOUCHES):
+    """{image: (boîtes (k, 4), états)} des personnes notées d'une mi-temps, dans l'ordre."""
+    personnes = {}
+    with open(chemin, encoding="utf-8", newline="") as fichier:
+        for ligne in csv.DictReader(fichier):
+            if (ligne["match"], int(ligne["mi_temps"])) == (match, mi_temps):
+                boites, etats = personnes.setdefault(int(ligne["image"]), ([], []))
+                boites.append([float(ligne[c]) for c in "xywh"])
+                etats.append(ligne["etat"])
+    return {image: (np.array(b), e) for image, (b, e) in sorted(personnes.items())}
+
+
+def decouper_touches(match, mi_temps, video, sortie):
+    """Vignettes des personnes de `touches.csv`, lues dans la vidéo de la mi-temps."""
+    lecteur, marge = cv2.VideoCapture(str(video)), max(ECARTS)
+    vignettes, etats = [], []
+    for image, (boites, ici) in lire_touches(match, mi_temps).items():
+        lecteur.set(cv2.CAP_PROP_POS_FRAMES, image - marge)
+        lues = [lecteur.read()[1] for _ in range(2 * marge + 1)]
+        vignettes.append(vignettes_corps([lues[marge + ecart] for ecart in ECARTS], boites))
+        etats += ici
+    y = np.array([etat == "tient" for etat in etats], int)
+    durs = np.array([etat == "geste" for etat in etats])
+    nom = f"touches_{match}_{mi_temps}.npz"
+    np.savez(sortie / nom, X=np.concatenate(vignettes), Y=y, durs=durs)
+
+
 def lire_etiquettes(chemin=ETIQUETTES):
     """{extrait: [(première image, dernière image, "tenu" ou "ignore")]}, `ignore` d'abord."""
     passages = {}
@@ -358,7 +401,7 @@ def augmenter(x):
 def charger_exemples(dossier, validation):
     """Vignettes, étiquettes et poids de tirage à apprendre, et extraits de validation."""
     passages = lire_etiquettes()
-    lots, juges = [], []
+    lots, juges = [], []  # un lot : vignettes, étiquettes, numéro de groupe
     for chemin in sorted(dossier.glob("*.npy")):
         x = np.load(chemin)
         y = etiqueter(x, passages.get(chemin.stem, []))
@@ -367,17 +410,22 @@ def charger_exemples(dossier, validation):
             continue
         k = np.flatnonzero(y >= 0)
         k = k[(y[k] == 1) | (k % 3 == 0)]
-        lots.append((x[k], y[k], 1.0))
+        lots.append((x[k], y[k], np.where(y[k] == 1, "gardien", "gardien sans")))
     for chemin in sorted(dossier.glob("*.npz")):
+        if validation and validation in chemin.stem:
+            continue
         with np.load(chemin) as fichier:
-            lots.append((fichier["X"], fichier["Y"], 0.4))
-    x, y = np.concatenate([lot[0] for lot in lots]), np.concatenate([lot[1] for lot in lots])
-    source = np.concatenate([np.full(len(lot[1]), lot[2]) for lot in lots])
+            x, y = fichier["X"], fichier["Y"]
+            nom = "touche" if chemin.stem.startswith("touches_") else "teamtrack"
+            groupes = np.where(y == 1, nom, f"{nom} sans").astype(object)
+            if "durs" in fichier:
+                groupes[fichier["durs"]] = "touche geste"
+            lots.append((x, y, groupes))
+    x, y, groupes = (np.concatenate([lot[k] for lot in lots]) for k in range(3))
     poids = np.zeros(len(y))
-    for part in np.unique(source):
-        for etiquette, prix in ((0, 1.6), (1, 1.0)):
-            ici = (source == part) & (y == etiquette)
-            poids[ici] = part * prix / max(ici.sum(), 1)
+    for groupe, part in PARTS.items():
+        ici = groupes == groupe
+        poids[ici] = part / max(ici.sum(), 1)
     return x, y, poids, juges
 
 
@@ -393,13 +441,13 @@ def juger(modele, juges, demi=12):
     modele.train()
 
 
-def entrainer(dossier, sortie, validation=None, pas=500, graine=0):
+def entrainer(dossier, sortie, validation=None, pas=800, graine=0):
     """Apprend le réseau et enregistre ses poids."""
     refuser_reserves([p.stem for p in dossier.glob("*.np[yz]")])
     torch.manual_seed(graine)
     x, y, poids, juges = charger_exemples(dossier, validation)
     print(f"{len(y)} vignettes, {int(y.sum())} avec le ballon tenu, {len(juges)} extraits jugés")
-    x, poids = torch.from_numpy(x).cuda(), torch.from_numpy(poids).cuda()
+    x, poids = torch.from_numpy(x), torch.from_numpy(poids).cuda()
     y = torch.from_numpy(y).float().cuda()
     faux = torch.nonzero(y == 0)[:, 0]
     modele = Mains("IMAGENET1K_V1").cuda()
@@ -410,7 +458,7 @@ def entrainer(dossier, sortie, validation=None, pas=500, graine=0):
     for _ in range(pas):
         vrais = torch.multinomial(poids, 128, replacement=True)
         fonds = faux[torch.multinomial(poids[faux], 64, replacement=True)]
-        lot = x[torch.cat([vrais, fonds])].permute(0, 3, 1, 2).float()
+        lot = x[torch.cat([vrais, fonds]).cpu()].cuda().permute(0, 3, 1, 2).float()
         lot[128:160] = dessiner_ballons(lot[128:160], tenu=True)
         lot[160:] = dessiner_ballons(lot[160:], tenu=False)
         cible[:128] = y[vrais]
@@ -441,11 +489,16 @@ def main():
     e.add_argument("video", type=Path)
     e.add_argument("annotation", type=Path)
     e.add_argument("sortie", type=Path)
+    e = sous.add_parser("touches")
+    e.add_argument("match")
+    e.add_argument("mi_temps", type=int, choices=(1, 2))
+    e.add_argument("video", type=Path)
+    e.add_argument("sortie", type=Path)
     e = sous.add_parser("entrainer")
     e.add_argument("dossier", type=Path)
     e.add_argument("sortie", type=Path)
     e.add_argument("--validation", help="match gardé à part, par exemple 118576")
-    e.add_argument("--pas", type=int, default=500)
+    e.add_argument("--pas", type=int, default=800)
     e.add_argument("--graine", type=int, default=0)
     args = p.parse_args()
     if args.etape == "extraits":
@@ -458,6 +511,9 @@ def main():
         args.sortie.mkdir(parents=True, exist_ok=True)
         if args.etape == "vignettes":
             decouper_extraits(args.dossier, args.sortie, args.joueurs)
+        elif args.etape == "touches":
+            refuser_reserves([args.match])
+            decouper_touches(args.match, args.mi_temps, args.video, args.sortie)
         else:
             refuser_reserves([args.video.stem])
             decouper_teamtrack(args.video, args.annotation, args.sortie)

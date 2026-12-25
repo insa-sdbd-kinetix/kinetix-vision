@@ -91,8 +91,18 @@ def test_deux_passages_reunis_si_le_ballon_n_est_pas_vu_entre_les_deux():
     avis[30:70] = avis[130:170] = 0.9
     lignes = gardien(200, avis)
     assert set(range(10, 165)) <= set(ballons_tenus(*lignes, vu(PIEDS, 6), fps=25))
-    separes = ballons_tenus(*lignes, vu(PIEDS, 6) | vu(LOIN, 100), fps=25)
+    # Une fausse détection ne suffit pas à dire que le gardien a lâché le ballon
+    assert 100 in ballons_tenus(*lignes, vu(PIEDS, 6) | vu(LOIN, 100), fps=25)
+    ailleurs = {t: LOIN for t in range(85, 110)}
+    separes = ballons_tenus(*lignes, vu(PIEDS, 6) | ailleurs, fps=25)
     assert 50 in separes and 100 not in separes and 150 not in separes
+
+
+def test_ballon_tenu_sur_chaque_image_meme_sans_avis():
+    avis = np.full(100, 0.05)
+    avis[30:70] = 0.9
+    avis[1::2] = np.nan  # le réseau ne regarde qu'une image sur deux
+    assert set(range(35, 65)) <= set(ballons_tenus(*gardien(100, avis), PRES, fps=25))
 
 
 def test_ballon_tenu_montre_meme_si_le_gardien_ne_bouge_pas():

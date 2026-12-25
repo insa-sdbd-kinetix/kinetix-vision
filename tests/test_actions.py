@@ -22,6 +22,7 @@ from vision.modules.actions.actions import (
     suites,
     taille_pres_du_ballon,
     tirs_deduits,
+    touches_possibles,
     une_par_arret,
     valeur_passe,
 )
@@ -238,6 +239,28 @@ def test_touche_vue_au_ballon_au_dessus_de_la_tete(reglages):
     assert "touche" not in remises
     remises = [a["remise"] for a in actions(liste, *reste, [geste]) if a["type"] == "passe"]
     assert remises[-1] == "touche"
+
+
+def test_touche_impossible_juste_apres_un_autre_joueur():
+    liste = [(0, 90, 1), (100, 130, 2), (300, 320, 3)]
+    # Ballon aérien contrôlé 1 s après la passe, puis vraie touche 5 s après
+    touches = [(105, 115, 2), (180, 215, 2)]
+    assert touches_possibles(touches, liste, FPS) == [(180, 215, 2)]
+    assert touches_possibles([(5, 10, 2)], [], FPS) == [(5, 10, 2)]
+
+
+def test_ballon_lance_d_une_touche_ne_sort_pas_en_vol(reglages):
+    n = 400
+    positions = np.repeat(JOUEURS[None], n, axis=0)
+    positions[:, 2] = 60.0, -0.3
+    ballon_m = np.full((n, 2), 30.0)
+    ballon_m[310:320] = 60.0, -2.0  # en l'air, il paraît derrière la ligne
+    vu, geste = np.ones(n, dtype=bool), (250, 300, 2)
+    liste = [(0, 50, 1), geste, (330, 399, 3)]
+    sens = sens_attaque(positions, EQUIPES, TERRAIN[0])
+    reste = (EQUIPES, positions, ballon_m, vu, sens, TERRAIN, FPS, reglages)
+    dehors = [a["image"] for a in actions(liste, *reste, [geste]) if a["type"] == "sortie"]
+    assert len(dehors) == 1 and dehors[0] < 250
 
 
 def test_but_deduit_de_l_engagement(reglages):

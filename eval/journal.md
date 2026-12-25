@@ -2304,3 +2304,48 @@ sont faites en appliquant la règle aux résultats déjà calculés, sans refair
 
 **Réglages.** Regardés sur ces mêmes quatre matchs : à revoir sur les matchs d'entraînement. Le
 résultat bouge peu (F1 des touches de 0,55 à 0,57) pour une hauteur de 0,15 à 0,3 taille.
+
+## 25/12 — SCRUM-203 : reconnaître le lanceur, même loin
+
+La règle d'hier ne voit pas les touches du côté loin des caméras : le ballon tenu au-dessus de la tête
+n'y est pas détecté. Le réseau du gardien (« il tient le ballon ») apprend donc aussi ce geste.
+
+**Étiquettes** (`entrainement/touches.csv`) : 138 touches annotées de 5 matchs, le lanceur vérifié à
+l'œil ; 5 912 autres personnes au bord du terrain et 856 gestes trompeurs (bras levés, dos penché).
+Aucun match de mesure. Sur le match 118576 laissé de côté, les gardiens sont reconnus presque
+aussi bien qu'avant (avis moyen quand il tient le ballon : 0,48 contre 0,51 ; 0,67 contre 0,78 ; 0,88
+contre 0,88).
+
+**Décision** (`lanceurs_reconnus`, `lancers`), réglée sur les matchs d'entraînement :
+
+- le ballon doit être vu près du joueur dans les 4 s qui suivent, sinon il boit ou se recoiffe ;
+- si deux joueurs ont le ballon à moins de 10 s d'écart, le premier l'a ramassé pour le second ;
+- pas de touche moins de 1,6 s après un autre joueur : c'est un ballon aérien contrôlé. Sur 198
+  touches annotées, le plus court délai est de 1,7 s ;
+- un geste reconnu se prolonge tant que l'avis reste au-dessus de 65 % du seuil.
+
+L'objet `ball` porte maintenant `held_by` quand un gardien ou un lanceur le tient.
+
+| Mesure | Règle du 25/12 | Avec le réseau |
+|---|---|---|
+| Touches justes / annoncées / vraies, 2 mi-temps de 45 min jamais apprises | 16 / 17 / 38 | **25 / 28 / 38** |
+| Passes F1, 117093 (45 min) | 0,728 | **0,732** |
+| Passes F1, 132877 (45 min) | 0,784 | **0,789** |
+| Possession connue, 117093 | 0,819 | **0,840** |
+| Ballon inventé aux arrêts, 117093 et 132877 | 0,080 et 0,109 | 0,076 et 0,115 |
+| Passes F1, C1 et C2 | 0,800 et 0,761 | 0,800 et **0,789** |
+| Touches, C1 et C2 | 3/3/3 et 2/3/4 | 3/3/3 et **3/3/4** |
+| Ballon au pixel, C1 (83) et C2 (77) : justes, faux, absents | 79, 1, 3 et 73, 4, 0 | inchangé |
+
+Les deux buts de 117093 sont maintenant datés à moins d'une seconde (18 s de retard avant sur l'un).
+Sur C1, le gardien qui capte le corner de 2:43 garde le ballon sans trou de 2:46 à 2:59. De 2:43 à
+2:46 il est caché dans la mêlée et rien n'est affiché.
+
+**Vitesse.** Le tri des objets immobiles compare maintenant les points avec un arbre, et n'est fait
+qu'une fois : l'étape « ballon » passe de 43,5 à 9,8 s sur C1 et de 81 à 11 s sur C2, résultat
+identique au bit près. En parallèle, un morceau qui manque de mémoire sur la carte est refait, au lieu
+de perdre toute l'analyse (1 h 15 perdue cette nuit).
+
+**Et les passes ?** Un petit réseau (`vision/modules/actions/reseau.py`) apprend qui touche le ballon à
+partir des trajectoires. Sans ses poids, les règles servent comme avant. Essai avec 27 minutes de 3
+matchs : passes F1 0,80 et 0,85 sur les deux mi-temps témoins. À confirmer avec plus de matchs.

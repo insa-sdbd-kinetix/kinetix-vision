@@ -25,8 +25,10 @@ from vision.modules.actions.actions import (
     possessions,
     sens_attaque,
     taille_pres_du_ballon,
+    touches_possibles,
 )
-from vision.modules.ballon.touches import ballons_en_touche, lancers
+from vision.modules.actions.reseau import charger_reseau, lire_actions
+from vision.modules.ballon.touches import lancers, ramasses
 from vision.modules.statistiques.statistiques import (
     avec_ballon,
     carte_presence,
@@ -61,8 +63,9 @@ def tableaux(resultat):
     -------
     dict
         `images` (n,), `ids` (m,), `equipes` (m,) 0 ou 1, `boites` (n, m, 4), `positions`
-        (n, m, 2), `ballon_px` (n, 2) centre, `ballon_m` (n, 2), `confiances` (n,). Joueurs
-        seulement, sans les arbitres. NaN où l'objet est absent.
+        (n, m, 2), `ballon_px` (n, 2) centre, `ballon_m` (n, 2), `confiances` (n,), `mains` (n,)
+        rang du joueur qui a le ballon dans les mains, -1 sinon, `interpole` (n,) ballon déduit et
+        non vu. Joueurs seulement, sans les arbitres. NaN où l'objet est absent.
     """
     images = resultat["frames"]
     votes = {}
@@ -78,6 +81,8 @@ def tableaux(resultat):
     ballon_px = np.full((n, 2), np.nan)
     ballon_m = np.full((n, 2), np.nan)
     confiances = np.zeros(n)
+    mains = np.full(n, -1)
+    interpole = np.zeros(n, dtype=bool)
     for t, image in enumerate(images):
         for objet in image["objects"]:
             x, y, largeur, hauteur = objet["video_bbox_px"]
@@ -85,6 +90,8 @@ def tableaux(resultat):
                 ballon_px[t] = x + largeur / 2, y + hauteur / 2
                 ballon_m[t] = objet["position_m"]
                 confiances[t] = objet["confidence"] or 0.0
+                mains[t] = rang.get(objet.get("held_by"), -1)
+                interpole[t] = objet["state"] != "detected"
             elif objet["id"] in rang and objet["type"] == "player":
                 boites[t, rang[objet["id"]]] = x, y, largeur, hauteur
                 positions[t, rang[objet["id"]]] = objet["position_m"]
@@ -97,39 +104,41 @@ def tableaux(resultat):
         "ballon_px": ballon_px,
         "ballon_m": ballon_m,
         "confiances": confiances,
+        "mains": mains,
+        "interpole": interpole,
     }
 
 
-def trouver_touches(t, fps, dimensions, reglages):
-    """Touches où le lanceur tient le ballon au-dessus de la tête, voir `ballon.touches`."""
-    images, joueurs = np.nonzero(np.isfinite(t["positions"][:, :, 1]))
-    y = t["positions"][images, joueurs, 1]
-    hors_ligne = np.maximum(-y, y - dimensions[1])
-    centres = t["ballon_px"]
-    ballons = {k: np.r_[centres[k], 0, 0] for k in np.flatnonzero(np.isfinite(centres[:, 0]))}
-    boites = t["boites"][images, joueurs]
-    lanceurs = ballons_en_touche(images, joueurs, boites, hors_ligne, ballons, fps, **reglages)
-    return lancers(images, joueurs.tolist(), lanceurs, fps)
+def reseau_actions(cfg):
+    """Réseau qui trouve les passes, ou None si ses poids ne sont pas sur ce poste."""
+    chemin = Path(cfg["actions"]["reseau"]["modele"])
+    return charger_reseau(chemin) if chemin.exists() else None
 
 
-def trouver_actions(t, fps, dimensions, reglages, reglages_touches=None):
+def trouver_actions(t, fps, dimensions, reglages, reseau=None):
     """Possessions et actions de l'extrait, voir `vision/modules/actions`.
 
-    `reglages_touches` : section `ballon.touches` de la config, None pour sauter cette étape.
+    `reseau` (`charger_reseau`) trouve les passes. Sans lui, elles se déduisent des possessions.
     """
     vu = ballon_sur(t["confiances"], reglages["confiance_part"])
     taille = taille_pres_du_ballon(t["boites"], t["ballon_px"])
     # Vitesse en tailles par image : ramenée à 25 images par seconde, comme les réglages
     cassure = cassures(t["ballon_px"], taille, max(3, round(0.2 * fps))) * fps / 25
     distances = distances_ballon(t["boites"], t["ballon_px"])
+    touches = lancers(t["mains"], t["positions"], dimensions[1], fps)
+    vu &= ~ramasses(t["mains"], t["positions"], dimensions[1], touches)
     liste = possessions(distances, cassure, vu, t["equipes"], t["positions"], fps, reglages)
-    touches = []
-    if reglages_touches:
-        touches = trouver_touches(t, fps, dimensions, reglages_touches)
-        liste = avec_touches(liste, touches)
+    touches = touches_possibles(touches, liste, fps, reglages["remises"]["delai_touche_s"])
+    liste = avec_touches(liste, touches)
     sens = sens_attaque(t["positions"], t["equipes"], dimensions[0])
+    contacts, lances, tirs = liste, None, ()
+    if reseau is not None:
+        contacts, lances, tirs = lire_actions(
+            reseau, t, sens, taille, dimensions, fps, reglages["reseau"]
+        )
+        contacts, lances = avec_touches(contacts, touches), lances | set(touches)
     trouvees = actions(
-        liste,
+        contacts,
         t["equipes"],
         t["positions"],
         t["ballon_m"],
@@ -139,6 +148,8 @@ def trouver_actions(t, fps, dimensions, reglages, reglages_touches=None):
         fps,
         reglages,
         touches,
+        lances,
+        tirs,
     )
     return {"vu": vu, "possessions": liste, "sens": sens, "actions": trouvees}
 
@@ -216,7 +227,7 @@ def analyser(resultat, cfg):
     dimensions = (meta["pitch_dimensions_m"]["length"], meta["pitch_dimensions_m"]["width"])
     reglages = cfg["statistiques"]
     t = tableaux(resultat)
-    jeu = trouver_actions(t, fps, dimensions, cfg["actions"], cfg["ballon"].get("touches"))
+    jeu = trouver_actions(t, fps, dimensions, cfg["actions"], reseau_actions(cfg))
     lissees = lisser(t["positions"], fps, reglages["lissage_s"])
     toutes_vitesses = vitesses(lissees, fps)
     au_ballon = equipe_en_possession(jeu["possessions"], t["equipes"], len(t["images"]), fps)

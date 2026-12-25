@@ -138,7 +138,9 @@ def test_analyse_complete():
         "frames": images,
     }
     with open("configs/football.yaml", encoding="utf-8") as f:
-        analyse = analyser(resultat, yaml.safe_load(f))
+        cfg = yaml.safe_load(f)
+    cfg["actions"]["reseau"]["modele"] = "absent.pt"  # règles seules, même si les poids sont là
+    analyse = analyser(resultat, cfg)
     assert [f["id"] for f in analyse["players"]] == [f"player_{k}" for k in range(1, 6)]
     passes = [e for e in analyse["events"] if e["type"] == "pass"]
     assert [(e["player"], e["receiver"], e["completed"]) for e in passes] == [
