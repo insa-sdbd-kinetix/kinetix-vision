@@ -8,6 +8,7 @@ from vision.modules.equipes.equipes import (
     joueurs_pris_pour_arbitres,
     lisser_equipe,
     roles_et_equipes,
+    sans_les_extremes,
 )
 
 DIMENSIONS = (105.0, 68.0)
@@ -152,3 +153,28 @@ def test_equipe_en_noir_prise_pour_des_arbitres():
     assert not joueurs_pris_pour_arbitres(
         images, qui == 22, positions, descripteurs, DIMENSIONS
     ).any()
+
+
+def test_un_maillot_fluo_ne_prend_pas_un_groupe_a_lui_seul():
+    """Deux équipes de couleurs proches et un joueur très différent, 1 détection sur 21."""
+    hasard = np.random.default_rng(0)
+    equipe = np.r_[np.arange(200) % 2, np.zeros(10, int)]
+    x = hasard.normal(0, 1, (210, 60))
+    x[:, :20] += 1.5 * equipe[:, None]
+    x[200:, 20:] += 40.0
+    etiquettes, _, ecarts = etiqueter_equipes(x)
+    accord = np.mean(etiquettes[:200] == equipe[:200])
+    assert max(accord, 1 - accord) > 0.95
+    assert np.median(ecarts[200:]) > 1.7
+
+
+def test_sans_les_extremes_de_chaque_image():
+    images = np.array([1, 1, 1, 1, 1, 0, 0, 0, 0])
+    x = np.array([5.0, 50.0, 99.0, 60.0, 70.0, 30.0, 2.0, 80.0, 40.0])
+    joueurs = np.ones(9, dtype=bool)
+    joueurs[2] = False
+    garde = sans_les_extremes(images, x, joueurs)
+    assert np.flatnonzero(garde).tolist() == [1, 3, 5, 8]
+    peu = sans_les_extremes(images[:3], x[:3], np.ones(3, dtype=bool))
+    assert peu.all()  # il n'en resterait qu'un sur trois
+    assert not sans_les_extremes(images, x, np.zeros(9, dtype=bool)).any()

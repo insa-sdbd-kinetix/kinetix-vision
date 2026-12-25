@@ -2349,3 +2349,28 @@ de perdre toute l'analyse (1 h 15 perdue cette nuit).
 **Et les passes ?** Un petit réseau (`vision/modules/actions/reseau.py`) apprend qui touche le ballon à
 partir des trajectoires. Sans ses poids, les règles servent comme avant. Essai avec 27 minutes de 3
 matchs : passes F1 0,80 et 0,85 sur les deux mi-temps témoins. À confirmer avec plus de matchs.
+
+## 25/12 — SCRUM-203 : une équipe de 21 joueurs contre un gardien
+
+**Le défaut.** Sur les 15 premières minutes du match 118576, le k-means a mis 21 joueurs dans une équipe
+et un gardien seul dans l'autre. Son maillot fluo est si différent qu'il formait un groupe à lui seul.
+Toutes les statistiques d'équipe étaient fausses, sans aucun message d'erreur. C1, C2 et les deux
+mi-temps témoins n'avaient pas ce problème, donc nos mesures ne le montraient pas.
+
+**La correction** (`sans_les_extremes`, `etiqueter_equipes`) :
+
+- le joueur le plus à gauche et le plus à droite de chaque image, souvent les gardiens, ne servent plus
+  à placer les deux groupes ;
+- un groupe de moins d'un quart des joueurs n'est pas une équipe : on l'écarte et on recommence.
+
+| 118576, 0 à 15 min | Avant | Après |
+|---|---|---|
+| Joueurs par équipe | 21 et 1 | 11 et 11 |
+| Possession à la bonne équipe | 0,184 | **0,956** |
+| Passes, bonne équipe | 0,197 | **0,880** |
+
+« Après » : équipes refaites sur le résultat déjà calculé, par vote le long de chaque piste.
+
+**Contrôle.** Un joueur de champ repeint dans quatre couleurs vives, sur 8 extraits de 7 matchs : l'accord
+avec les équipes finales tombait jusqu'à 0,52 (hasard), il reste au-dessus de 0,77. C1, C2 et 117093
+(4 min) : mesures identiques. 132877 (4 min) : passes F1 0,833 -> 0,859.

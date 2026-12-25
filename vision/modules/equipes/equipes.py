@@ -3,8 +3,10 @@
 1. `descripteurs_maillots` : pour chaque boîte, couleur du torse et du short (moyenne et
    médiane Lab, histogramme teinte x saturation), sans les pixels d'herbe.
 2. `etiqueter_equipes` : k-means à 2 groupes sur ces descripteurs normalisés, avec une marge
-   de confiance par détection. Sur C1 et C2 (journal du 17/12), 94 et 97 % des détections ont
-   la bonne équipe, contre 86 et 89 % avec la seule médiane Lab du torse.
+   de confiance par détection. Les gardiens (`sans_les_extremes`) et tout groupe trop petit pour
+   être une équipe ne comptent pas : un seul maillot fluo suffisait à former un groupe
+   (journal du 25/12). Sur C1 et C2 (17/12), 94 et 97 % des détections ont la bonne équipe,
+   contre 86 et 89 % avec la seule médiane Lab du torse.
 3. Le suivi (`suivi.creer_tracker(..., penalite_equipe=...)`) se sert des étiquettes sûres
    pour ne pas relier deux joueurs d'équipes différentes.
 4. `roles_et_equipes` : gardiens (la personne la plus proche de sa ligne de but), personnes
@@ -102,11 +104,35 @@ def descripteurs_maillots(image, boites):
     return np.array(resultat, dtype=np.float32)
 
 
-def etiqueter_equipes(descripteurs, ajuster=None, graine=0):
+def sans_les_extremes(images, x, joueurs):
+    """Joueurs (n,) sans le plus à gauche ni le plus à droite de chaque image, souvent les gardiens.
+
+    Parameters
+    ----------
+    images : np.ndarray
+        Image (n,) de chaque détection.
+    x : np.ndarray
+        Position (n,) dans la longueur du terrain.
+    joueurs : np.ndarray
+        Booléens (n,) : les détections à considérer. Rendus tels quels s'il en resterait moins
+        de la moitié (3 joueurs par image ou moins).
+    """
+    garde = np.array(joueurs, dtype=bool)
+    lignes = np.flatnonzero(garde)
+    if len(lignes) == 0:
+        return garde
+    lignes = lignes[np.lexsort((x[lignes], images[lignes]))]
+    change = np.diff(images[lignes]) != 0
+    garde[lignes[np.r_[True, change] | np.r_[change, True]]] = False
+    return garde if 2 * garde.sum() >= len(lignes) else np.array(joueurs, dtype=bool)
+
+
+def etiqueter_equipes(descripteurs, ajuster=None, graine=0, part_min=0.25):
     """Range chaque détection dans l'une des 2 équipes, avec une confiance.
 
     Les descripteurs sont normalisés (moyenne 0, écart-type 1 par colonne), puis un k-means à
-    2 groupes les sépare.
+    2 groupes les sépare. Une équipe, c'est environ la moitié des joueurs : un groupe de moins de
+    `part_min` est une tenue à part (gardien, arbitre), on l'écarte et on recommence.
 
     Parameters
     ----------
@@ -133,10 +159,17 @@ def etiqueter_equipes(descripteurs, ajuster=None, graine=0):
         ajuster = np.ones(n, dtype=bool)
     if ajuster.sum() < 2:
         return np.zeros(n, dtype=int), np.zeros(n, dtype=np.float32), np.ones(n, np.float32)
-    x = np.asarray(descripteurs, dtype=np.float64)
-    x = (x - x[ajuster].mean(axis=0)) / (x[ajuster].std(axis=0) + 1e-6)
-    kmeans = KMeans(n_clusters=2, n_init=10, random_state=graine).fit(x[ajuster])
-    distances = np.linalg.norm(x[:, None, :] - kmeans.cluster_centers_[None], axis=2)
+    bruts = np.asarray(descripteurs, dtype=np.float64)
+    for _ in range(5):
+        x = (bruts - bruts[ajuster].mean(axis=0)) / (bruts[ajuster].std(axis=0) + 1e-6)
+        kmeans = KMeans(n_clusters=2, n_init=10, random_state=graine).fit(x[ajuster])
+        distances = np.linalg.norm(x[:, None, :] - kmeans.cluster_centers_[None], axis=2)
+        groupe = distances.argmin(axis=1)
+        tailles = np.bincount(groupe[ajuster], minlength=2)
+        reste = ajuster & (groupe == tailles.argmax())
+        if tailles.min() >= part_min * tailles.sum() or reste.sum() < 2:
+            break
+        ajuster = reste
     marges = np.abs(distances[:, 0] - distances[:, 1]) / (distances.sum(axis=1) + 1e-9)
     proche = distances.min(axis=1)
     ecarts = proche / max(float(np.median(proche[ajuster])), 1e-9)

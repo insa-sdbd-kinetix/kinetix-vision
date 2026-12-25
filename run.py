@@ -56,6 +56,7 @@ from vision.modules.equipes.equipes import (
     gardiens,
     joueurs_pris_pour_arbitres,
     roles_et_equipes,
+    sans_les_extremes,
 )
 from vision.modules.joueurs.joueurs import (
     classes_du_modele,
@@ -1456,10 +1457,12 @@ def une_passe(
     est_autre = np.concatenate([im["est_autre"] for im in images])
     descripteurs = np.concatenate([im["descripteurs"] for im in images])
     dimensions = (cfg["terrain"]["longueur_m"], cfg["terrain"]["largeur_m"])
+    numeros = np.concatenate([np.full(len(im["personnes"]), im["numero"]) for im in images])
+    positions = projeter(pieds(np.concatenate([im["personnes"][:, :4] for im in images])), table)
     redevenus = joueurs_pris_pour_arbitres(
-        np.concatenate([np.full(len(im["personnes"]), im["numero"]) for im in images]),
+        numeros,
         est_autre,
-        projeter(pieds(np.concatenate([im["personnes"][:, :4] for im in images])), table),
+        positions,
         descripteurs,
         dimensions,
         reglages_equipes["arbitres_max"],
@@ -1469,7 +1472,8 @@ def une_passe(
     if n_vignettes:
         apparences, autre, rangs = map(np.concatenate, (apparences, autre, rangs))
         autre[rangs[redevenus & (rangs >= 0)]] = 0.0
-    etiquettes, marges, ecarts = etiqueter_equipes(descripteurs, ajuster=~est_autre)
+    champ = sans_les_extremes(numeros, positions[:, 0], ~est_autre)
+    etiquettes, marges, ecarts = etiqueter_equipes(descripteurs, ajuster=champ)
     # Étiquette passée au tracker : 0,5 (inconnue) pour les détections les moins sûres
     equipes_tracker = etiquettes.astype(np.float32)
     if len(marges):
