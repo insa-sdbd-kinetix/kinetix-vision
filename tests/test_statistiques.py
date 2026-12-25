@@ -97,6 +97,7 @@ def test_possession_et_reseau():
         {"type": "passe", "joueur": 0, "receveur": 1, "reussie": True},
         {"type": "passe", "joueur": 0, "receveur": 1, "reussie": True},
         {"type": "passe", "joueur": 0, "receveur": 5, "reussie": False},
+        {"type": "passe", "joueur": 0, "receveur": None, "reussie": True},  # receveur non vu
     ]
     assert reseau_de_passes(passes, {0, 1}) == [(0, 1, 2)]
 
@@ -116,8 +117,8 @@ def objet(nom, type_, equipe, x, y):
     }
 
 
-def test_analyse_complete():
-    """Une passe de 20 m entre deux joueurs, un arbitre et un passant ignorés."""
+def match_simple():
+    """Une passe de 20 m entre deux joueurs, un arbitre et un passant : résultat et config."""
     images = []
     for t in range(400):
         x_ballon = 30 + 20 * np.clip((t - 150) / 25, 0, 1)
@@ -140,7 +141,11 @@ def test_analyse_complete():
     with open("configs/football.yaml", encoding="utf-8") as f:
         cfg = yaml.safe_load(f)
     cfg["actions"]["reseau"]["modele"] = "absent.pt"  # règles seules, même si les poids sont là
-    analyse = analyser(resultat, cfg)
+    return resultat, cfg
+
+
+def test_analyse_complete():
+    analyse = analyser(*match_simple())
     assert [f["id"] for f in analyse["players"]] == [f"player_{k}" for k in range(1, 6)]
     passes = [e for e in analyse["events"] if e["type"] == "pass"]
     assert [(e["player"], e["receiver"], e["completed"]) for e in passes] == [
@@ -152,6 +157,17 @@ def test_analyse_complete():
     assert maison["attacks_towards"] == "right"
     assert maison["pass_network"] == [{"from": "player_2", "to": "player_3", "count": 1}]
     assert analyse["possession"][0]["team"] == "home"
+
+
+def test_analyse_avec_le_reseau_d_actions(monkeypatch):
+    """Le réseau voit une passe, puis de nouveau le même joueur : le receveur n'a pas été vu."""
+    lues = [(100, 150, 1), (250, 260, 1)], {(100, 150, 1)}, set()
+    monkeypatch.setattr("analyser.reseau_actions", lambda cfg: "réseau")
+    monkeypatch.setattr("analyser.lire_actions", lambda *_: lues)
+    analyse = analyser(*match_simple())
+    passes = [e for e in analyse["events"] if e["type"] == "pass"]
+    assert [(e["player"], e["receiver"]) for e in passes] == [("player_2", None)]
+    assert analyse["teams"]["home"]["pass_network"] == []
 
 
 def test_table_pour_tableur(tmp_path):

@@ -257,10 +257,15 @@ def territoire(ballon_m, vu, sens, longueur):
 
 
 def reseau_de_passes(actions, colonnes):
-    """Nombre de passes réussies entre deux joueurs : [(de, vers, nombre), ...]."""
+    """Nombre de passes réussies entre deux joueurs : [(de, vers, nombre), ...].
+
+    Une passe réussie dont le receveur n'a pas été vu n'y est pas.
+    """
     comptes = {}
     for action in actions:
-        if action["type"] == "passe" and action["reussie"] and action["joueur"] in colonnes:
+        if action["type"] != "passe" or not action["reussie"] or action["receveur"] is None:
+            continue
+        if action["joueur"] in colonnes:
             cle = (action["joueur"], action["receveur"])
             comptes[cle] = comptes.get(cle, 0) + 1
     return sorted(((a, b, n) for (a, b), n in comptes.items()), key=lambda ligne: -ligne[2])

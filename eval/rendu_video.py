@@ -210,7 +210,8 @@ def dessiner_bilan(bas, analyse, numero, fps, maillots, photos):
         texte = f"{int(secondes // 60)}:{int(secondes % 60):02d} {nom}"
         if action["type"] == "pass":
             texte += f" {nom_court(action['player'], maillots)} > "
-            texte += nom_court(action["receiver"], maillots) if action["receiver"] else "dehors"
+            inconnu = "?" if action["completed"] else "dehors"
+            texte += nom_court(action["receiver"], maillots) if action["receiver"] else inconnu
             texte += "" if action["completed"] else " (ratee)"
         elif action["player"]:
             texte += f" {nom_court(action['player'], maillots)}"
