@@ -21,7 +21,14 @@ from vision.modules.actions.reseau import (
 
 TERRAIN = (105.0, 68.0)
 RANG = {genre: k for k, genre in enumerate(GENRES)}
-REGLAGES = {"lance": 0.3, "conduite": 0.3, "defense": 0.35, "tir": 0.4, "portee": 2.0}
+REGLAGES = {
+    "lance": 0.3,
+    "conduite": 0.3,
+    "defense": 0.35,
+    "tir": 0.4,
+    "portee": 2.0,
+    "tir_max_m": 40.0,
+}
 
 
 def jeu(n=500, joueurs=6):
@@ -104,6 +111,18 @@ def test_possessions_lues_dans_les_notes():
     qui[198:203, 2] = 1
     lues = touches_de_balle(genres, qui, distances, np.array([0, 1, 0]), REGLAGES)
     assert lues == ([(50, 80, 0), (120, 200, 2)], {(50, 80, 0), (120, 200, 2)}, {(120, 200, 2)})
+
+
+def test_un_defenseur_ne_tire_pas_devant_son_but():
+    """Le défenseur 1 est mieux noté que l'attaquant 0, mais il est à 95 m du but adverse."""
+    n = 100
+    genres, qui = np.zeros((n, len(GENRES))), np.tile([0.3, 0.7], (n, 1))
+    genres[50, [RANG["lance"], RANG["tir"]]] = 0.9
+    distances, du_but = np.full((n, 2), 0.1), np.tile([15.0, 95.0], (n, 1))
+    lire = (genres, qui, distances, np.array([0, 1]), REGLAGES)
+    assert touches_de_balle(*lire, du_but)[2] == {(50, 50, 0)}
+    qui[:, 0] = 0  # personne d'autre près du ballon : un dégagement, pas un tir
+    assert touches_de_balle(*lire, du_but)[1:] == ({(50, 50, 1)}, set())
 
 
 def test_cadence_ramenee_a_25_images_par_seconde(monkeypatch):

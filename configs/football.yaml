@@ -326,6 +326,7 @@ actions:
     defense: 0.35
     tir: 0.4
     portee: 2.0             # en tailles de joueur
+    tir_max_m: 40.0         # du but attaqué : 157 des 158 tirs annotés partent à moins de 36 m
   engagement:               # un but est toujours suivi d'un engagement
     rayon_m: 4.5            # joueur le plus proche du centre
     marge_m: 1.0            # chaque équipe dans son camp, à cette marge près

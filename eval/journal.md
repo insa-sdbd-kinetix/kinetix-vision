@@ -2395,13 +2395,19 @@ poids, les règles servent comme avant.
 | Passes F1, C1 (4 min, 47 passes) | **0,800** | 0,778 |
 | Passes F1, C2 (4 min, 60 passes) | 0,789 | **0,807** |
 | Passes données à la bonne équipe, 117093 et 132877 | 0,895 et 0,924 | 0,900 et 0,917 |
-| Tirs justes / annoncés / vrais, 117093 | 10 / 14 / 17 | **13** / 19 / 17 |
-| Tirs justes / annoncés / vrais, 132877 | 7 / 14 / 13 | 7 / 16 / 13 |
+| Tirs justes / annoncés / vrais, 117093 | 10 / 14 / 17 | **13** / 18 / 17 |
+| Tirs justes / annoncés / vrais, 132877 | 6 / 14 / 13 | **7** / 15 / 13 |
 | Touches justes / annoncées / vraies, les deux mi-temps | 25 / 27 / 38 | **27** / 30 / 38 |
 | Récupérations, précision, 117093 et 132877 | 0,33 et 0,37 | **0,41 et 0,49** |
 | Récupérations, rappel, 117093 et 132877 | **0,49 et 0,56** | 0,32 et 0,40 |
 
 La possession ne change pas : elle se lit toujours avec les règles. Sur C1, l'écart est d'une passe.
+
+**Un défenseur qui « tire » devant son but.** Notre mesure ne regardait pas l'équipe du tir. En
+l'ajoutant (tirs, buts, touches), 5 des 8 tirs vus par le réseau étaient donnés à un défenseur, à plus de
+87 m du but adverse pour la plupart. Sur 158 tirs annotés des matchs d'entraînement, 157 partent à moins
+de 36 m : le tireur est maintenant cherché à moins de 40 m du but qu'il attaque (`tir_max_m`). Bonne équipe
+exigée, on passe de 18 justes sur 35 annoncés à 20 sur 33. Buts et touches : inchangés.
 
 **Buts sans tir visible.** Si ni le tir ni le ballon ne sont vus, le but est daté 31 s avant
 l'engagement, la durée médiane sur 21 buts annotés des matchs d'entraînement (26 à 44 s). Sur 118576, un
@@ -2418,6 +2424,7 @@ absent 0,105 -> 0,099. L'extrait 1410 perd 6 points de ballon juste, sans faux e
 - retirer la règle d'enchaînement (`ENCHAINEMENTS`) : mieux avec deux réseaux et 4 matchs, moins bien
   avec un réseau et 5 matchs (bonne équipe 0,894 contre 0,912). Dans le bruit, elle reste ;
 - compter comme un tir une passe ratée qui finit sur le gardien adverse : 6 cas sur 45 min, aucun tir ;
+- lire les sorties dans les notes du réseau : F1 0,41 au mieux, contre 0,45 pour les règles ;
 - entraîner plus longtemps le réseau « ballon tenu » (1 600 et 2 400 pas au lieu de 800) : l'écart entre
   tenu et pas tenu se réduit sur le match gardé à part.
 

@@ -325,9 +325,15 @@ def evaluer(resultat, verite, cfg, tolerance_s=1.0):
     comptes = [("tir", ("SHOT", "GOAL")), ("but", ("GOAL",))]
     comptes += [("sortie", ("OUT",)), ("touche", ("THROW IN",))]
     for type_, etiquettes in comptes:
-        siens = [a["image"] for a in jeu["actions"] if type_ in (a["type"], a.get("remise"))]
-        vrais = [e["image"] for e in dans_extrait if e["label"] in etiquettes]
-        justes = len(apparier(siens, vrais, 2 * tolerance_s * fps))
+        siens = [a for a in jeu["actions"] if type_ in (a["type"], a.get("remise"))]
+        vrais = [e for e in dans_extrait if e["label"] in etiquettes]
+        justes = 0
+        for camp in (
+            (None,) if type_ == "sortie" else (0, 1)
+        ):  # un tir donné à l'autre équipe est faux
+            ici = [a["image"] for a in siens if camp is None or cote[a["equipe"]] == camp]
+            la = [e["image"] for e in vrais if camp is None or COTES[e["team"]] == camp]
+            justes += len(apparier(ici, la, 2 * tolerance_s * fps))
         mesures[f"{type_}s"] = f"{justes} justes, {len(siens)} trouvés, {len(vrais)} vrais"
 
     if verite.get("gsr_compact") and Path(verite["gsr_compact"]).exists():

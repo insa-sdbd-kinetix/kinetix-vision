@@ -97,6 +97,6 @@ Fiabilité mesurée sur deux mi-temps de 45 min jamais apprises (`eval/journal.m
 - bonne : possession (95 % à la bonne équipe), distances, vitesses, forme du bloc, buts (4 sur 4) ;
 - correcte : passes (87 % des passes annoncées sont vraies, 86 % des vraies sont trouvées), touches (27
   justes sur 30 annoncées, 38 vraies) ;
-- indicative : tirs (20 justes sur 35 annoncés, 30 vrais), récupérations (moins d'une sur deux) ;
+- indicative : tirs (20 justes sur 33 annoncés, 30 vrais), récupérations (moins d'une sur deux) ;
 - numéros de maillot : pas de faux sur les extraits mesurés, mais un numéro lu pour un joueur sur trois
   en 4 minutes.

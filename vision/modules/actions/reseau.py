@@ -271,7 +271,7 @@ def suite_de_joueurs(contacts, parts, equipes, oubli=250):
     return np.array(joueurs[::-1])
 
 
-def touches_de_balle(genres, qui, distances, equipes, reglages):
+def touches_de_balle(genres, qui, distances, equipes, reglages, du_but=None):
     """Possessions lues dans les notes du réseau.
 
     Un contact est un sommet de « lance », « conduite » ou « defense ». Des contacts successifs du
@@ -287,7 +287,10 @@ def touches_de_balle(genres, qui, distances, equipes, reglages):
         Équipe (m,) de chaque joueur.
     reglages : dict
         `lance`, `conduite`, `defense`, `tir` (seuils) et `portee` (un contact qui n'est pas un
-        lancer est refusé si le ballon est plus loin du joueur, en tailles de joueur).
+        lancer est refusé si le ballon est plus loin du joueur, en tailles de joueur), `tir_max_m`.
+    du_but : np.ndarray, optional
+        Distance (n, m) de chaque joueur au but qu'il attaque, en mètres. Un tir part à moins de
+        `tir_max_m` : sans cela, le défenseur le plus proche du ballon « tire » devant son but.
 
     Returns
     -------
@@ -304,12 +307,23 @@ def touches_de_balle(genres, qui, distances, equipes, reglages):
         for genre in ("lance", "conduite", "defense")
         for image in sommets(genres[:, colonnes[genre]], reglages[genre])
     )
+    notes_tir = genres[:, colonnes["tir"]]
+
+    def est_un_tir(image):
+        return notes_tir[max(image - 8, 0) : image + 9].max() >= reglages["tir"]
+
+    if du_but is None:
+        du_but = np.zeros(distances.shape)
     parts = np.zeros((len(contacts), len(equipes)))
     for k, (image, genre) in enumerate(contacts):
         autour = slice(max(image - 2, 0), image + 3)
         parts[k] = qui[autour].mean(axis=0)
         if genre != "lance":
             parts[k, distances[autour].min(axis=0) > reglages["portee"]] = 0
+        elif est_un_tir(image):
+            tireurs = np.where(du_but[image] < reglages["tir_max_m"], parts[k], 0)
+            if tireurs.max() > 0.05:
+                parts[k] = tireurs
     gardes = parts.max(axis=1, initial=0) > 0.05
     contacts, parts = [c for c, g in zip(contacts, gardes, strict=True) if g], parts[gardes]
     liste = []
@@ -324,8 +338,7 @@ def touches_de_balle(genres, qui, distances, equipes, reglages):
             continue  # même contact, vu par deux genres
         liste.append([image, image, joueur, genre])
     lances = {tuple(possession[:3]) for possession in liste if possession[3] == "lance"}
-    notes = genres[:, colonnes["tir"]]
-    tirs = {p for p in lances if notes[max(p[1] - 8, 0) : p[1] + 9].max() >= reglages["tir"]}
+    tirs = {p for p in lances if est_un_tir(p[1]) and du_but[p[1], p[2]] < reglages["tir_max_m"]}
     return [tuple(possession[:3]) for possession in liste], lances, tirs
 
 
@@ -347,7 +360,10 @@ def lire_actions(reseau, t, sens, taille, dimensions, fps, reglages):
     extrait = {**t, **{cle: t[cle][lues] for cle in par_image}}
     joueurs, ballon, distances = preparer(extrait, sens, taille[lues], dimensions)
     genres, qui = noter(reseau, joueurs, ballon, distances)
-    liste, lances, tirs = touches_de_balle(genres, qui, distances, t["equipes"], reglages)
+    buts = np.array([dimensions[0] if sens[int(e)] > 0 else 0.0 for e in t["equipes"]])
+    places = extrait["positions"]
+    du_but = np.hypot(places[..., 0] - buts, places[..., 1] - dimensions[1] / 2)
+    liste, lances, tirs = touches_de_balle(genres, qui, distances, t["equipes"], reglages, du_but)
     vers = {p: (int(lues[p[0]]), int(lues[p[1]]), p[2]) for p in liste}
     # Joueur non vu à cette image : on ne saurait pas d'où part le ballon
     vus = [p for p in liste if np.isfinite(t["positions"][[*vers[p][:2]], p[2], 0]).all()]
