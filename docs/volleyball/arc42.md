@@ -1,6 +1,6 @@
 # arc42 · Architecture de la branche volleyball
 
-Version 0.1 · Cible de conception. Les observations du socle concernent le commit `8460bbd`. Les décisions décrivent le travail à réaliser.
+Version 0.2 · Cible de conception. Les observations du socle concernent le commit `8460bbd`. Les décisions décrivent le travail à réaliser.
 
 ## 1. Introduction et objectifs
 
@@ -58,7 +58,7 @@ Les choix sont révisables sur preuve. « Provisoire » indique un paramètre à
 | ID | Choix et justification |
 |---|---|
 | D01 | Volleyball intérieur 6 contre 6 uniquement pour limiter les variantes. |
-| D02 | Vue fixe avec quatre coins visibles. Valider progressivement les angles selon les données. |
+| D02 | Vue fixe. La condition initiale des quatre coins visibles est remplacée par D60. Valider progressivement les angles selon les données. |
 | D03 | [VolliQ](https://www.kaggle.com/datasets/nhwanigasingha/volliq-multiangle-volleyball-dataset) comme premier candidat pour les détections. Tester une vue à la fois. |
 | D04 | [VolleyVision](https://github.com/shukkkur/VolleyVision) pour les modèles et essais complémentaires. Vérifier séparément droits et poids. |
 | D05 | [Graz VB14](https://www.tugraz.at/institute/icg/research/team-bischof/learning-recognition-surveillance/downloads/vb14) pour d’autres matchs si le cadrage convient. |
@@ -116,6 +116,7 @@ Les choix sont révisables sur preuve. « Provisoire » indique un paramètre à
 | D57 | CodeCarbon pour l’exécution, RGESN pour les pratiques et contribution à Boavizta e-footprint pour le scénario global. |
 | D58 | Préférer la solution admissible la moins énergivore. Justifier un surcoût par un gain de qualité significatif. |
 | D59 | Ajuster résolution et fréquence par module, réutiliser les calculs, limiter les copies et purger les fichiers temporaires. Vérifier chaque gain. |
+| D60 | Accepter une caméra fixe sans imposer la visibilité des quatre coins. Utiliser au moins quatre correspondances géométriques non dégénérées pour l’homographie. Exploiter plusieurs images en cas d’occultation temporaire. Vérifier la précision sur des repères indépendants et interrompre l’analyse si la calibration est insuffisante. Précise D02 et complète D23. |
 
 ## 10. Scénarios de qualité
 
@@ -134,3 +135,54 @@ Le [plan qualité](Plan-qualite-et-tests.md) définit les mesures. Les critères
 **Homographie** : transformation entre deux plans. **IDF1** : mesure de cohérence des identités suivies. **ReID** : réidentification visuelle. **Wh** : énergie consommée. **gCO₂eq** : émissions de gaz à effet de serre exprimées en équivalent CO₂.
 
 Références équipe : [avancement V2](https://insa-toulouse-team-xdtk1v8g.atlassian.net/wiki/spaces/SVAAT/pages/12451845), [chaîne de traitement](https://insa-toulouse-team-xdtk1v8g.atlassian.net/wiki/spaces/SVAAT/pages/4227105), [jalon 2](https://insa-toulouse-team-xdtk1v8g.atlassian.net/wiki/spaces/SVAAT/pages/11206666).
+
+## Annexe A — Solutions existantes étudiées le 25 décembre 2026
+
+### Stratégie de réutilisation
+
+Rechercher les solutions existantes avant tout développement spécifique.
+Vérifier leurs poids, leurs licences, leurs dépendances et leur compatibilité
+avec l’architecture commune. Comparer les résultats et le coût énergétique.
+Adapter uniquement les fonctionnalités insuffisantes.
+
+| Composant | Candidat | État |
+|---|---|---|
+| Terrain | VOLLEY-REF AI, YOLO11n-pose | Poids téléchargés |
+| Joueurs | VolliQ, YOLOv8n | Poids téléchargés |
+| Équipes | VolliQ ou position et suivi | À comparer |
+| Arbitre | VolliQ | Poids téléchargés |
+| Joueurs alternatif | VolleyVision, YOLOv8m | Poids disponibles |
+| Ballon | VolleyVision, YOLOv7-tiny | Poids disponibles |
+| Ballon alternatif | VOLLEY-REF AI, YOLO11s | Disponibilité locale à vérifier |
+| Actions | VolleyVision, YOLOv8m | Poids disponibles |
+| Suivi | ByteTrack et BoT-SORT | À comparer |
+| Suivi alternatif | DaSiamRPN | Poids ONNX disponibles |
+| Projection | Homographie OpenCV | À évaluer |
+
+Le modèle VolliQ regroupe les classes Ball, Player_A, Judge et Player_B.
+Les poids GitHub et Kaggle best.pt ont une empreinte SHA-256 identique.
+
+Le modèle d’actions VolleyVision contient les classes block, defense,
+serve, set et spike. La reconnaissance temporelle des événements
+reste à vérifier.
+
+VOLLEY-REF AI propose 14 repères et un calcul d’homographie existant.
+Le modèle annonce un mAP50 de 29 % pour les repères. Sa précision
+géométrique doit être mesurée avant toute adoption.
+
+### Traçabilité des poids
+
+| Modèle | SHA-256 |
+|---|---|
+| VolliQ | `b6ad70122747f1fdf03698ecc6cc4e4cf51252733decfe7590de24d7524bd95c` |
+| VOLLEY-REF AI terrain | `d94d5c4e5c9344e5b8ef89c41f76c2912751f38ed8ae281dc8f380928329ec88` |
+
+### Sources
+
+- [VolliQ](https://github.com/Hirusha99/volliq)
+- [VolleyVision](https://github.com/shukkkur/VolleyVision)
+- [VOLLEY-REF AI](https://github.com/David-dsv/volley-ref-ai)
+- [Poids VOLLEY-REF AI](https://huggingface.co/Davidsv/volley-ref-ai)
+
+Les conditions de réutilisation et de redistribution restent à vérifier
+avant intégration. Aucun modèle n’est définitivement retenu.

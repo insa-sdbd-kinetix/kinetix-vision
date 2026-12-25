@@ -1,10 +1,10 @@
 # Plan qualité et tests · Volleyball
 
-Version 0.1 · Références : [SRS](SRS.md) et [décisions D01 à D59](arc42.md). Aucun test volley n’est déclaré réussi dans cette version.
+Version 0.2 · Références : [SRS](SRS.md) et [décisions D01 à D60](arc42.md). Aucun test volley n’est déclaré réussi dans cette version.
 
 ## 1. Campagne de référence
 
-Choisir des extraits de 30 secondes avec un jeu visible et une caméra fixe. Vérifier la lisibilité des quatre coins, les droits, la fréquence et les annotations avant de télécharger des volumes importants. Une seule vue alimente chaque analyse.
+Choisir des extraits de 30 secondes avec un jeu visible et une caméra fixe. Vérifier la disponibilité de repères géométriques suffisants selon D60, les droits, la fréquence et les annotations avant de télécharger des volumes importants. Une seule vue alimente chaque analyse.
 
 | Scénario | Choix du clip | Ce que l’on vérifie |
 |---|---|---|
@@ -80,3 +80,69 @@ Sur 30 s, placer deux échanges complets aux intervalles [2, 8] et [12, 21] seco
 | Version et scénario | Méthode et réglages | Qualité et couverture | Durée, RAM, CPU, volumes | Wh et gCO₂eq | Limites et décision |
 |---|---|---|---|---|---|
 | À relever | À relever | À mesurer | À mesurer | À estimer | À décider |
+
+## 6. Corpus expérimental du 25 décembre 2026
+
+### VolliQ
+
+Un match, quatre caméras fixes synchronisées, 99 608 images,
+1920 × 1080 pixels, 30 FPS et annotations YOLO.
+
+| Extrait | Caméra | Début | Fin | Images |
+|---|---|---:|---:|---:|
+| V01 | AN02 | 169,3 s | 199,3 s | 900 |
+| V02 | AN01 | 328,5 s | 358,5 s | 900 |
+| V03 | AN03 | 666,4 s | 696,4 s | 900 |
+| V04 | AN04 | 270,5 s | 300,5 s | 900 |
+
+Les identifiants V01 à V04 désignent les fichiers expérimentaux.
+Ils sont distincts des scénarios de validation V1 à V5 de la section 1.
+
+Les quatre MP4 ont été reconstruits à partir des images JPEG en H.264,
+CRF 16. Les annotations originales ont été conservées séparément.
+Les contrôles locaux confirment l’ouverture des quatre vidéos,
+leur résolution, leur fréquence et 900 fichiers d’annotations par extrait.
+La correspondance sémantique des annotations reste à contrôler.
+
+### Observations visuelles
+
+- Caméras fixes et échanges réels.
+- Trois coins généralement visibles, avec occultations occasionnelles.
+- Plusieurs marquages sportifs superposés.
+- Ballon parfois difficile à distinguer ou hors cadre pendant le service.
+- Couleurs similaires entre les deux équipes.
+
+### Résultats publiés par VolliQ
+
+| Classe | Précision | Rappel | mAP50 |
+|---|---:|---:|---:|
+| Ballon | 100 % | 24 % | 33,4 % |
+| Joueur A | 83,6 % | 93,9 % | 95,3 % |
+| Arbitre | 98 % | 100 % | 99,5 % |
+| Joueur B | 86,3 % | 91 % | 95 % |
+
+Ces résultats proviennent du benchmark des auteurs avec YOLOv8n.
+Ils ne constituent pas une validation des performances de Kinetix.
+
+### Risques et limites
+
+- Ballon annoté sur 9,04 % à 12,14 % des images selon la caméra.
+- Jusqu’à 21 annotations de joueurs sur une même image.
+- Absence d’identifiants individuels persistants dans les fichiers YOLO inspectés.
+- Risque de dépendance aux couleurs des maillots.
+- Risque de recouvrement avec les données d’entraînement.
+- Sélection des extraits favorisant les séquences avec ballon annoté.
+
+Vérifier manuellement la qualité des annotations avant les mesures.
+Ne pas assimiler systématiquement une annotation absente à un objet absent.
+Compléter les évaluations avec des extraits sélectionnés indépendamment
+de la présence du ballon.
+
+### Validation complémentaire
+
+Utiliser VolleyVision pour les essais complémentaires selon les angles
+et les conditions compatibles. Réserver un match indépendant autorisé
+pour la validation finale si disponible.
+
+Mesurer les performances sur CPU, le temps de traitement et la consommation
+énergétique. Comparer les solutions à conditions expérimentales identiques.

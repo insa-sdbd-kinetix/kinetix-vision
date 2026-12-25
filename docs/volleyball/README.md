@@ -1,13 +1,13 @@
 # Kinetix Vision · Volleyball intérieur
 
-**Cadrage v0.1 · 24 décembre 2026 · Branche `feature/volleyball-mambeault`**
+**Cadrage v0.2 · 25 décembre 2026 · Branche `feature/volleyball-mambeault`**
 
 Objectif de démonstration avant le 5 janvier 2027 : analyser un extrait de volleyball 6 contre 6 dans le service Vision commun, revoir les échanges et comprendre les limites des mesures. La portée démontrable dépendra des essais.
 
 | Document | Question traitée |
 |---|---|
 | [SRS](SRS.md) | Que doit pouvoir faire l’utilisateur et dans quelles limites ? |
-| [Architecture arc42](arc42.md) | Comment intégrer le volley et pourquoi ces choix ? La section 9 recense D01 à D59. |
+| [Architecture arc42](arc42.md) | Comment intégrer le volley et pourquoi ces choix ? La section 9 recense D01 à D60. |
 | [Plan qualité et tests](Plan-qualite-et-tests.md) | Comment mesurer la fiabilité et l’empreinte de chaque solution ? |
 
 ## État de la branche
@@ -30,7 +30,7 @@ Le projet cible Python 3.12 sur CPU. En cas de dépendance manquante, vérifier 
 
 ## Parcours de démonstration visé
 
-1. Choisir le volleyball et importer une séquence fixe montrant les quatre coins.
+1. Choisir le volleyball et importer une séquence fixe présentant suffisamment de repères géométriques.
 2. Vérifier la calibration automatique, puis les positions des joueurs et la trajectoire du ballon.
 3. Revoir une action, l’exclure puis la réintégrer. Vérifier les changements dans les statistiques.
 4. Comparer les résultats à la référence annotée et relever le coût de l’analyse.
@@ -45,3 +45,19 @@ Le projet cible Python 3.12 sur CPU. En cas de dépendance manquante, vérifier 
 ## Données et éco-conception
 
 Conserver hors de Git les vidéos, poids, secrets et données personnelles. Vérifier les droits de chaque ressource avant usage. Prélever des extraits ciblés, réutiliser les résultats et réserver les traitements coûteux aux comparaisons utiles. Versionner les configurations et les mesures agrégées avec le commit évalué.
+
+## Préparation des expérimentations — 25 décembre 2026
+
+- Environnement Ubuntu WSL, Python 3.12.3, exécution locale sur CPU.
+- 68 tests du socle existant réussis avant développement volley.
+- Quatre extraits VolliQ de 30 secondes disponibles localement.
+- Vidéos et annotations conservées séparément.
+- Modèles préentraînés récupérés pour les premiers essais.
+- Aucune performance propre à Kinetix encore mesurée pour le volley.
+
+Les données et les poids expérimentaux restent hors du dépôt Git.
+
+Répertoire de travail local : `~/kinetix-experiments/volleyball/`.
+
+La priorité est de réutiliser les solutions existantes qui satisfont
+les exigences fonctionnelles, de qualité et d’écoconception.

@@ -1,6 +1,6 @@
 # SRS · Analyse de volleyball intérieur
 
-Version 0.1 · Exigences de la branche volley. Les identifiants renvoient au [plan de vérification](Plan-qualite-et-tests.md). Les choix techniques figurent dans [arc42](arc42.md).
+Version 0.2 · Exigences de la branche volley. Les identifiants renvoient au [plan de vérification](Plan-qualite-et-tests.md). Les choix techniques figurent dans [arc42](arc42.md).
 
 ## 1. Périmètre et vocabulaire
 
@@ -28,7 +28,7 @@ Une **piste** regroupe les observations attribuées à un même joueur. Une **d�
 
 | ID | Comportement attendu |
 |---|---|
-| EX01 | Traiter le volleyball intérieur 6 contre 6 avec une caméra fixe, sans zoom ni changement de plan. Les quatre coins doivent être visibles. Accepter différents angles selon validation. |
+| EX01 | Traiter le volleyball intérieur 6 contre 6 avec une caméra fixe, sans zoom ni changement de plan. Aucun nombre minimal de coins visibles n’est imposé. Au moins quatre correspondances géométriques exploitables et correctement réparties sont nécessaires pour une homographie. La précision doit être vérifiée indépendamment. Accepter différents angles selon validation. |
 | EX02 | Utiliser le parcours d’import commun. Commencer les essais sur 30 s et augmenter la durée progressivement. Aucune durée maximale garantie avant mesure. |
 | EX03 | Calibrer automatiquement une seule fois au début sur un terrain de 18 × 9 m. Vérifier confiance, cohérence géométrique et erreur sur repères indépendants. En cas d’échec, expliquer la cause et interrompre avant le suivi. Aucune correction manuelle initiale. |
 | EX04 | Détecter les joueurs en fonction de la position de leurs pieds, avec une marge fixe derrière les deux lignes de fond uniquement. Viser six joueurs par équipe en tenant compte de la confiance, de la position et de la continuité. Accepter les occultations sans inventer de joueur. |
