@@ -2279,3 +2279,28 @@ Sur C1, le ballon manque encore de 2:43 à 2:51 : le détecteur ne l'a pas vu ar
 
 Sur les deux mi-temps, 383 passes annotées sont manquées. Dans 301 cas (79 %), le ballon est vu au bon endroit :
 ce sont les règles de possession qui échouent, pas la détection. La suite est d'apprendre les actions.
+
+## 25/12 — SCRUM-203 : les touches
+
+À une touche, le ballon est vu mais mal placé : le lanceur le tient à 2 m du sol, donc la
+projection le met 5 à 12 m plus loin sur le terrain. Sur 37 touches annotées de deux mi-temps
+jamais apprises, il était à moins de 4 m une seule fois.
+
+**Règle** (`vision/modules/ballon/touches.py`) : un joueur derrière la ligne, ballon à hauteur du
+haut de sa boîte pendant 0,4 s. Le ballon est placé à ses pieds, et la touche devient une action.
+
+| Mesure | Avant | Après |
+|---|---|---|
+| Touches justes / trouvées / vraies, 4 matchs (98 min) | 6 / 6 / 45 | 21 / 23 / 45 |
+| Passes F1, 117093 (45 min) | 0,713 | 0,728 |
+| Passes F1, 132877 (45 min) | 0,783 | 0,784 |
+| Passes F1, C1 et C2 (4 min) | 0,800 et 0,768 | 0,800 et 0,761 |
+| Ballon inventé pendant les arrêts, 117093 | 0,093 | 0,080 |
+| Sorties justes / trouvées / vraies, 4 matchs | 35 / 72 / 88 | 38 / 79 / 88 |
+
+**Lecture.** 24 touches manquent encore, presque toutes du côté loin des caméras : le ballon n'y
+est pas détecté dans les mains du lanceur. Sur C2, une fausse touche coûte une passe. Les mesures
+sont faites en appliquant la règle aux résultats déjà calculés, sans refaire la détection.
+
+**Réglages.** Regardés sur ces mêmes quatre matchs : à revoir sur les matchs d'entraînement. Le
+résultat bouge peu (F1 des touches de 0,55 à 0,57) pour une hauteur de 0,15 à 0,3 taille.

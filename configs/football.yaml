@@ -252,6 +252,17 @@ ballon:
     pause_s: 2.0
     retour_s: 22.0      # du départ du tireur à la frappe
     conf_sure: 0.5      # un ballon aussi bien vu ailleurs : pas de corner
+  touches:              # ballon tenu au-dessus de la tête : placé aux pieds du lanceur (25/12)
+    # Sinon il est projeté 5 à 12 m trop loin. Sur 98 min de 4 matchs : 23 touches trouvées, 21
+    # justes, 45 vraies (côté loin des caméras, le ballon n'est pas vu) ; avant, 6. Stable de 0,1
+    # à 0,3 en hauteur. Vraie touche : ballon à moins de 0,1 taille du haut de la boîte.
+    duree_s: 0.4
+    trou_s: 0.24
+    marge_m: 0.3        # lanceur au plus à cette distance dans le terrain
+    dehors_m: 4.0       # et au plus à cette distance derrière la ligne
+    cote: 0.5           # ballon autour du haut de la boîte, en tailles de joueur
+    haut: 0.3
+    bas: 0.15
 
 equipes:
   # SCRUM-203 (17/12) : équipe de chaque détection (k-means à 2 groupes sur la couleur du torse

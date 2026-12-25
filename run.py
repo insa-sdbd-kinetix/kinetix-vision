@@ -45,6 +45,7 @@ from vision.modules.ballon.mains import (
     pres_des_buts,
     vignettes_corps,
 )
+from vision.modules.ballon.touches import ballons_en_touche
 from vision.modules.ballon.verificateur import ECARTS, charger_verificateur, verifier
 from vision.modules.equipes.equipes import (
     ARBITRE,
@@ -1016,6 +1017,26 @@ def poser_ballons_corners(images, cfg, table, fps):
     return corners
 
 
+def placer_ballons_touche(images, cfg, table, fps):
+    """Met la position au sol du ballon d'une touche aux pieds du lanceur.
+
+    Voir `touches.ballons_en_touche`. Modifie `images` sur place : clé `appui_ballon`.
+    """
+    ballons = {im["numero"]: im["ballon"] for im in images if im["ballon"] is not None}
+    joueurs = [im["pistes"][im["roles"] != ARBITRE] for im in images]
+    instants = [im["numero"] for im in images]
+    numeros = np.concatenate([np.full(len(j), t) for j, t in zip(joueurs, instants, strict=True)])
+    joueurs = np.concatenate(joueurs)
+    y = projeter(pieds(joueurs[:, :4]), table)[:, 1]
+    hors_ligne = np.maximum(-y, y - cfg["terrain"]["largeur_m"])
+    lanceurs = ballons_en_touche(
+        numeros, joueurs[:, 4], joueurs[:, :4], hors_ligne, ballons, fps, **cfg["ballon"]["touches"]
+    )
+    for im in images:
+        if im["numero"] in lanceurs:
+            im["appui_ballon"] = pieds(joueurs[lanceurs[im["numero"]], :4][None])[0]
+
+
 def lire_avis(personnes, tenus):
     """Probabilité (n,) que chaque personne tienne le ballon, NaN si on ne l'a pas regardée."""
     avis = np.full(len(personnes), np.nan)
@@ -1501,6 +1522,8 @@ def une_passe(
         choisir_ballons_extrait(images, cfg, table, fps, avis_gardiens)
         if cfg["ballon"].get("corners"):
             poser_ballons_corners(images, cfg, table, fps)
+        if cfg["ballon"].get("touches"):
+            placer_ballons_touche(images, cfg, table, fps)
         temps["ballon"] += time.perf_counter() - t0
 
     pistes_arbitres = set()

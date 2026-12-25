@@ -490,7 +490,15 @@ def remise_en_jeu(place, pause_s, adversaires, sens, dimensions, reglages):
     return None
 
 
-def remises(liste, equipes, positions, sens, dimensions, fps, reglages):
+def avec_touches(liste, touches):
+    """Possessions, plus celles des lanceurs, qui remplacent les possessions du même moment."""
+    libres = [
+        p for p in liste if not any(p[0] <= fin and p[1] >= debut for debut, fin, _ in touches)
+    ]
+    return sorted(libres + list(touches))
+
+
+def remises(liste, equipes, positions, sens, dimensions, fps, reglages, touches=()):
     """Remise en jeu de chaque possession, et image où le ballon était sorti juste avant.
 
     Returns
@@ -501,7 +509,7 @@ def remises(liste, equipes, positions, sens, dimensions, fps, reglages):
         Fin de la dernière possession d'un autre joueur, None sans remise en jeu.
     """
     genres, sorties_avant = [], []
-    for k, (_, fin, joueur) in enumerate(liste):
+    for k, (debut, fin, joueur) in enumerate(liste):
         avant = [f for _, f, j in liste[:k] if j != joueur]
         pause = (fin - avant[-1]) / fps if avant else np.inf
         place = np.nanmedian(positions[max(0, round(fin - fps)) : fin + 1, joueur], axis=0)
@@ -509,6 +517,8 @@ def remises(liste, equipes, positions, sens, dimensions, fps, reglages):
         genre = remise_en_jeu(
             place, pause, adversaires, sens[equipes[joueur]], dimensions, reglages["remises"]
         )
+        if (debut, fin, joueur) in touches:
+            genre = "touche"
         genres.append(genre)
         sorties_avant.append(avant[-1] if genre and avant else None)
     return genres, sorties_avant
@@ -691,7 +701,7 @@ def tirs_deduits(liste, genres, trouvees, equipes, positions, sens, dimensions, 
     return resultat
 
 
-def actions(liste, equipes, positions, ballon_m, vu, sens, dimensions, fps, reglages):
+def actions(liste, equipes, positions, ballon_m, vu, sens, dimensions, fps, reglages, touches=()):
     """Passes, tirs, buts, conduites, récupérations et sorties, dans l'ordre du temps.
 
     Parameters
@@ -712,6 +722,8 @@ def actions(liste, equipes, positions, ballon_m, vu, sens, dimensions, fps, regl
         (longueur, largeur) du terrain.
     reglages : dict
         Section `actions` de la config.
+    touches : list of tuple, optional
+        Possessions de `liste` où le joueur tient le ballon au-dessus de la tête.
 
     Returns
     -------
@@ -723,7 +735,9 @@ def actions(liste, equipes, positions, ballon_m, vu, sens, dimensions, fps, regl
     """
     longueur, largeur = dimensions
     dehors = sorties(ballon_m, vu, dimensions, fps)
-    genres, avant_remise = remises(liste, equipes, positions, sens, dimensions, fps, reglages)
+    genres, avant_remise = remises(
+        liste, equipes, positions, sens, dimensions, fps, reglages, touches
+    )
     # Sortie déduite de la remise en jeu, si le ballon n'a pas été vu dehors entre-temps
     lieux = {}
     for (debut, _, joueur), genre, image in zip(liste, genres, avant_remise, strict=True):

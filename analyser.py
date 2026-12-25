@@ -17,6 +17,7 @@ import yaml
 
 from vision.modules.actions.actions import (
     actions,
+    avec_touches,
     ballon_sur,
     cassures,
     distances_ballon,
@@ -25,6 +26,7 @@ from vision.modules.actions.actions import (
     sens_attaque,
     taille_pres_du_ballon,
 )
+from vision.modules.ballon.touches import ballons_en_touche, lancers
 from vision.modules.statistiques.statistiques import (
     avec_ballon,
     carte_presence,
@@ -98,17 +100,45 @@ def tableaux(resultat):
     }
 
 
-def trouver_actions(t, fps, dimensions, reglages):
-    """Possessions et actions de l'extrait, voir `vision/modules/actions`."""
+def trouver_touches(t, fps, dimensions, reglages):
+    """Touches où le lanceur tient le ballon au-dessus de la tête, voir `ballon.touches`."""
+    images, joueurs = np.nonzero(np.isfinite(t["positions"][:, :, 1]))
+    y = t["positions"][images, joueurs, 1]
+    hors_ligne = np.maximum(-y, y - dimensions[1])
+    centres = t["ballon_px"]
+    ballons = {k: np.r_[centres[k], 0, 0] for k in np.flatnonzero(np.isfinite(centres[:, 0]))}
+    boites = t["boites"][images, joueurs]
+    lanceurs = ballons_en_touche(images, joueurs, boites, hors_ligne, ballons, fps, **reglages)
+    return lancers(images, joueurs.tolist(), lanceurs, fps)
+
+
+def trouver_actions(t, fps, dimensions, reglages, reglages_touches=None):
+    """Possessions et actions de l'extrait, voir `vision/modules/actions`.
+
+    `reglages_touches` : section `ballon.touches` de la config, None pour sauter cette étape.
+    """
     vu = ballon_sur(t["confiances"], reglages["confiance_part"])
     taille = taille_pres_du_ballon(t["boites"], t["ballon_px"])
     # Vitesse en tailles par image : ramenée à 25 images par seconde, comme les réglages
     cassure = cassures(t["ballon_px"], taille, max(3, round(0.2 * fps))) * fps / 25
     distances = distances_ballon(t["boites"], t["ballon_px"])
     liste = possessions(distances, cassure, vu, t["equipes"], t["positions"], fps, reglages)
+    touches = []
+    if reglages_touches:
+        touches = trouver_touches(t, fps, dimensions, reglages_touches)
+        liste = avec_touches(liste, touches)
     sens = sens_attaque(t["positions"], t["equipes"], dimensions[0])
     trouvees = actions(
-        liste, t["equipes"], t["positions"], t["ballon_m"], vu, sens, dimensions, fps, reglages
+        liste,
+        t["equipes"],
+        t["positions"],
+        t["ballon_m"],
+        vu,
+        sens,
+        dimensions,
+        fps,
+        reglages,
+        touches,
     )
     return {"vu": vu, "possessions": liste, "sens": sens, "actions": trouvees}
 
@@ -186,7 +216,7 @@ def analyser(resultat, cfg):
     dimensions = (meta["pitch_dimensions_m"]["length"], meta["pitch_dimensions_m"]["width"])
     reglages = cfg["statistiques"]
     t = tableaux(resultat)
-    jeu = trouver_actions(t, fps, dimensions, cfg["actions"])
+    jeu = trouver_actions(t, fps, dimensions, cfg["actions"], cfg["ballon"].get("touches"))
     lissees = lisser(t["positions"], fps, reglages["lissage_s"])
     toutes_vitesses = vitesses(lissees, fps)
     au_ballon = equipe_en_possession(jeu["possessions"], t["equipes"], len(t["images"]), fps)

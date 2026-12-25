@@ -7,6 +7,7 @@ import yaml
 from vision.modules.actions.actions import (
     PERSONNE,
     actions,
+    avec_touches,
     ballon_sur,
     buts,
     cassures,
@@ -220,6 +221,23 @@ def test_sortie_deduite_de_la_touche(reglages):
         (None, None, False),  # passe de 37 m sortie en touche
         ("touche", 3, True),
     ]
+
+
+def test_touche_vue_au_ballon_au_dessus_de_la_tete(reglages):
+    """Lanceur à 30 cm derrière la ligne : trop peu pour le savoir sans le geste."""
+    n = 400
+    positions = np.repeat(JOUEURS[None], n, axis=0)
+    positions[:, 2] = 60.0, -0.3
+    ballon_m = np.full((n, 2), 30.0)
+    geste = (250, 300, 2)
+    liste = avec_touches([(0, 50, 1), (240, 260, 1), (330, 399, 3)], [geste])
+    assert liste == [(0, 50, 1), geste, (330, 399, 3)]
+    sens = sens_attaque(positions, EQUIPES, TERRAIN[0])
+    reste = (EQUIPES, positions, ballon_m, np.zeros(n, dtype=bool), sens, TERRAIN, FPS, reglages)
+    remises = [a["remise"] for a in actions(liste, *reste) if a["type"] == "passe"]
+    assert "touche" not in remises
+    remises = [a["remise"] for a in actions(liste, *reste, [geste]) if a["type"] == "passe"]
+    assert remises[-1] == "touche"
 
 
 def test_but_deduit_de_l_engagement(reglages):
