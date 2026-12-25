@@ -217,6 +217,22 @@ ballon:
     part: 0.2
     demi_fenetre: 3
     court: 12           # baisse courte entre deux images sûres : gardée (pas de clignotement)
+  mains:                # ballon tenu par le gardien, invisible pour le détecteur (25/12)
+    # Réseau de vision/modules/ballon/mains.py, entrainement/ballon_tenu.py. Sans ce fichier :
+    # étape sautée.
+    modele: donnees/modeles/ballon_kinetix/mains.pt
+    surface_m: [18.0, 44.0]   # personnes regardées : la surface de réparation et une marge
+    seuil: 0.5          # probabilité moyenne sur `lissage_s`, pendant `duree_s` au moins
+    lissage_s: 1.0
+    duree_s: 0.5
+    conf: 0.5           # confiance de ce ballon : un ballon bien vu ailleurs l'emporte
+    # Le détecteur doit avoir vu le ballon près du gardien juste avant ou juste après, et pas
+    # ailleurs. Sur 90 min : 25 passages justes (65 s), 4 faux (18 s).
+    conf_sure: 0.45     # ballon bien vu
+    pres: 2.0           # en tailles de gardien
+    part_ailleurs: 0.2
+    autour_s: 4.0
+    pause_s: 4.0        # deux passages réunis si le ballon n'est vu nulle part entre les deux
   arrets:               # ballon sorti : le suivi prend une chaussure ou l'arbitre (24/12)
     # Passage peu sûr retiré quand le passage sûr voisin touche le bord du terrain, sauf près du
     # lieu de la sortie (ballon posé pour la touche). Sur 9 matchs : 3 957 images de ballon

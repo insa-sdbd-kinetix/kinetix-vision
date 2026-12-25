@@ -769,7 +769,7 @@ def masquer_incertains(images, trajectoire, part=0.2, demi_fenetre=3, court=12):
     }
 
 
-def choisir_ballons(images, candidats, joueurs, reglages, zones=None):
+def choisir_ballons(images, candidats, joueurs, reglages, zones=None, tenus=None):
     """Ballon de chaque image de l'extrait, à partir des candidats de toutes les images.
 
     Étapes, chacune réglée par sa clé de `reglages` (section `ballon` de la config) :
@@ -792,6 +792,9 @@ def choisir_ballons(images, candidats, joueurs, reglages, zones=None):
     reglages : dict
     zones : np.ndarray or None, optional
         Où un ballon peut être posé, voir `retirer_decor`. None = étape sautée.
+    tenus : dict or None, optional
+        {numéro: boîte (5,)} du ballon dans les mains du gardien (`mains.ballons_tenus`). Ajouté
+        après les étapes 1 et 2 : un gardien peut rester immobile.
 
     Returns
     -------
@@ -802,6 +805,11 @@ def choisir_ballons(images, candidats, joueurs, reglages, zones=None):
         candidats = retirer_decor(candidats, zones, **reglages.get("decor", {}))
         candidats = defavoriser_dehors(candidats, zones, **reglages.get("dehors", {}))
     gardes, immobiles = retirer_immobiles(candidats, **reglages.get("immobiles", {}))
+    if tenus:
+        gardes = [
+            np.concatenate([np.reshape(c, (-1, 5)), tenus[t][None]]) if t in tenus else c
+            for t, c in zip(images, gardes, strict=True)
+        ]
     trajet = dict(reglages.get("trajectoire") or {})
     ponts = reglages.get("ponts")
     if ponts:

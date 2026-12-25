@@ -4,7 +4,7 @@ Scripts d'entraînement et d'export ONNX, exécutés sur un poste avec GPU. Mult
 
 ## Poids à copier à la main
 
-Six fichiers, jamais dans Git, à placer sous `donnees/modeles/` sur chaque poste ou VM :
+Sept fichiers, jamais dans Git, à placer sous `donnees/modeles/` sur chaque poste ou VM :
 
 | Fichier | Rôle | Script |
 |---|---|---|
@@ -12,6 +12,7 @@ Six fichiers, jamais dans Git, à placer sous `donnees/modeles/` sur chaque post
 | `ballon_kinetix/best.pt` | Ballon (YOLO11s sur tuiles) | `entrainer_ballon.py` |
 | `ballon_kinetix/universel_v8.pt` | Ballon, second avis, autres caméras | `entrainer_ballon.py` |
 | `ballon_kinetix/verificateur.pt` | Ballon, second avis sur cinq images (7 Mo) | `verificateur_ballon.py` |
+| `ballon_kinetix/mains.pt` | Ballon tenu par le gardien (ResNet18, 45 Mo) | `ballon_tenu.py` |
 | `apparence/apparence.pt` | Équipes, identités, non-joueurs (ResNet18) | `apparence_joueurs.py` |
 | `numeros/numeros.pt` | Numéros de maillot (petit réseau, 3 Mo) | `numeros_maillots.py` |
 
@@ -56,3 +57,17 @@ python entrainement/verificateur_ballon.py entrainer <dossier> verificateur.pt -
 Les 4 matchs de mesure, les clips TeamTrack de mesure et toutes les images d'Alfheim restent hors de
 l'entraînement : liste `reserves` de [eval/videos.yaml](../eval/videos.yaml), que
 `verificateur_ballon.py` refuse d'apprendre.
+
+## Ballon dans les mains du gardien (25/12)
+
+Contre le corps du gardien, le détecteur ne propose aucun ballon. Un réseau regarde le haut du corps
+sur cinq images et répond « il le tient » ; `run.py` ne le croit que si le ballon a été vu près de ce
+gardien juste avant ou juste après. Les passages à apprendre sont notés à l'œil dans
+`ballon_tenu.csv` (numéros d'image dans l'extrait) : 112 extraits de 5 matchs, aucun de mesure.
+
+```bash
+python entrainement/ballon_tenu.py extraits <match> <mi-temps> <extraits>   # demande un compte Hugging Face
+python entrainement/ballon_tenu.py vignettes <extraits> <dossier>           # et une planche par extrait
+python entrainement/ballon_tenu.py teamtrack <video> <annotation MOT> <dossier>
+python entrainement/ballon_tenu.py entrainer <dossier> mains.pt --validation 118576
+```

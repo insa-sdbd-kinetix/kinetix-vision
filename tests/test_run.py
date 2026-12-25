@@ -258,3 +258,49 @@ def test_ballon_pose_au_corner():
     np.testing.assert_allclose(images[60]["ballon"], [2, 670, 8, 8, 0])
     assert images[61]["ballon_interpole"] and images[61]["ballon"][1] == 670
     assert images[40]["ballon"] is None and images[201]["ballon"][1] == 340
+
+
+def test_passe_complete_avec_le_ballon_tenu_par_le_gardien(tmp_path, monkeypatch):
+    """Lecture, équipes, suivi et ballon enchaînés sur des détections inventées."""
+    import argparse
+    from types import SimpleNamespace
+
+    import cv2
+
+    import run
+
+    y, x = np.mgrid[0:680, 0:1060]
+    table = (np.dstack([x, y]) / 10.0).astype(np.float32)  # 10 px par mètre
+    chemin = str(tmp_path / "match.avi")
+    video = cv2.VideoWriter(chemin, cv2.VideoWriter_fourcc(*"MJPG"), 25.0, (1060, 680))
+    places = [(40, 320)] + [(200 + 80 * (k // 2), 100 + 90 * (k % 5)) for k in range(16)]
+    cache = {}
+    for t in range(75):
+        image = np.full((680, 1060, 3), (60, 140, 60), np.uint8)
+        personnes = []
+        for k, (px, py) in enumerate(places):
+            couleur = (0, 200, 230) if k == 0 else [(220, 60, 30), (240, 240, 240)][k % 2]
+            cv2.rectangle(image, (px + t // 5, py), (px + t // 5 + 16, py + 40), couleur, -1)
+            personnes.append([px + t // 5, py, 16, 40, 0.9])
+        video.write(image)
+        # Ballon vu au pied du gardien, puis plus rien : il l'a pris dans ses mains
+        ballons = [[60 + t // 5, 352, 8, 8, 0.9]] if t < 20 else np.zeros((0, 5))
+        avis = [*personnes[0][:4], 0.95 if t >= 20 else 0.05]
+        cache[t] = {
+            "personnes": np.array(personnes, np.float32),
+            "autres": np.zeros((0, 5), np.float32),
+            "ballons": np.array(ballons, np.float32),
+            "tenus": np.array([avis], np.float32),
+        }
+    video.release()
+    monkeypatch.setattr(run, "modele_mains", lambda cfg: "mains.pt")
+    monkeypatch.setattr(run, "charger_mains", lambda chemin: None)
+    cfg = run.charger_config("configs/football.yaml")
+    args = argparse.Namespace(video=chemin, debut=0, fin=75, tracker="bytetrack", reglage_suivi=[])
+    modele = SimpleNamespace(names={0: "player", 1: "other"})
+    images, *_ = run.une_passe(args, cfg, modele, table, set(), cache)
+    assert len(images) == 75 and all(len(im["pistes"]) == 17 for im in images[5:])
+    for im in images[30:70]:
+        bx, by, bw, bh = im["ballon"][:4]
+        assert abs(bx + bw / 2 - 48 - im["numero"] // 5) < 2 and abs(by + bh / 2 - 335) < 2
+        assert im["appui_ballon"][1] == 360  # aux pieds du gardien

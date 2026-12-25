@@ -163,8 +163,9 @@ def positions_ballon(images, positions, fps, longueur, largeur, marge=2.0, v_max
     """Position au sol du ballon, corrigée quand il est en l'air.
 
     Un ballon en l'air se projette plus loin de la caméra qu'il n'est : hors du terrain, ou avec
-    un bond impossible. Ces images prennent la position en ligne droite entre la dernière et la
-    prochaine position plausible.
+    un bond impossible. On garde la plus longue suite de positions qui s'atteignent l'une l'autre ;
+    les autres images prennent la position en ligne droite entre leurs deux voisines gardées. Garder
+    la première venue ne suffit pas : un faux ballon d'une image ferait refuser le vrai pendant 1 s.
 
     Parameters
     ----------
@@ -191,20 +192,57 @@ def positions_ballon(images, positions, fps, longueur, largeur, marge=2.0, v_max
     bornes = np.array([longueur, largeur])
     if len(images) == 0:
         return positions
-    plausible = dans_terrain(positions, longueur, largeur, marge)
-    # Une position est gardée si on peut l'atteindre depuis la dernière gardée
-    derniere = None
-    for i in np.flatnonzero(plausible):
-        if derniere is not None:
-            duree = (images[i] - images[derniere]) / fps
-            distance = np.linalg.norm(positions[i] - positions[derniere])
-            if distance > v_max * duree + 1.0 and duree < 1.0:
-                plausible[i] = False
-                continue
-        derniere = i
-    if not plausible.any():
+    dedans = np.flatnonzero(dans_terrain(positions, longueur, largeur, marge))
+    if len(dedans) == 0:
         return np.nan_to_num(positions, nan=0.0).clip(-marge, bornes + marge)
+    gardees = dedans[suite_atteignable(images[dedans] / fps, positions[dedans], v_max)]
     corrigees = np.column_stack(
-        [np.interp(images, images[plausible], positions[plausible, axe]) for axe in (0, 1)]
+        [np.interp(images, images[gardees], positions[gardees, axe]) for axe in (0, 1)]
     )
     return corrigees
+
+
+def suite_atteignable(instants, positions, v_max, oubli_s=1.0, marge_m=1.0):
+    """Plus longue suite de positions qui s'atteignent l'une l'autre.
+
+    Parameters
+    ----------
+    instants : np.ndarray
+        Instants (n,) en secondes, croissants.
+    positions : np.ndarray
+        Positions (n, 2) en mètres.
+    v_max : float
+        Vitesse maximale, en m/s.
+    oubli_s : float, optional
+        Après ce temps sans position gardée, le ballon peut être n'importe où.
+    marge_m : float, optional
+        Erreur de position acceptée.
+
+    Returns
+    -------
+    np.ndarray
+        Rangs gardés, croissants.
+    """
+    n = len(instants)
+    longueurs, precedents = np.ones(n, dtype=int), np.full(n, -1)
+    meilleur = np.zeros(n, dtype=int)  # rang de la plus longue suite finissant à i ou avant
+    libres = np.searchsorted(instants, instants - oubli_s, side="right")
+    for i in range(n):
+        debut = libres[i]
+        if debut > 0:
+            precedents[i] = meilleur[debut - 1]
+            longueurs[i] = longueurs[precedents[i]] + 1
+        if debut < i:
+            distances = np.linalg.norm(positions[debut:i] - positions[i], axis=1)
+            proches = distances <= v_max * (instants[i] - instants[debut:i]) + marge_m
+            scores = np.where(proches, longueurs[debut:i], 0)
+            j = len(scores) - 1 - int(np.argmax(scores[::-1]))
+            if scores[j] >= longueurs[i]:
+                longueurs[i], precedents[i] = scores[j] + 1, debut + j
+        meilleur[i] = i
+        if i and longueurs[meilleur[i - 1]] > longueurs[i]:
+            meilleur[i] = meilleur[i - 1]
+    suite = [meilleur[-1]]
+    while precedents[suite[-1]] >= 0:
+        suite.append(precedents[suite[-1]])
+    return np.array(suite[::-1])
