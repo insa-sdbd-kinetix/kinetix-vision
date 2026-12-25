@@ -476,7 +476,8 @@ def remise_en_jeu(place, pause_s, adversaires, sens, dimensions, reglages):
     arret = pause_s >= reglages["pause_s"]
     if arret and max(abs(du_but), abs(de_la_ligne)) < reglages["corner_m"]:
         return "corner"
-    if de_la_ligne < -reglages["touche_m"]:
+    # En plein jeu, un ballon contrôlé au ras de la ligne n'est pas une touche ; après un arrêt, si
+    if de_la_ligne < (0 if arret else -reglages["touche_m"]):
         return "touche"
     # 6 mètres : surface de but (5,5 m sur 18,3 m), et les adversaires hors de la surface
     au_but = np.abs(np.array([longueur - du_but, place[1] - largeur / 2]))

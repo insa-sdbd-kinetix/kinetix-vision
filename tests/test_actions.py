@@ -198,6 +198,8 @@ def test_remise_en_jeu(reglages):
 
     assert genre(50.0, -1.2, 1.0) == "touche"
     assert genre(50.0, 0.3, 9.0) is None  # joueur qui longe la ligne
+    assert genre(50.0, -0.2, 9.0) == "touche"  # sur la ligne, après un arrêt de jeu
+    assert genre(50.0, -0.2, 1.0) is None  # ballon contrôlé au ras de la ligne
     assert genre(104.5, 67.5, 12.0) == "corner"
     assert genre(104.5, 67.5, 1.0) is None  # ballon joué près du coin
     assert genre(0.5, 67.5, 12.0) is None  # coin de son propre camp
@@ -228,10 +230,10 @@ def test_sortie_deduite_de_la_touche(reglages):
 
 
 def test_touche_vue_au_ballon_au_dessus_de_la_tete(reglages):
-    """Lanceur à 30 cm derrière la ligne : trop peu pour le savoir sans le geste."""
+    """Lanceur vu 30 cm dans le terrain : seul le geste dit que c'est une touche."""
     n = 400
     positions = np.repeat(JOUEURS[None], n, axis=0)
-    positions[:, 2] = 60.0, -0.3
+    positions[:, 2] = 60.0, 0.3
     ballon_m = np.full((n, 2), 30.0)
     geste = (250, 300, 2)
     liste = avec_touches([(0, 50, 1), (240, 260, 1), (330, 399, 3)], [geste])

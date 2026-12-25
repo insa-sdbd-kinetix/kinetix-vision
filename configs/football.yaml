@@ -340,7 +340,8 @@ actions:
     habituel_s: 31.0        # date du but si ni le tir ni le ballon ne sont vus : 26 à 44 s sur
                             # 21 buts des matchs d'entraînement
   remises:
-    touche_m: 0.7           # passeur debout au moins à cette distance derrière la ligne de touche
+    touche_m: 0.7           # passeur debout au moins à cette distance derrière la ligne de touche ;
+                            # après `pause_s` sans que personne ne joue, être sur la ligne suffit
     corner_m: 3.0           # passeur à cette distance du coin, côté but adverse
     pose_m: 0.7             # ballon posé : il reste à cette distance de la même place, puis part
     corner_pose_s: 2.0      # durée minimale au coin
@@ -348,7 +349,7 @@ actions:
     franc_ms: 4.0
     replace_s: 10.0         # reposé au même endroit avant ce délai : pas encore frappé
     marge_m: 2.0            # 6 mètres : passeur dans sa surface de but, adversaires hors de la grande
-    pause_s: 5.0            # corner, 6 mètres et coup franc : personne d'autre n'a eu le ballon depuis
+    pause_s: 5.0            # arrêt de jeu : personne d'autre n'a eu le ballon depuis
     passe_dehors_m: 8.0     # dernier joueur à cette distance de la touche : passe ratée, pas conduite
     sortie_s: 1.8           # délai médian entre la dernière action et la sortie, 82 annotées
     delai_touche_s: 1.6     # touche : au moins ce délai depuis le joueur d'avant, 198 annotées

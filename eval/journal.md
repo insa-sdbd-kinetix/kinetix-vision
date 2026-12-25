@@ -2696,3 +2696,23 @@ Vitesse de pointe : 0,13 m/s d'écart.
 - **Récupérations** : règles plus strictes ou plus larges, F1 de 0,31 à 0,42 à 2 s près. Aucune ne dépasse
   clairement la règle actuelle.
 - **Terrain plus petit que 105 x 68** : hypothèse fausse, l'ajustement libre sur 65 points donne 105,0 x 68,0.
+
+### Touches : après un arrêt, être sur la ligne suffit
+
+Avec les positions corrigées, une cause simple apparaît : la règle demandait un lanceur à 70 cm derrière la
+ligne, alors que beaucoup sont à 20 ou 30 cm. Cette marge sert en plein jeu, quand un joueur contrôle le
+ballon au ras de la ligne. Après 5 s sans que personne n'ait joué (`pause_s`, déjà utilisé pour les corners),
+être sur la ligne ou derrière suffit. Aucun réglage nouveau.
+
+| Touches justes / annoncées / vraies | Avant | Après |
+|---|---|---|
+| 8 tranches d'entraînement (match jugé non appris) | 34 / 41 / 69 | **40** / 50 / 69 |
+| 117093, 1re mi-temps (jamais apprise) | 20 / 23 / 27 | **21** / 24 / 27 |
+| 132877, 1re mi-temps (jamais apprise) | 6 / 6 / 11 | 6 / 6 / 11 |
+| C1 et C2 | 6 / 7 / 7 | 6 / 8 / 7 |
+
+Les passes, la possession et les tirs ne changent pas. La règle a été choisie sur l'entraînement seul ; un
+seuil de 0 à 1 m et une pause de 3 à 8 s donnent la même chose (39 à 41 justes sur 47 à 55).
+
+Il manque surtout des touches du **côté lointain** : sur 18 manquées dans 5 tranches, 11 sont au fond, avec un
+ballon jamais vu dans les mains du lanceur.
