@@ -2177,3 +2177,105 @@ montre 27.
 
 117092 (match de nuit, collage de deux caméras avec bords noirs) : lignes mal reconnues (accord de
 0,11), `run.py` s'arrête et demande des points. Voulu : pas de résultat plutôt qu'un résultat faux.
+
+## 25/12 — SCRUM-203 : le ballon dans les mains du gardien
+
+### Le réseau
+
+Contre le corps du gardien, le détecteur ne propose aucun ballon. `mains.py` regarde le haut du corps des
+personnes proches des buts sur cinq images et répond « il le tient ». Personne n'annote ce moment :
+
+- 112 extraits de 5 matchs d'entraînement, choisis là où le ballon reste longtemps près d'un gardien, puis
+  notés à l'œil : 2 300 vignettes de ballon tenu ;
+- 36 clips TeamTrack, où le ballon annoté reste sur le torse d'un joueur. Rentrées en touche écartées ;
+- aucune vidéo de mesure. La liste `reserves` de `videos.yaml` était incomplète : 4 clips ajoutés.
+
+Peu de gardiens différents : maillots et pelouses changent de couleur, et la moitié des ballons sont
+dessinés, à moitié à l'ombre ou à contre-jour. Un match gardé à part à chaque fois (5 matchs), aire sous la
+courbe entre 0,83 et 0,98.
+
+### Le réseau seul se trompe trop
+
+Gants blancs, numéro blanc dans le dos, bras croisés. Sur deux mi-temps (90 min, 117093 et 132877), avec un
+seuil de 0,5 et au moins une demi-seconde, seul un passage sur cinq tombe près du ballon annoté.
+
+Deux remèdes essayés :
+
+- **réapprendre avec les pièges** (13 000 vignettes de personnes sans ballon, 550 passages triés à l'œil) :
+  moitié moins de passages, mais autant de faux en proportion. Pas gardé, comme les mélanges de réseaux ;
+- **demander au détecteur** (gardé) : il doit avoir vu le ballon à moins de 2 tailles de ce gardien dans les
+  4 s avant ou après, et pas ailleurs pendant ce temps. Un ballon vu une ou deux images ne compte pas : c'est
+  souvent un gant ou une tête. Le ballon est alors tenu jusqu'à cette vue.
+
+Il reste 28 passages sur 90 min : 23 justes (67 s), 4 faux (18 s), 1 douteux. L'annotation du ballon est
+fausse pendant certains passages (elle le place à 50 m) : 11 ont été revus à l'œil. La règle a été réglée sur
+ces deux mi-temps et sur C1 : elle reste à confirmer ailleurs.
+
+### Position au sol du ballon
+
+`positions_ballon` gardait la première position venue, puis refusait celles qu'on ne peut pas atteindre : un
+faux ballon d'une image faisait refuser le vrai pendant une seconde. On garde maintenant la plus longue suite
+de positions qui s'atteignent. Écart moyen au ballon annoté sur 98 min : 5,46 -> 5,16 m aux événements,
+6,64 -> 6,19 m en jeu. Un ballon tenu est projeté aux pieds du gardien, pas derrière lui.
+
+### Un bug trouvé en relisant
+
+Une variable locale portait le nom de la fonction `gardiens` : l'analyse complète plantait, et aucun test ne
+passait par là. `test_run.py` enchaîne maintenant toute la passe sur une petite vidéo inventée.
+
+### Essayé, pas gardé : la place revue pendant deux minutes
+
+Pendant les arrêts de C2, le ballon montré est souvent un ballon de réserve (dans le filet du but, derrière
+la touche). Idée : écarter une place où un ballon est revu longtemps, dans les 60 s avant et après. Calculé
+hors ligne sur les ballons montrés : à 30 % des images, la règle n'en retire que 28 sur 5 166 sur C2, et elle
+effacerait sur 132877 le vrai ballon, posé 50 s pour un coup franc (vérifié à l'œil). À 40 %, elle ne retire
+presque plus rien.
+
+### Buts datés 20 s trop tard : corrigé
+
+Un but est déduit de l'engagement, puis daté par le dernier tir de la minute d'avant. Deux échecs :
+l'engagement tarde (2 min sur 132877), ou aucun tir n'est vu (117093) et le but était daté par le joueur qui
+rapporte le ballon. La date part maintenant du dernier passage du ballon dans le but avant l'engagement, et du
+tir des 10 s d'avant s'il y en a un. Les 5 buts annotés (90 min et C2) :
+
+| But annoté (image) | Avant | Après |
+|---|---:|---:|
+| 117093, 35312 | 35314 | 35314 |
+| 117093, 59377 | 59819 | 59362 |
+| 132877, 32579 | 33095 | 32584 |
+| 132877, 55349 | 55354 | 55354 |
+| C2, 3106 | 3108 | 3108 |
+
+Règle écrite en regardant ces 5 buts, à confirmer sur d'autres matchs. La marge autour des poteaux compte :
+à 1,5 m le 2e but de 117093 est mal daté, à 4 m le 1er perd son buteur ; entre 2 et 3 m, tout est juste.
+
+### Résultat
+
+Mêmes 15 vidéos qu'hier, détections en cache :
+
+| Mesure | 24/12 | Avec le ballon tenu et la position corrigée |
+|---|---:|---:|
+| 11 clips TeamTrack, ballon : juste, faux, absent | 80,0 %, 4,0 %, 16,0 % | **87,7 %, 3,0 %, 9,4 %** |
+| C1 au pixel : juste, faux, absent (sur 83) | 77, 0, 6 | **79, 1, 3** |
+| C2 au pixel (sur 77) | 73, 4, 0 | 73, 4, 0 |
+| C1 : passes F1, possession juste | 0,826, 0,945 | 0,800, 0,956 |
+| C2 : passes F1, possession juste | 0,750, 0,929 | 0,768, 0,929 |
+| Ballon inventé aux arrêts, C1 et C2 | 0,037 et 0,396 | 0,020 et 0,409 |
+
+Le gain sur TeamTrack vient presque entièrement du ballon tenu : la position corrigée seule donnait 81,4 %.
+
+Six clips TeamTrack jamais regardés : **rien ne change** (ballon juste 91,2 %, faux 3,3 -> 3,1 %). Aucun
+gardien n'y garde le ballon. Le gain ci-dessus vient des clips où il le tient, déjà regardés pour corriger
+des erreurs : ne pas l'annoncer comme un gain général.
+
+Deux mi-temps de 45 min : passes 0,713 et 0,783 (0,713 et 0,780 avant), possession juste 0,952 et 0,962, ballon
+inventé aux arrêts 0,093 et 0,109, tirs justes à 5 s 11 sur 17 et 6 sur 13. Le ballon tenu ne coûte rien, et
+n'apporte presque rien aux statistiques.
+
+C1 en 639 s et 85 Wh, serveur chargé par d'autres calculs : temps non comparables aux précédents.
+Sur C1, le ballon manque encore de 2:43 à 2:51 : le détecteur ne l'a pas vu arriver dans les mains.
+
+### D'où viennent les passes manquées
+
+Sur les deux mi-temps, 383 passes annotées sont manquées. Dans 301 cas (79 %), le ballon est vu au bon endroit :
+ce sont les règles de possession qui échouent, pas la détection. La suite est d'apprendre les actions.
