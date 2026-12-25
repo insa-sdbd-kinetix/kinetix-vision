@@ -2374,3 +2374,52 @@ mi-temps témoins n'avaient pas ce problème, donc nos mesures ne le montraient 
 **Contrôle.** Un joueur de champ repeint dans quatre couleurs vives, sur 8 extraits de 7 matchs : l'accord
 avec les équipes finales tombait jusqu'à 0,52 (hasard), il reste au-dessus de 0,77. C1, C2 et 117093
 (4 min) : mesures identiques. 132877 (4 min) : passes F1 0,833 -> 0,859.
+
+## 25/12 — SCRUM-203 : un réseau pour les passes
+
+**Le principe** (`vision/modules/actions/reseau.py`, `entrainement/actions_match.py`). Un petit réseau de
+4 Mo lit 15 s de trajectoires (boîtes, positions, ballon), jamais l'image. Il dit quand le ballon est
+lancé, conduit ou contré, et par qui. Il apprend sur nos propres résultats, avec leurs trous et leurs
+erreurs, comparés aux actions annotées de SoccerTrack v2 : 83 min de 5 matchs. Sans le fichier de
+poids, les règles servent comme avant.
+
+**Réglé sans les matchs de mesure.** Chacun des 5 matchs est jugé par un réseau qui ne l'a jamais vu
+(75 min) : passes F1 0,828, avec le seuil 0,30. Le résultat change peu entre 0,30 et 0,35.
+
+**Jugé sur 4 matchs jamais appris :**
+
+| Mesure | Règles | Réseau |
+|---|---|---|
+| Passes F1, 117093 (45 min, 624 passes) | 0,734 | **0,840** |
+| Passes F1, 132877 (45 min, 651 passes) | 0,788 | **0,884** |
+| Passes F1, C1 (4 min, 47 passes) | **0,800** | 0,778 |
+| Passes F1, C2 (4 min, 60 passes) | 0,789 | **0,807** |
+| Passes données à la bonne équipe, 117093 et 132877 | 0,895 et 0,924 | 0,900 et 0,917 |
+| Tirs justes / annoncés / vrais, 117093 | 10 / 14 / 17 | **13** / 19 / 17 |
+| Tirs justes / annoncés / vrais, 132877 | 7 / 14 / 13 | 7 / 16 / 13 |
+| Touches justes / annoncées / vraies, les deux mi-temps | 25 / 27 / 38 | **27** / 30 / 38 |
+| Récupérations, précision, 117093 et 132877 | 0,33 et 0,37 | **0,41 et 0,49** |
+| Récupérations, rappel, 117093 et 132877 | **0,49 et 0,56** | 0,32 et 0,40 |
+
+La possession ne change pas : elle se lit toujours avec les règles. Sur C1, l'écart est d'une passe.
+
+**Buts sans tir visible.** Si ni le tir ni le ballon ne sont vus, le but est daté 31 s avant
+l'engagement, la durée médiane sur 21 buts annotés des matchs d'entraînement (26 à 44 s). Sur 118576, un
+but marqué dans une mêlée invisible était daté 14 s trop tôt, il l'est maintenant à 1,3 s près.
+
+**Le ballon tenu, sur TeamTrack.** Contrôle sur les 11 extraits avec le réseau `mains_v2` et la nouvelle
+séparation des équipes, comparé à la version du 24/12 : ballon juste 0,863 -> 0,870, faux 0,033 -> 0,032,
+absent 0,105 -> 0,099. L'extrait 1410 perd 6 points de ballon juste, sans faux en plus.
+
+**Essayé, pas gardé :**
+
+- apprendre 1 500 pas au lieu de 600 : F1 0,806 contre 0,828, le réseau apprend par cœur ;
+- lire aussi la scène en miroir et faire la moyenne (4 ou 8 versions) : aucun gain ;
+- retirer la règle d'enchaînement (`ENCHAINEMENTS`) : mieux avec deux réseaux et 4 matchs, moins bien
+  avec un réseau et 5 matchs (bonne équipe 0,894 contre 0,912). Dans le bruit, elle reste ;
+- compter comme un tir une passe ratée qui finit sur le gardien adverse : 6 cas sur 45 min, aucun tir ;
+- entraîner plus longtemps le réseau « ballon tenu » (1 600 et 2 400 pas au lieu de 800) : l'écart entre
+  tenu et pas tenu se réduit sur le match gardé à part.
+
+**Limite.** Les récupérations restent indicatives : dans un duel, le premier contact de la nouvelle
+équipe est souvent manqué ou donné au mauvais camp.

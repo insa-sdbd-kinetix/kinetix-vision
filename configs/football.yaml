@@ -333,6 +333,8 @@ actions:
     joueurs_min: 14         # sinon, trop de joueurs non vus pour conclure
     retour_s: 15.0          # temps minimal entre le but et l'engagement
     attente_s: 180.0        # temps maximal (joueur blessé, longue célébration)
+    habituel_s: 31.0        # date du but si ni le tir ni le ballon ne sont vus : 26 à 44 s sur
+                            # 21 buts des matchs d'entraînement
   remises:
     touche_m: 0.7           # passeur debout au moins à cette distance derrière la ligne de touche
     corner_m: 3.0           # passeur à cette distance du coin, côté but adverse

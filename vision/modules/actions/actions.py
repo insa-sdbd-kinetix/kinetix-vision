@@ -610,16 +610,14 @@ def arrivee_au_but(ballon_m, debut, fin, sens, dimensions, fps, marge_m=2.0, pau
     return debut + int(dedans[coupures[-1] + 1 if len(coupures) else 0])
 
 
-def buts(liste, trouvees, equipes, positions, ballon_m, sens, dimensions, fps, reglages):
+def buts(trouvees, equipes, positions, ballon_m, sens, dimensions, fps, reglages):
     """Buts, déduits des engagements : l'équipe qui engage vient de l'encaisser.
 
     Le but est daté par le dernier tir de l'équipe qui marque avant l'arrivée du ballon dans le but
-    (voir `arrivee_au_but`), sinon par cette arrivée, sinon par la dernière possession.
+    (voir `arrivee_au_but`), sinon par cette arrivée, sinon `habituel_s` avant l'engagement.
 
     Parameters
     ----------
-    liste : list of tuple
-        Voir `possessions`.
     trouvees : list of dict
         Actions déjà trouvées.
     equipes, positions, ballon_m, sens, dimensions, fps, reglages
@@ -650,8 +648,8 @@ def buts(liste, trouvees, equipes, positions, ballon_m, sens, dimensions, fps, r
         elif arrivee is not None:
             quand, joueur, depart = arrivee, None, None
         else:
-            avant = [f for debut, f, _ in liste if debut < fin]
-            quand, joueur, depart = min(avant[-1] if avant else fin, fin), None, None
+            quand = max(image - round(limites["habituel_s"] * fps), 0)
+            joueur, depart = None, None
         but = {"type": "but", "image": int(quand), "image_fin": image, "equipe": marque}
         resultat.append(but | {"joueur": joueur, "depart": depart})
     return resultat
@@ -887,7 +885,7 @@ def actions(
         resultat = tirs_deduits(
             liste, genres, resultat, equipes, positions, sens, dimensions, fps, reglages
         )
-    marques = buts(liste, resultat, equipes, positions, ballon_m, sens, dimensions, fps, reglages)
+    marques = buts(resultat, equipes, positions, ballon_m, sens, dimensions, fps, reglages)
     for image in une_par_arret(dehors, liste, [but["image"] for but in marques]):
         depart = lieux.get(image, ballon_m[image])
         resultat.append({"type": "sortie", "image": image, "image_fin": image, "depart": depart})

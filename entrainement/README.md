@@ -4,7 +4,7 @@ Scripts d'entraînement et d'export ONNX, exécutés sur un poste avec GPU. Mult
 
 ## Poids à copier à la main
 
-Sept fichiers, jamais dans Git, à placer sous `donnees/modeles/` sur chaque poste ou VM :
+Huit fichiers, jamais dans Git, à placer sous `donnees/modeles/` sur chaque poste ou VM :
 
 | Fichier | Rôle | Script |
 |---|---|---|
@@ -15,6 +15,7 @@ Sept fichiers, jamais dans Git, à placer sous `donnees/modeles/` sur chaque pos
 | `ballon_kinetix/mains_v2.pt` | Ballon tenu par le gardien ou le lanceur d'une touche (ResNet18, 45 Mo) | `ballon_tenu.py` |
 | `apparence/apparence.pt` | Équipes, identités, non-joueurs (ResNet18) | `apparence_joueurs.py` |
 | `numeros/numeros.pt` | Numéros de maillot (petit réseau, 3 Mo) | `numeros_maillots.py` |
+| `actions/actions.pt` | Qui touche le ballon : passes, conduites, tirs (petit réseau, 4 Mo) | `actions_match.py` |
 
 Après un changement du modèle d'apparence ou du suivi, relancer `run.py --sauver-suivi` sur les
 matchs annotés, puis `identites.py`, et recopier les coefficients dans `configs/football.yaml`.
@@ -75,4 +76,17 @@ python entrainement/ballon_tenu.py vignettes <extraits> <dossier>           # et
 python entrainement/ballon_tenu.py teamtrack <video> <annotation MOT> <dossier>
 python entrainement/ballon_tenu.py touches <match> <mi-temps> <video> <dossier>
 python entrainement/ballon_tenu.py entrainer <dossier> mains_v2.pt --validation 118576
+```
+
+## Passes : qui touche le ballon (25/12)
+
+Un petit réseau lit 15 s de trajectoires (boîtes, positions, ballon), jamais l'image. Il apprend sur les
+résultats de `run.py`, avec leurs erreurs, et sur les actions annotées de SoccerTrack v2. Les matchs de
+mesure sont refusés. Sans `actions.pt`, `analyser.py` revient aux règles.
+
+```bash
+python run.py <mi-temps> --match 118576 --debut 0 --fin 22500 --sortie 118576_0.json
+python entrainement/actions_match.py preparer 118576_0.json 118576 1 118576_12_class_events.json <dossier>
+python entrainement/actions_match.py entrainer <dossier> controle.pt --sans 118576   # pour régler
+python entrainement/actions_match.py entrainer <dossier> actions.pt
 ```

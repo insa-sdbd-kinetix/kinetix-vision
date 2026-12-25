@@ -276,24 +276,23 @@ def test_but_deduit_de_l_engagement(reglages):
         (1000, 1)
     ]
     tir = {"type": "tir", "image": 100, "equipe": 0, "joueur": 3, "depart": jeu[3]}
-    liste = [(80, 100, 3), (950, 1000, 8)]
     absent = np.full((1200, 2), np.nan)
     suite = (sens, TERRAIN, FPS, reglages)
-    trouves = buts(liste, [tir], equipes, positions, absent, *suite)
+    trouves = buts([tir], equipes, positions, absent, *suite)
     assert [(b["image"], b["equipe"], b["joueur"]) for b in trouves] == [(100, 0, 3)]
     # Tir non vu : le but est là quand même, sans buteur
-    trouves = buts(liste, [], equipes, positions, absent, *suite)
-    assert [(b["image"], b["joueur"]) for b in trouves] == [(100, None)]
-    # Ballon vu dans le but : il date le but, même si un joueur le rapporte ensuite au centre
+    trouves = buts([], equipes, positions, absent, *suite)
+    assert [(b["image"], b["joueur"]) for b in trouves] == [(1000 - 31 * FPS, None)]
+    # Ballon vu dans le but : il date le but
     filets = absent.copy()
     filets[[20, 130, 300]] = 104.0, 35.0
-    trouves = buts([*liste[:1], (500, 560, 9)], [], equipes, positions, filets, *suite)
+    trouves = buts([], equipes, positions, filets, *suite)
     assert [(b["image"], b["joueur"]) for b in trouves] == [(20, None)]
     filets[20] = np.nan
-    assert buts(liste, [], equipes, positions, filets, *suite)[0]["image"] == 130
-    assert buts(liste, [tir], equipes, positions, filets, *suite)[0]["joueur"] == 3
+    assert buts([], equipes, positions, filets, *suite)[0]["image"] == 130
+    assert buts([tir], equipes, positions, filets, *suite)[0]["joueur"] == 3
     # Engagement au début de l'extrait : coup d'envoi, pas un but
-    assert buts([], [], equipes, positions[940:], absent[940:], *suite) == []
+    assert buts([], equipes, positions[940:], absent[940:], *suite) == []
 
 
 def test_tir_deduit_du_six_metres(reglages):
