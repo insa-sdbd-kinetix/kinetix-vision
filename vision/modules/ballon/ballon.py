@@ -159,7 +159,9 @@ def dans_zone(boites, zone):
     return zone[lignes, colonnes]
 
 
-def retirer_immobiles(candidats, fenetre=15, rayon_px=4.0, part=0.5, voisins_min=8, pas=1):
+def retirer_immobiles(
+    candidats, fenetre=15, rayon_px=4.0, part=0.5, voisins_min=8, pas=1, groupe=1
+):
     """Retire les candidats qui restent au même endroit de l'image d'une image à l'autre.
 
     Un ballon posé au bord de la touche, un point de penalty ou une tache sur la pelouse sont
@@ -180,6 +182,9 @@ def retirer_immobiles(candidats, fenetre=15, rayon_px=4.0, part=0.5, voisins_min
         Nombre minimal d'images voisines pour décider (bords de l'extrait).
     pas : int, optional
         Une image voisine regardée sur `pas`, pour une longue fenêtre.
+    groupe : int, optional
+        Images comptées ensemble. Quand une image sur trois est fouillée en entier
+        (`fouille.pas`), un objet fixe peut n'être vu que sur celle-là : il faut 3.
 
     Returns
     -------
@@ -193,7 +198,9 @@ def retirer_immobiles(candidats, fenetre=15, rayon_px=4.0, part=0.5, voisins_min
     if n == 0 or fins[-1] == 0:
         return list(candidats), list(candidats)
     points = np.concatenate([np.reshape(centres(c), (-1, 2)) for c in candidats])
-    rangs = np.repeat(np.arange(n), np.diff(np.r_[0, fins]))
+    rangs = np.repeat(np.arange(n), np.diff(np.r_[0, fins])) // groupe
+    n, fenetre = -(-n // groupe), max(fenetre // groupe, 1)
+    pas, voisins_min = max(pas // groupe, 1), max(voisins_min // groupe, 1)
     compte = np.zeros(len(points))
     for reste in range(pas):  # les images t, comparées aux images t - fenetre + k * pas
         ici = np.flatnonzero(rangs % pas == reste)
@@ -548,6 +555,7 @@ def retirer_decor(
     conf_sol=0.0,
     fenetre_loin=50,
     part_loin=0.2,
+    groupe=1,
 ):
     """Retire les objets fixes là où un ballon en jeu ne peut pas être posé longtemps.
 
@@ -574,6 +582,8 @@ def retirer_decor(
         Confiance sous laquelle un candidat posé sur le terrain est faible.
     fenetre_loin, part_loin
         `fenetre` et `part` loin des lignes.
+    groupe : int, optional
+        Images comptées ensemble, voir `retirer_immobiles`.
 
     Returns
     -------
@@ -583,11 +593,11 @@ def retirer_decor(
 
     def retirer(candidats, surs, *reglages):
         douteux = [c[~s] for c, s in zip(candidats, surs, strict=True)]
-        mobiles, _ = retirer_immobiles(douteux, *reglages)
+        mobiles, _ = retirer_immobiles(douteux, *reglages, groupe=groupe)
         return [np.vstack([c[s], m]) for c, s, m in zip(candidats, surs, mobiles, strict=True)]
 
     pres = [dans_zone(c, zones >= 1) for c in candidats]
-    candidats = retirer(candidats, pres, fenetre_loin, rayon_px, part_loin)
+    candidats = retirer(candidats, pres, fenetre_loin, rayon_px, part_loin, 8, 1)
     surs = [dans_zone(c, zones == 2) & (c[:, 4] >= conf_sol) for c in candidats]
     return retirer(candidats, surs, fenetre, rayon_px, part, 8, pas)
 
@@ -778,7 +788,8 @@ def masquer_incertains(images, trajectoire, part=0.2, demi_fenetre=3, court=12):
 def trier_candidats(candidats, reglages, zones=None):
     """Étapes 1 et 2 de `choisir_ballons` : candidats gardés et candidats immobiles."""
     if zones is not None:
-        candidats = retirer_decor(candidats, zones, **reglages.get("decor", {}))
+        groupe = (reglages.get("fouille") or {}).get("pas", 1)
+        candidats = retirer_decor(candidats, zones, groupe=groupe, **reglages.get("decor", {}))
         candidats = defavoriser_dehors(candidats, zones, **reglages.get("dehors", {}))
     return retirer_immobiles(candidats, **reglages.get("immobiles", {}))
 

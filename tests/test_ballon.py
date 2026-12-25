@@ -262,6 +262,22 @@ def test_ligne_blanche_retiree_mais_pas_un_ballon_arrete(confiance, gardes):
     assert sum(len(c) for c in restants) == gardes
 
 
+def test_ballon_de_reserve_vu_une_image_sur_trois():
+    """Fouille complète une image sur 3 : le ballon posé au bord est retiré quand même."""
+    from vision.modules.ballon.ballon import trier_candidats
+
+    candidats = [
+        np.array([boite(100, 100, 0.3)] * (k % 3 == 0) + [boite(20 + k, 300, 0.8)])
+        for k in range(600)
+    ]
+    zones = np.ones((600, 1000), np.uint8)
+    reglages = {"decor": {"part": 0.5}, "immobiles": {"fenetre": 50, "part": 0.9}}
+    avant, _ = trier_candidats(candidats, reglages, zones)
+    assert sum(len(c) for c in avant) == 800
+    apres, _ = trier_candidats(candidats, {**reglages, "fouille": {"pas": 3}}, zones)
+    assert [len(c) for c in apres] == [1] * 600
+
+
 def test_ballon_de_reserve_defavorise():
     """Hors des lignes, le candidat posé perd de la confiance ; celui qui file et le reste, non."""
     from vision.modules.ballon.ballon import defavoriser_dehors

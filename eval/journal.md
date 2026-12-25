@@ -2430,3 +2430,43 @@ absent 0,105 -> 0,099. L'extrait 1410 perd 6 points de ballon juste, sans faux e
 
 **Limite.** Les récupérations restent indicatives : dans un duel, le premier contact de la nouvelle
 équipe est souvent manqué ou donné au mauvais camp.
+
+## 25/12 — SCRUM-203 : des ballons de réserve pris pour le ballon du match
+
+**Le constat.** Sur la première tranche de 128058 (15 min), le ballon montré était un ballon de réserve
+posé derrière la touche sur 1 982 images, 9 % du temps. Notre mesure ne le voyait pas : la position en
+mètres est lissée entre deux contacts, et ces images tombaient « justes » par hasard. Trouvé en regardant
+à l'œil les ballons immobiles et peu sûrs.
+
+**La cause.** `retirer_decor` retire un objet revu au même endroit sur la moitié des 20 s autour. Mais
+depuis le 24/12, une seule image sur trois est fouillée en entier (`fouille.pas: 3`) : un ballon de réserve
+que les fouilles partielles ne regardent pas n'est vu que sur 33 % des images, jamais 50 %. Les images
+sont maintenant comptées par groupes de trois (`groupe`), et `decor.pas` passe de 5 à 6.
+
+**Résultat** sur les 5 matchs d'entraînement (115 000 images, 1 610 actions, mêmes détections) :
+
+| Mesure | Avant | Après |
+|---|---|---|
+| Images montrant un objet fixe | 4 100 | **1 574** |
+| Ballon juste / faux / absent aux actions | 0,886 / 0,035 / 0,079 | 0,886 / 0,034 / 0,081 |
+| Images de ballon inventé pendant les arrêts | 2 004 | **1 837** |
+
+« Aux actions » se mesure maintenant avec la position brute, sans lissage. Vu à l'œil, il reste une
+centaine d'images de ballon de réserve : le reste des 1 574 est du jeu normal près d'une ligne.
+
+Contrôle sur les matchs de mesure : C1 (79 justes, 1 faux sur 83 images au pixel) et C2 (73 et 4 sur 77)
+ne changent pas, les 11 extraits TeamTrack non plus (0,870 juste, 0,032 faux).
+
+**Essayé, pas gardé :**
+
+- agrandir davantage les tuiles du côté éloigné (x3, x4, ou x2 en 960 et 1 280) : sur 294 actions, x3
+  gagne 14 ballons et en perd 8, pour 60 % de temps en plus. Sur 54 ballons absents, le détecteur en propose
+  6 au lieu de 5 : le manque ne vient pas de la taille ;
+- assouplir `masquer_arrets` (22 réglages) : chaque ballon absent récupéré ramène plus de ballons inventés ;
+- retirer toute place occupée dans au moins 8 tranches de 20 s sur 10 min : même effet que la correction
+  ci-dessus, avec une règle de plus. Ma première comparaison était fausse : la file de calcul ajoutait des
+  images pendant le test. Refaite sur une liste figée.
+
+**Référence en mètres : prudence.** En plein jeu, 3,7 % des images ont un ballon à plus de 15 m de la
+position fournie. À l'œil, la plupart sont de vrais ballons en l'air : c'est la référence, une ligne droite
+entre deux actions, qui est fausse.

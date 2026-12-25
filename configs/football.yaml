@@ -111,10 +111,10 @@ ballon:
   retrait_pose_m: 1.0
   bord_m: 5.0
   decor:                # revu au même endroit sur la moitié des 20 s autour
-    fenetre: 250        # images avant et après, une sur 5 regardée
+    fenetre: 250        # images avant et après, une sur `pas` regardée
     rayon_px: 4.0
     part: 0.5
-    pas: 5
+    pas: 6              # multiple de `fouille.pas`, pour ne compter que des groupes entiers
     # Sur le terrain, seulement les candidats plus faibles (ligne blanche). Mêmes résultats de 0,3
     # à 0,6 sur 21 vidéos ; à 0,05, un bout du rond central passait pour le ballon (24/12).
     conf_sol: 0.3
