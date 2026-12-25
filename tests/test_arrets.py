@@ -11,7 +11,8 @@ REGLAGES = {
     "pose_m": 0.7,
     "corner_m": 3.0,
     "corner_pose_s": 2.0,
-    "franc_pose_s": 5.0,
+    "franc_pose_s": 3.0,
+    "pause_s": 5.0,
     "franc_ms": 4.0,
     "replace_s": 10.0,
 }
@@ -30,9 +31,9 @@ def scene(place, images=300, depart=200, vitesse=15.0):
     return ballon, positions
 
 
-def chercher(ballon, positions, equipes):
+def chercher(ballon, positions, equipes, liste=()):
     """`coups_arretes` avec les réglages du test."""
-    return coups_arretes(ballon, positions, np.array(equipes), SENS, TERRAIN, FPS, REGLAGES)
+    return coups_arretes(liste, ballon, positions, np.array(equipes), SENS, TERRAIN, FPS, REGLAGES)
 
 
 def test_corner_tire_par_l_attaquant():
@@ -59,7 +60,15 @@ def test_coup_franc_au_plus_proche():
     assert (pose, joueur, genre) == (0, 0, "coup_franc")
     assert abs(frappe - 200) <= 2
     assert chercher(*scene(place, vitesse=2.0), [1, 0]) == []
-    assert chercher(*scene(place, depart=80), [1, 0]) == []
+    assert chercher(*scene(place, depart=60), [1, 0]) == []
+
+
+def test_passe_d_un_joueur_qui_avait_arrete_le_ballon():
+    """Quelqu'un avait le ballon 3 s plus tôt : le jeu n'était pas arrêté."""
+    place = np.array([70.0, 20.0])
+    assert chercher(*scene(place), [1, 0], [(100, 125, 1)]) == []
+    assert chercher(*scene(place), [1, 0], [(150, 205, 0)]) == []
+    assert len(chercher(*scene(place), [1, 0], [(10, 40, 1), (195, 205, 0)])) == 1
 
 
 def test_ailleurs_le_jeu_reprend_autrement():

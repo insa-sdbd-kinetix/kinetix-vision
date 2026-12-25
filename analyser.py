@@ -136,16 +136,26 @@ def trouver_actions(t, fps, dimensions, reglages, reseau=None):
     liste = possessions(distances, cassure, vu, t["equipes"], t["positions"], fps, reglages)
     touches = touches_possibles(touches, liste, fps, reglages["remises"]["delai_touche_s"])
     sens = sens_attaque(t["positions"], t["equipes"], dimensions[0])
-    arretes = coups_arretes(
-        t["ballon_m"], t["positions"], t["equipes"], sens, dimensions, fps, reglages["remises"]
-    )
-    liste = avec_arrets(avec_touches(liste, touches), arretes, fps)
+    liste = avec_touches(liste, touches)
     contacts, lances, tirs, refuses = liste, None, (), ()
     if reseau is not None:
         contacts, lances, tirs, refuses = lire_actions(
             reseau, t, sens, taille, dimensions, fps, reglages["reseau"]
         )
-        contacts = avec_arrets(avec_touches(contacts, touches), arretes, fps)
+        contacts = avec_touches(contacts, touches)
+    arretes = coups_arretes(
+        contacts,
+        t["ballon_m"],
+        t["positions"],
+        t["equipes"],
+        sens,
+        dimensions,
+        fps,
+        reglages["remises"],
+    )
+    arretes = [a for a in arretes if not any(abs(fin - a[1]) <= fps for _, fin, _ in touches)]
+    liste, contacts = (avec_arrets(suite, arretes, fps) for suite in (liste, contacts))
+    if lances is not None:
         lances = lances | set(touches) | {(fin, fin, joueur) for _, fin, joueur, _ in arretes}
     trouvees = actions(
         contacts,

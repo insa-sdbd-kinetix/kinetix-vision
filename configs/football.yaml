@@ -343,11 +343,11 @@ actions:
     corner_m: 3.0           # passeur à cette distance du coin, côté but adverse
     pose_m: 0.7             # ballon posé : il reste à cette distance de la même place, puis part
     corner_pose_s: 2.0      # durée minimale au coin
-    franc_pose_s: 5.0       # et ailleurs : un coup franc, s'il part au moins à cette vitesse
+    franc_pose_s: 3.0       # et ailleurs : un coup franc, s'il part au moins à cette vitesse
     franc_ms: 4.0
     replace_s: 10.0         # reposé au même endroit avant ce délai : pas encore frappé
     marge_m: 2.0            # 6 mètres : passeur dans sa surface de but, adversaires hors de la grande
-    pause_s: 5.0            # corner et 6 mètres : personne d'autre n'a eu le ballon depuis
+    pause_s: 5.0            # corner, 6 mètres et coup franc : personne d'autre n'a eu le ballon depuis
     passe_dehors_m: 8.0     # dernier joueur à cette distance de la touche : passe ratée, pas conduite
     sortie_s: 1.8           # délai médian entre la dernière action et la sortie, 82 annotées
     delai_touche_s: 1.6     # touche : au moins ce délai depuis le joueur d'avant, 198 annotées

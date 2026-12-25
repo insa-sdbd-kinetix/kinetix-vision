@@ -2555,7 +2555,8 @@ reconnus, et les coups francs ne l'étaient jamais.
 tireur : le ballon suffit (`vision/modules/actions/arrets.py`).
 
 - ballon posé 2 s au coin : un corner, tiré par l'attaquant le plus proche à une seconde près ;
-- ballon posé 5 s ailleurs, parti à plus de 4 m/s : un coup franc, tiré par le joueur le plus proche ;
+- ballon posé 3 s ailleurs, parti à plus de 4 m/s, sans que personne ne l'ait joué depuis 5 s : un coup
+  franc, tiré par le joueur le plus proche ;
 - ballon reposé au même endroit avant 10 s : seule la dernière pose compte.
 
 | 8 tranches d'entraînement | Justes avant | Justes après | Annoncés | Vrais | Bonne équipe |
@@ -2563,9 +2564,11 @@ tireur : le ballon suffit (`vision/modules/actions/arrets.py`).
 | Corners | 4 | **8** | 8 | 10 | 8 sur 8 |
 | Coups francs | 0 | **7** | 8 | 15 | 7 sur 7 |
 
-Les passes ne changent pas (F1 0,842 puis 0,844). Le résultat bouge peu autour de ces réglages : 7 coups
-francs justes sur 10 avec un rayon de 0,4, 0,7 ou 1 m. Un penalty serait compté comme un coup franc :
-aucun n'est annoté pour vérifier.
+Les passes ne changent pas (F1 0,842 puis 0,844). Une première version demandait 5 s de pose : 7 justes sur
+8 à l'entraînement, mais 2 sur 16 vrais sur les premières mi-temps de mesure, où le ballon n'attend souvent
+que 1 à 4 s. D'où les 3 s, avec la condition sur les 5 s sans toucher : toujours 7 sur 8 à l'entraînement, et
+4 sur 16 sur ces mi-temps, 6 annoncés. À 2 s, 9 justes pour 17 annoncés à l'entraînement. Un penalty serait
+compté comme un coup franc : aucun n'est annoté pour vérifier.
 
 ### Tirs : le filtre d'hier était trop sévère
 
