@@ -2802,3 +2802,71 @@ ballon vu, sortie, temps d'arrêt, joueurs dans la surface. Seuil choisi à l'en
 (Ici un tir compté deux fois ne compte qu'une fois, d'où 17 et non 20 ou 21 pour les règles.) Aucun gain : c'est
 le nombre d'exemples qui manque, 37 tirs seulement. Les 7 tranches de 15 min restantes des premières mi-temps
 d'entraînement sont en cours d'analyse sur gpu1, puis le réseau sera réappris sur 15 tranches au lieu de 8.
+
+### Actions apprises aussi sur 7 matchs publics de Bundesliga (25/12, après-midi)
+
+**Le problème.** 37 tirs et 111 sorties seulement dans nos vidéos d'entraînement. Avant de chercher d'autres
+vidéos, on a cherché d'autres *trajectoires* : le réseau d'actions ne voit jamais l'image.
+
+**Les données.** Jeu IDSSE (Bassek et al., Scientific Data 2025, Deutsche Fußball Liga, CC BY 4.0) : 7 matchs
+entiers, joueurs et ballon à 25 im/s, ballon en 3D, arrêt du jeu image par image, actions avec leur auteur.
+171 tirs dont 142 calés sur les trajectoires. Pas de vidéo. Les dates des actions, saisies à la main, ont environ 1 s
+d'erreur : chacune est recalée sur l'image où le ballon change de vitesse près de l'auteur.
+
+**La méthode** (`entrainement/matchs_publics.py`). Des positions parfaites n'apprennent pas à lire nos résultats.
+Chaque mi-temps passe donc par une caméra panoramique simulée au bord du terrain : boîtes bruitées, ballon en
+l'air projeté trop loin comme dans `run.py`, ballon perdu aussi souvent que chez nous au moment d'une passe
+(vu 0,84 du temps chez nous, 0,76 à 0,92 en simulation). Conduites et duels, annotés autrement, ne sont pas appris.
+
+**Réglage**, match jugé toujours exclu, 10 tranches de 15 min (précision moyenne de chaque note, sans seuil) :
+
+| Réseaux | Lancer | Sortie | Tir | Touche | Centre |
+|---|---:|---:|---:|---:|---:|
+| Actuel (nos matchs seuls, 2 réseaux) | 0,918 | 0,227 | 0,340 | 0,646 | 0,432 |
+| Mélange moitié-moitié (2 réseaux) | 0,920 | 0,413 | 0,447 | 0,683 | 0,495 |
+| Publics puis nos matchs (1 réseau) | 0,915 | 0,319 | 0,491 | 0,643 | 0,467 |
+| **Les deux recettes moyennées** (3 réseaux) | 0,926 | 0,404 | 0,481 | 0,671 | 0,513 |
+
+Retenu : la moyenne, avec deux réseaux par recette. Deux changements de lecture vont avec :
+
+- la note de tir suffit à voir une frappe, même si la note de lancer reste basse (ballon caché dans la surface) ;
+- la note de sortie corrige les règles (`revoir_sorties`) : elle date la sortie, retire celles qu'elle ne confirme
+  pas, ajoute celles que les règles ratent. Entraînement : 58 / 112 / 140 → 79 / 127 / 140, plateau de 1,5 à 3 s
+  d'écart accepté.
+
+**Contrôle sur les matchs jamais appris**, réglages figés avant. Les 2es mi-temps avaient été regardées une fois
+pour comprendre les tirs manqués ; aucun réglage n'a été fait dessus.
+
+| Justes / annoncés / vrais | 1res mi-temps, avant | après | 2es mi-temps, avant | après |
+|---|---|---|---|---|
+| Passes : précision, rappel | 0,867 / 0,867 | 0,867 / 0,871 | 0,851 / 0,825 | **0,869 / 0,857** |
+| Tirs | 20 / 30 / 30 | 21 / 37 / 30 | 7 / 23 / 26 | **12 / 26 / 26** |
+| Buts | 4 / 4 / 4 | 4 / 4 / 4 | 2 / 3 / 4 | 3 / 3 / 4 |
+| Sorties | 38 / 78 / 78 | 46 / 63 / 78 | 27 / 70 / 67 | 29 / 63 / 67 |
+| Touches | 27 / 30 / 38 | 27 / 30 / 38 | 22 / 29 / 32 | 22 / 29 / 32 |
+| Récupérations : précision, rappel | 0,505 / 0,405 | 0,492 / 0,395 | 0,426 / 0,320 | 0,472 / 0,358 |
+
+- Tirs : mieux là où c'était le plus faible, mais un sur deux est encore faux et un sur deux manque. Sur les 1res
+  mi-temps, un juste de plus coûte sept annonces de plus.
+- C1 et C2 (107 passes vraies en tout, donc peu de cas) : passes de C1 0,76 / 0,81 → 0,83 / 0,83, de C2 0,84 /
+  0,80 → 0,79 / 0,80 ; sorties 3 / 7 / 6 → 4 / 5 / 6 et 2 / 5 / 4 → 0 / 2 / 4 ; tirs et buts inchangés, tous justes.
+
+**À valider par l'équipe** : ces matchs publics sont une source en plus des deux jeux retenus. Ils servent à
+l'entraînement seulement, jamais aux mesures.
+
+### Identités et distances sur une mi-temps entière (25/12)
+
+2es mi-temps de 117093 et 132877, 47 et 46 min d'un bloc, jamais apprises, code `407f6d5`.
+
+| | 117093 | 132877 |
+|---|---:|---:|
+| Bonne identité, part du temps | 90,5 % | 79,5 % |
+| Deux joueurs échangés | 4,4 % | 14,7 % |
+| Distance parcourue, écart médian par joueur | 1,1 % | 3,2 % |
+| Distance parcourue, pire joueur | 3,0 % | 10,2 % |
+
+Sur 132877, 63 échanges de plus de 30 s font 63 % du temps échangé : c'est la prochaine piste pour les
+statistiques par joueur.
+
+**Incident.** À 13 h 26, l'expiration du ticket INSA a rendu illisibles des fichiers liés depuis le dossier personnel :
+5 tranches et les 2 mi-temps ont échoué. Ces fichiers sont maintenant copiés sur le disque du serveur.

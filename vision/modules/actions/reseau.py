@@ -16,6 +16,8 @@ import numpy as np
 import torch
 from torch import nn
 
+from vision.modules.actions.actions import sommets
+
 FPS = 25.0  # cadence apprise : une autre vidéo y est ramenée
 FENETRE = 384
 VOISINS = 10
@@ -186,12 +188,31 @@ class ReseauActions(nn.Module):
         return self.genres(scene).permute(0, 2, 1), qui.permute(0, 2, 1)
 
 
+class Reseaux(nn.Module):
+    """Plusieurs réseaux appris séparément : leurs notes sont moyennées, plus stables qu'une seule.
+
+    Tous tiennent dans un même fichier, et restent petits (moins d'un million de poids chacun).
+    """
+
+    def __init__(self, poids):
+        super().__init__()
+        self.reseaux = nn.ModuleList(ReseauActions() for _ in poids)
+        for reseau, valeurs in zip(self.reseaux, poids, strict=True):
+            reseau.load_state_dict(valeurs)
+
+    def forward(self, joueurs, ballon):
+        genres, qui = zip(*(reseau(joueurs, ballon) for reseau in self.reseaux), strict=True)
+        genres = torch.stack([g.sigmoid() for g in genres]).mean(0)
+        qui = torch.stack([q.softmax(-1) for q in qui]).mean(0)
+        # `noter` attend des scores, pas des parts
+        return torch.logit(genres, eps=1e-6), qui.clamp(min=1e-9).log()
+
+
 def charger_reseau(chemin):
-    """Réseau prêt à servir, sur le GPU s'il y en a un."""
+    """Réseau prêt à servir, sur le GPU s'il y en a un. Le fichier en contient un ou plusieurs."""
     appareil = "cuda" if torch.cuda.is_available() else "cpu"
-    reseau = ReseauActions()
-    reseau.load_state_dict(torch.load(chemin, map_location="cpu", weights_only=True))
-    return reseau.to(appareil).eval()
+    poids = torch.load(chemin, map_location="cpu", weights_only=True)
+    return Reseaux(poids if isinstance(poids, list) else [poids]).to(appareil).eval()
 
 
 @torch.no_grad()
@@ -218,12 +239,6 @@ def noter(reseau, joueurs, ballon, distances, lot=32):
             total[ici] += cloche[:long]
             qui[np.ix_(np.arange(n)[ici], rangs)] += parts[:long, : len(rangs)] * cloche[:long]
     return genres / total, qui / total
-
-
-def sommets(notes, seuil, ecart=8):
-    """Images où la note dépasse `seuil` et toutes celles à moins de `ecart` images."""
-    autour = np.lib.stride_tricks.sliding_window_view(np.pad(notes, ecart), 2 * ecart + 1)
-    return np.flatnonzero((notes >= seuil) & (notes == autour.max(axis=1)))
 
 
 def suite_de_joueurs(contacts, parts, equipes, oubli=250):
@@ -275,7 +290,8 @@ def touches_de_balle(genres, qui, distances, equipes, reglages, du_but=None):
     """Possessions lues dans les notes du réseau.
 
     Un contact est un sommet de « lance », « conduite » ou « defense ». Des contacts successifs du
-    même joueur font une seule possession, jusqu'à ce qu'il lance le ballon.
+    même joueur font une seule possession, jusqu'à ce qu'il lance le ballon. Dans la surface, le
+    ballon est souvent caché à la frappe : un sommet de « tir » suffit alors à faire un lancer.
 
     Parameters
     ----------
@@ -311,6 +327,13 @@ def touches_de_balle(genres, qui, distances, equipes, reglages, du_but=None):
         for image in sommets(genres[:, colonnes[genre]], reglages[genre])
     )
     notes_tir = genres[:, colonnes["tir"]]
+    lancers = [image for image, genre in contacts if genre == "lance"]
+    contacts += [
+        (int(image), "lance")
+        for image in sommets(notes_tir, reglages["tir"], ecart=25)
+        if not any(abs(image - lancer) <= 8 for lancer in lancers)
+    ]
+    contacts.sort()
 
     def note_de_tir(image):
         return notes_tir[max(image - 8, 0) : image + 9].max()
@@ -352,7 +375,7 @@ def touches_de_balle(genres, qui, distances, equipes, reglages, du_but=None):
 
 
 def lire_actions(reseau, t, sens, taille, dimensions, fps, reglages):
-    """`touches_de_balle` d'un extrait, quelle que soit sa cadence.
+    """`touches_de_balle` d'un extrait, quelle que soit sa cadence, et note « sortie » par image.
 
     Parameters
     ----------
@@ -376,4 +399,6 @@ def lire_actions(reseau, t, sens, taille, dimensions, fps, reglages):
     vers = {p: (int(lues[p[0]]), int(lues[p[1]]), p[2]) for p in liste}
     # Joueur non vu à cette image : on ne saurait pas d'où part le ballon
     vus = [p for p in liste if np.isfinite(t["positions"][[*vers[p][:2]], p[2], 0]).all()]
-    return [vers[p] for p in vus], *({vers[p] for p in vus if p in groupe} for groupe in groupes)
+    note_sortie = np.interp(np.arange(n), lues, genres[:, list(GENRES).index("sortie")])
+    groupes = [{vers[p] for p in vus if p in groupe} for groupe in groupes]
+    return [vers[p] for p in vus], *groupes, note_sortie

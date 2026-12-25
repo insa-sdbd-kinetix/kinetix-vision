@@ -97,9 +97,9 @@ possession, les touches, les buts et les tirs viennent d'un contrôle à l'aveug
 
 - bonne : possession (96 % à la bonne équipe), distances (2 % d'écart par joueur), vitesses, forme du
   bloc ;
-- correcte : passes (85 % des passes annoncées sont vraies, 82 % des vraies sont trouvées, et 85 à 89 %
-  sont données au bon joueur), touches (22 justes sur 28 annoncées, 32 vraies) ;
-- à vérifier sur la vidéo : buts (2 justes sur 3 annoncés, 4 vrais), tirs (7 justes sur 23 annoncés, 26
-  vrais), sorties et récupérations (moins d'une sur deux) ;
+- correcte : passes (87 % des passes annoncées sont vraies, 86 % des vraies sont trouvées, et 84 à 89 %
+  sont données au bon joueur), touches (22 justes sur 29 annoncées, 32 vraies) ;
+- à vérifier sur la vidéo : buts (3 justes sur 3 annoncés, 4 vrais : trop peu de cas pour conclure), tirs
+  (12 justes sur 26 annoncés, 26 vrais), sorties et récupérations (moins d'une sur deux) ;
 - numéros de maillot : pas de faux sur les extraits mesurés, mais un numéro lu pour un joueur sur trois
   en 4 minutes.

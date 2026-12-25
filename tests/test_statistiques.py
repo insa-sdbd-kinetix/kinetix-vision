@@ -161,7 +161,7 @@ def test_analyse_complete():
 
 def test_analyse_avec_le_reseau_d_actions(monkeypatch):
     """Le réseau voit une passe, puis de nouveau le même joueur : le receveur n'a pas été vu."""
-    lues = [(100, 150, 1), (250, 260, 1)], {(100, 150, 1)}, set(), set()
+    lues = [(100, 150, 1), (250, 260, 1)], {(100, 150, 1)}, set(), set(), None
     monkeypatch.setattr("analyser.reseau_actions", lambda cfg: "réseau")
     monkeypatch.setattr("analyser.lire_actions", lambda *_: lues)
     analyse = analyser(*match_simple())

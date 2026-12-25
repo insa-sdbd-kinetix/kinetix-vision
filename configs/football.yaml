@@ -322,12 +322,15 @@ actions:
   tir_deduit_m: 30.0        # si elle est à moins de cette distance du but (0 s = ne rien déduire)
   tir_garde_s: 6.0          # pareil si la défense garde ensuite le ballon dans sa surface : arrêt
   reseau:                   # qui touche le ballon, entrainement/actions_match.py (25/12)
-    modele: donnees/modeles/actions/actions.pt   # sans ce fichier : règles seules
-    lance: 0.3              # notes à partir desquelles un contact compte
+    modele: donnees/modeles/actions/actions_v2.pt   # sans ce fichier : règles seules
+    lance: 0.27             # notes à partir desquelles un contact compte
     conduite: 0.3
     defense: 0.35
-    tir: 0.4
-    tir_min: 0.01           # en dessous, une frappe vers le but est un centre, pas un tir
+    tir: 0.2                # suffit aussi à voir la frappe, même si `lance` reste bas
+    tir_min: 0.02           # en dessous, une frappe vers le but est un centre, pas un tir
+    sortie: 0.15            # sortie que les règles n'ont pas vue
+    sortie_min: 0.1         # sortie des règles que le réseau ne confirme pas : retirée
+    sortie_ecart_s: 2.0     # écart accepté entre les deux ; plateau de 1,5 à 3 s
     portee: 2.0             # en tailles de joueur
     tir_max_m: 40.0         # du but attaqué : 157 des 158 tirs annotés partent à moins de 36 m
   engagement:               # un but est toujours suivi d'un engagement

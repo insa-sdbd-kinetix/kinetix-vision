@@ -300,6 +300,51 @@ def dater_sorties(sorties, liste, retard):
     return datees
 
 
+def sommets(notes, seuil, ecart=8):
+    """Images où la note dépasse `seuil` et toutes celles à moins de `ecart` images."""
+    autour = np.lib.stride_tricks.sliding_window_view(np.pad(notes, ecart), 2 * ecart + 1)
+    return np.flatnonzero((notes >= seuil) & (notes == autour.max(axis=1)))
+
+
+def revoir_sorties(sorties, note, liste, fps, reglages):
+    """Sorties des règles, corrigées par la note « sortie » du réseau.
+
+    Les règles voient mal l'instant de la sortie : le ballon est souvent perdu à ce moment. Chaque
+    sortie est ramenée au plus fort de la note, retirée si la note reste basse, et les sommets de
+    la note sans sortie proche en ajoutent une, sauf si un joueur a le ballon.
+
+    Parameters
+    ----------
+    sorties : list of int
+        Images des sorties trouvées par les règles.
+    note : np.ndarray
+        Note (n,), voir `reseau.lire_actions`.
+    liste : list of tuple
+        Possessions (début, fin, joueur).
+    reglages : dict
+        `sortie`, note d'une sortie que les règles n'ont pas vue ; `sortie_min`, note sous laquelle
+        une sortie des règles est fausse ; `sortie_ecart_s`, écart accepté entre les deux.
+
+    Returns
+    -------
+    list of int
+    """
+    ecart = round(reglages["sortie_ecart_s"] * fps)
+    gardees = []
+    for image in sorties:
+        debut = max(image - ecart, 0)
+        autour = note[debut : image + ecart + 1]
+        if autour.max(initial=0) >= reglages["sortie_min"]:
+            gardees.append(debut + int(autour.argmax()))
+    ajoutees = [
+        int(image)
+        for image in sommets(note, reglages["sortie"], round(0.32 * fps))
+        if not any(abs(image - autre) < 3 * fps for autre in gardees)
+        and not any(debut <= image <= fin for debut, fin, _ in liste)
+    ]
+    return sorted(gardees + ajoutees)
+
+
 def une_par_arret(sorties, liste, buts=()):
     """Une seule sortie par arrêt de jeu, aucune après un but.
 
@@ -748,6 +793,7 @@ def actions(
     tirs=(),
     refuses=(),
     arretes=(),
+    note_sortie=None,
 ):
     """Passes, tirs, buts, conduites, récupérations et sorties, dans l'ordre du temps.
 
@@ -779,6 +825,8 @@ def actions(
         sinon, la moitié des centres seraient des tirs.
     arretes : list of tuple, optional
         Voir `arrets.coups_arretes`.
+    note_sortie : np.ndarray, optional
+        Voir `revoir_sorties`.
 
     Returns
     -------
@@ -810,6 +858,14 @@ def actions(
             if genre != "six_metres":  # la touche et le corner se jouent là où le ballon est sorti
                 lieux[sortie] = positions[debut, joueur]
     dehors = dater_sorties(dehors, liste, round(reglages["remises"]["sortie_max_s"] * fps))
+    if note_sortie is not None:
+        revues = revoir_sorties(dehors, note_sortie, liste, fps, reglages["reseau"])
+        # Le lieu suit la sortie qu'il décrit
+        for image in list(lieux):
+            proche = min(revues, key=lambda t: abs(t - image), default=None)
+            if proche is not None and abs(proche - image) <= 3 * fps:
+                lieux[proche] = lieux[image]
+        dehors = revues
     dehors = une_par_arret(dehors, liste)
     resultat, douteux = [], []
 

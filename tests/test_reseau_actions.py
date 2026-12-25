@@ -2,14 +2,16 @@
 
 import numpy as np
 import pytest
+import torch
 
-from entrainement.actions_match import augmenter, auteurs, cibles, entrainer
+from entrainement.actions_match import assembler, augmenter, auteurs, cibles, entrainer
 from vision.modules.actions.actions import actions, sens_attaque, taille_pres_du_ballon
 from vision.modules.actions.reseau import (
     FENETRE,
     GENRES,
     VOISINS,
     ReseauActions,
+    charger_reseau,
     fenetre,
     lire_actions,
     noter,
@@ -115,6 +117,27 @@ def test_possessions_lues_dans_les_notes():
     assert refuses == {(50, 80, 0)}
 
 
+def test_la_note_de_tir_suffit_a_une_frappe():
+    """Ballon caché dans la surface : le tir est vu, pas le lancer."""
+    genres, qui = np.zeros((200, len(GENRES))), np.ones((200, 1))
+    genres[50, RANG["tir"]] = 0.9
+    genres[150, RANG["lance"]] = 0.9
+    lues = touches_de_balle(genres, qui, np.full((200, 1), 0.1), np.array([0]), REGLAGES)
+    assert lues[0] == [(50, 50, 0), (150, 150, 0)] and lues[2] == {(50, 50, 0)}
+
+
+def test_plusieurs_reseaux_dans_un_fichier(tmp_path):
+    t = jeu(400)
+    joueurs, ballon, distances = preparer(t, *entrees(t)[:2], TERRAIN)
+    poids = [ReseauActions().state_dict() for _ in range(2)]
+    notes = []
+    for k, contenu in enumerate((poids[0], poids[1:], poids)):
+        torch.save(contenu, tmp_path / f"{k}.pt")
+        notes.append(noter(charger_reseau(tmp_path / f"{k}.pt"), joueurs, ballon, distances))
+    for seul, autre, ensemble in zip(*notes, strict=True):
+        assert np.allclose((seul + autre) / 2, ensemble, atol=1e-3)
+
+
 def test_un_defenseur_ne_tire_pas_devant_son_but():
     """Le défenseur 1 est mieux noté que l'attaquant 0, mais il est à 95 m du but adverse."""
     n = 100
@@ -137,11 +160,13 @@ def test_cadence_ramenee_a_25_images_par_seconde(monkeypatch):
         vues.append(n)
         genres, qui = np.zeros((n, len(GENRES))), np.zeros(distances.shape)
         genres[100, RANG["lance"]], qui[:, 0] = 0.9, 1
+        genres[300, RANG["sortie"]] = 0.9
         return genres, qui
 
     monkeypatch.setattr("vision.modules.actions.reseau.noter", fausses_notes)
-    liste, lances, *_ = lire_actions(None, t, sens, taille, TERRAIN, 50.0, REGLAGES)
+    liste, lances, *_, sortie = lire_actions(None, t, sens, taille, TERRAIN, 50.0, REGLAGES)
     assert vues == [500] and liste == [(200, 200, 0)] and lances == set(liste)
+    assert len(sortie) == 1000 and sortie.argmax() == 600
 
 
 def test_passes_du_reseau_meme_courtes_ou_manquees():
@@ -185,6 +210,12 @@ def test_entrainement_sans_les_videos_de_mesure(tmp_path):
     np.savez(tmp_path / "118575_1_a.npz", **match)
     entrainer(tmp_path, tmp_path / "actions.pt", pas=2)
     assert (tmp_path / "actions.pt").exists()
+    (tmp_path / "publics").mkdir()
+    np.savez(tmp_path / "publics" / "J03WMX_1_0.npz", **match)
+    suite = {"pas": 2, "publics": tmp_path / "publics", "pas_publics": 2}
+    entrainer(tmp_path, tmp_path / "publics.pt", **suite)
+    assembler(tmp_path / "tous.pt", [tmp_path / "actions.pt", tmp_path / "publics.pt"])
+    assert len(charger_reseau(tmp_path / "tous.pt").reseaux) == 2
     np.savez(tmp_path / "117093_1_a.npz", **match)
     with pytest.raises(SystemExit):
         entrainer(tmp_path, tmp_path / "actions.pt", pas=2)

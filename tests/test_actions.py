@@ -17,6 +17,7 @@ from vision.modules.actions.actions import (
     equipe_en_possession,
     possessions,
     remise_en_jeu,
+    revoir_sorties,
     sans_impossibles,
     sens_attaque,
     sorties,
@@ -245,6 +246,15 @@ def test_touche_vue_au_ballon_au_dessus_de_la_tete(reglages):
     assert "touche" not in remises
     remises = [a["remise"] for a in actions(liste, *reste, [geste]) if a["type"] == "passe"]
     assert remises[-1] == "touche"
+
+
+def test_sorties_revues_par_le_reseau():
+    note = np.zeros(1000)
+    note[[130, 500, 700]] = 0.5, 0.4, 0.4
+    note[320] = 0.05
+    reglages = {"sortie": 0.15, "sortie_min": 0.1, "sortie_ecart_s": 2.0}
+    # 100 est ramenée à 130, 300 n'est pas confirmée, 500 est ajoutée, un joueur a le ballon à 700
+    assert revoir_sorties([100, 300], note, [(690, 710, 0)], 25.0, reglages) == [130, 500]
 
 
 def test_sortie_datee_du_dernier_joueur():

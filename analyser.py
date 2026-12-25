@@ -137,9 +137,9 @@ def trouver_actions(t, fps, dimensions, reglages, reseau=None):
     touches = touches_possibles(touches, liste, fps, reglages["remises"]["delai_touche_s"])
     sens = sens_attaque(t["positions"], t["equipes"], dimensions[0])
     liste = avec_touches(liste, touches)
-    contacts, lances, tirs, refuses = liste, None, (), ()
+    contacts, lances, tirs, refuses, note_sortie = liste, None, (), (), None
     if reseau is not None:
-        contacts, lances, tirs, refuses = lire_actions(
+        contacts, lances, tirs, refuses, note_sortie = lire_actions(
             reseau, t, sens, taille, dimensions, fps, reglages["reseau"]
         )
         contacts = avec_touches(contacts, touches)
@@ -172,6 +172,7 @@ def trouver_actions(t, fps, dimensions, reglages, reseau=None):
         tirs,
         refuses,
         arretes,
+        note_sortie,
     )
     return {"vu": vu, "possessions": liste, "sens": sens, "actions": trouvees}
 
