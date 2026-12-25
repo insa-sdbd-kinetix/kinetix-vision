@@ -19,7 +19,14 @@ sys.path[:0] = [str(RACINE), str(RACINE / "eval")]
 
 from diagnostic_suivi import apparier, changements, idf1  # noqa: E402
 
-from vision.modules.suivi.identites import attribuer, comparer, preparer, regrouper  # noqa: E402
+from vision.modules.suivi.identites import (  # noqa: E402
+    attribuer,
+    comparer,
+    peser,
+    preparer,
+    rattacher,
+    regrouper,
+)
 
 REGLAGES = yaml.safe_load((RACINE / "configs/football.yaml").read_text("utf-8"))["identites"]
 
@@ -74,7 +81,9 @@ def apprendre(donnees):
 
 
 def mesurer(match, reglages):
-    groupes = regrouper(match["resume"], match["fps"], reglages)
+    m, fps = match["resume"], match["fps"]
+    matrices = peser(m, fps, reglages)
+    groupes = rattacher(regrouper(matrices, reglages), matrices, m["longueur"], fps, reglages)
     ids = attribuer(
         match["images"], match["pistes"], match["morceaux"], groupes, match["resume"]["debut"]
     )

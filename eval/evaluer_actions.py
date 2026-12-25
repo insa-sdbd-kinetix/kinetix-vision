@@ -344,7 +344,7 @@ def evaluer(resultat, verite, cfg, tolerance_s=1.0):
         bons = []
         for i, j in paires:
             numero = numero_de.get(lancers[j].get("player_id"))
-            if numero is None or numero not in numeros:
+            if numero is None or numero not in numeros or passes[i]["joueur"] is None:
                 continue
             autour = slice(max(0, passes[i]["image"] - 12), passes[i]["image"] + 13)
             vus = liens[autour, passes[i]["joueur"]]

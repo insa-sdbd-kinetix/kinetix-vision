@@ -287,7 +287,8 @@ def touches_de_balle(genres, qui, distances, equipes, reglages, du_but=None):
         Équipe (m,) de chaque joueur.
     reglages : dict
         `lance`, `conduite`, `defense`, `tir` (seuils) et `portee` (un contact qui n'est pas un
-        lancer est refusé si le ballon est plus loin du joueur, en tailles de joueur), `tir_max_m`.
+        lancer est refusé si le ballon est plus loin du joueur, en tailles de joueur), `tir_max_m`
+        et `tir_min`, note de tir sous laquelle aucune autre règle ne peut annoncer un tir.
     du_but : np.ndarray, optional
         Distance (n, m) de chaque joueur au but qu'il attaque, en mètres. Un tir part à moins de
         `tir_max_m` : sans cela, le défenseur le plus proche du ballon « tire » devant son but.
@@ -300,6 +301,8 @@ def touches_de_balle(genres, qui, distances, equipes, reglages, du_but=None):
         Les possessions de `liste` finies par un ballon lancé.
     tirs : set of tuple
         Celles dont le lancer est un tir.
+    refuses : set of tuple
+        Les possessions de `liste` qui ne finissent sûrement pas par un tir.
     """
     colonnes = {genre: k for k, genre in enumerate(GENRES)}
     contacts = sorted(
@@ -309,8 +312,8 @@ def touches_de_balle(genres, qui, distances, equipes, reglages, du_but=None):
     )
     notes_tir = genres[:, colonnes["tir"]]
 
-    def est_un_tir(image):
-        return notes_tir[max(image - 8, 0) : image + 9].max() >= reglages["tir"]
+    def note_de_tir(image):
+        return notes_tir[max(image - 8, 0) : image + 9].max()
 
     if du_but is None:
         du_but = np.zeros(distances.shape)
@@ -320,7 +323,7 @@ def touches_de_balle(genres, qui, distances, equipes, reglages, du_but=None):
         parts[k] = qui[autour].mean(axis=0)
         if genre != "lance":
             parts[k, distances[autour].min(axis=0) > reglages["portee"]] = 0
-        elif est_un_tir(image):
+        elif note_de_tir(image) >= reglages["tir"]:
             tireurs = np.where(du_but[image] < reglages["tir_max_m"], parts[k], 0)
             if tireurs.max() > 0.05:
                 parts[k] = tireurs
@@ -338,8 +341,14 @@ def touches_de_balle(genres, qui, distances, equipes, reglages, du_but=None):
             continue  # même contact, vu par deux genres
         liste.append([image, image, joueur, genre])
     lances = {tuple(possession[:3]) for possession in liste if possession[3] == "lance"}
-    tirs = {p for p in lances if est_un_tir(p[1]) and du_but[p[1], p[2]] < reglages["tir_max_m"]}
-    return [tuple(possession[:3]) for possession in liste], lances, tirs
+    liste = [tuple(possession[:3]) for possession in liste]
+    tirs = {
+        p
+        for p in lances
+        if note_de_tir(p[1]) >= reglages["tir"] and du_but[p[1], p[2]] < reglages["tir_max_m"]
+    }
+    refuses = {p for p in liste if note_de_tir(p[1]) < reglages["tir_min"]}
+    return liste, lances, tirs, refuses
 
 
 def lire_actions(reseau, t, sens, taille, dimensions, fps, reglages):
@@ -363,8 +372,8 @@ def lire_actions(reseau, t, sens, taille, dimensions, fps, reglages):
     buts = np.array([dimensions[0] if sens[int(e)] > 0 else 0.0 for e in t["equipes"]])
     places = extrait["positions"]
     du_but = np.hypot(places[..., 0] - buts, places[..., 1] - dimensions[1] / 2)
-    liste, lances, tirs = touches_de_balle(genres, qui, distances, t["equipes"], reglages, du_but)
+    liste, *groupes = touches_de_balle(genres, qui, distances, t["equipes"], reglages, du_but)
     vers = {p: (int(lues[p[0]]), int(lues[p[1]]), p[2]) for p in liste}
     # Joueur non vu à cette image : on ne saurait pas d'où part le ballon
     vus = [p for p in liste if np.isfinite(t["positions"][[*vers[p][:2]], p[2], 0]).all()]
-    return [vers[p] for p in vus], {vers[p] for p in vus if p in lances}, {vers[p] for p in tirs}
+    return [vers[p] for p in vus], *({vers[p] for p in vus if p in groupe} for groupe in groupes)

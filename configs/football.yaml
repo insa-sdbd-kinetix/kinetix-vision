@@ -82,7 +82,8 @@ identites:            # qui est qui sur tout l'extrait (vision/modules/suivi/ide
   coefficients: [7.106, -0.26, -0.692, -0.544, 2.778, -0.861, -1.392, -0.503, 10.867, -3.972]
   constante: -1.448
   preuve_min: -3.0          # on réunit au-dessus : il y a 22 joueurs, pas 60
-  memoire_s: 20             # entre deux morceaux plus éloignés, la preuve compte moins
+  memoire_s: 60             # entre deux morceaux plus éloignés, la preuve compte moins
+  poids_presence: 2.0       # morceau resté seul : rendu au joueur absent, vu longtemps de préférence
   # Personne écartée des joueurs : distance au maillot (1 = joueur médian) + proba non-joueur.
   # Sur 4 matchs : vrais joueurs 1,28 au plus, intrus 1,45 au moins.
   etrangete_max: 1.35
@@ -325,6 +326,7 @@ actions:
     conduite: 0.3
     defense: 0.35
     tir: 0.4
+    tir_min: 0.03           # en dessous, une frappe vers le but est un centre, pas un tir
     portee: 2.0             # en tailles de joueur
     tir_max_m: 40.0         # du but attaqué : 157 des 158 tirs annotés partent à moins de 36 m
   engagement:               # un but est toujours suivi d'un engagement

@@ -1,7 +1,14 @@
 import numpy as np
 import yaml
 
-from vision.modules.suivi.identites import AUTRE, combler_trous, identifier, regrouper
+from vision.modules.suivi.identites import (
+    AUTRE,
+    combler_trous,
+    identifier,
+    peser,
+    rattacher,
+    regrouper,
+)
 
 with open("configs/football.yaml", encoding="utf-8") as f:
     REGLAGES = yaml.safe_load(f)["identites"]
@@ -213,6 +220,20 @@ def test_regrouper_beaucoup_de_morceaux():
         "piste": np.arange(400),
         "equipe": joueurs % 2,
     }
-    groupes = regrouper(resume, 25.0, REGLAGES)
+    groupes = regrouper(peser(resume, 25.0, REGLAGES), REGLAGES)
     assert len(np.unique(groupes)) == 4
     assert len(np.unique(np.column_stack([groupes, joueurs]), axis=0)) == 4
+
+
+def test_morceau_seul_rendu_au_joueur_absent():
+    """Joueurs 0 et 1 vus longtemps, puis un morceau seul pendant que seul le 1 est visible."""
+    n = 4  # morceaux : 0 et 1 au début, 2 = joueur 1 ensuite, 3 = inconnu, en même temps que 2
+    longueurs = np.array([1000, 1000, 500, 50])
+    interdit = np.zeros((n, n), dtype=bool)
+    interdit[[0, 1, 2, 3], [1, 0, 3, 2]] = True
+    matrices = np.zeros((n, n)), np.zeros((n, n)), interdit
+    groupes = np.array([0, 1, 1, 3])
+    assert rattacher(groupes, matrices, longueurs, 25.0, REGLAGES).tolist() == [0, 1, 1, 0]
+    # Le joueur 0 est en fait un arbitre : le morceau ne lui est pas rendu
+    ecartes = rattacher(groupes, matrices, longueurs, 25.0, REGLAGES, ecartes=[0])
+    assert ecartes.tolist() == [0, 1, 1, 3]

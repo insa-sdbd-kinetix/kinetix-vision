@@ -28,6 +28,7 @@ REGLAGES = {
     "tir": 0.4,
     "portee": 2.0,
     "tir_max_m": 40.0,
+    "tir_min": 0.05,
 }
 
 
@@ -109,8 +110,9 @@ def test_possessions_lues_dans_les_notes():
     distances[148:153] = 5.0
     genres[200, RANG["lance"]] = genres[203, RANG["tir"]] = 0.9
     qui[198:203, 2] = 1
-    lues = touches_de_balle(genres, qui, distances, np.array([0, 1, 0]), REGLAGES)
-    assert lues == ([(50, 80, 0), (120, 200, 2)], {(50, 80, 0), (120, 200, 2)}, {(120, 200, 2)})
+    *lues, refuses = touches_de_balle(genres, qui, distances, np.array([0, 1, 0]), REGLAGES)
+    assert lues == [[(50, 80, 0), (120, 200, 2)], {(50, 80, 0), (120, 200, 2)}, {(120, 200, 2)}]
+    assert refuses == {(50, 80, 0)}
 
 
 def test_un_defenseur_ne_tire_pas_devant_son_but():
@@ -122,7 +124,7 @@ def test_un_defenseur_ne_tire_pas_devant_son_but():
     lire = (genres, qui, distances, np.array([0, 1]), REGLAGES)
     assert touches_de_balle(*lire, du_but)[2] == {(50, 50, 0)}
     qui[:, 0] = 0  # personne d'autre près du ballon : un dégagement, pas un tir
-    assert touches_de_balle(*lire, du_but)[1:] == ({(50, 50, 1)}, set())
+    assert touches_de_balle(*lire, du_but)[1:3] == ({(50, 50, 1)}, set())
 
 
 def test_cadence_ramenee_a_25_images_par_seconde(monkeypatch):
@@ -138,7 +140,7 @@ def test_cadence_ramenee_a_25_images_par_seconde(monkeypatch):
         return genres, qui
 
     monkeypatch.setattr("vision.modules.actions.reseau.noter", fausses_notes)
-    liste, lances, _ = lire_actions(None, t, sens, taille, TERRAIN, 50.0, REGLAGES)
+    liste, lances, *_ = lire_actions(None, t, sens, taille, TERRAIN, 50.0, REGLAGES)
     assert vues == [500] and liste == [(200, 200, 0)] and lances == set(liste)
 
 

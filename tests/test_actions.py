@@ -59,15 +59,17 @@ def scene(etapes):
     return ballon_m, ballon_m * PX_PAR_M, positions, boites
 
 
-def analyser_scene(etapes, reglages):
-    """Possessions et actions d'une scène, ballon toujours bien vu."""
+def analyser_scene(etapes, reglages, sans_tir=False):
+    """Possessions et actions d'une scène, ballon toujours bien vu. `sans_tir` : avis du réseau."""
     ballon_m, ballon_px, positions, boites = scene(etapes)
     vu = np.ones(len(ballon_m), dtype=bool)
     cassure = cassures(ballon_px, taille_pres_du_ballon(boites, ballon_px))
     distances = distances_ballon(boites, ballon_px)
     liste = possessions(distances, cassure, vu, EQUIPES, positions, FPS, reglages)
     sens = sens_attaque(positions, EQUIPES, TERRAIN[0])
-    return liste, actions(liste, EQUIPES, positions, ballon_m, vu, sens, TERRAIN, FPS, reglages)
+    refuses = set(liste) if sans_tir else ()
+    suite = (vu, sens, TERRAIN, FPS, reglages)
+    return liste, actions(liste, EQUIPES, positions, ballon_m, *suite, refuses=refuses)
 
 
 def test_distance_en_tailles_de_joueur():
@@ -124,17 +126,18 @@ def test_ballon_qui_passe_a_cote(reglages):
 
 
 def test_tir_vers_le_but(reglages):
-    """Frappe rapide dans l'axe du but adverse ; la même vers l'aile n'est pas un tir."""
+    """Frappe rapide dans l'axe du but adverse ; vers l'aile ou refusée par le réseau, non."""
     # Joueur 2 (équipe 1, attaque vers x = 0) déplacé au point de penalty
     joueurs = JOUEURS.copy()
     JOUEURS[2] = 16.0, 34.0
     try:
         _, tir = analyser_scene([(16, 34), (16, 34, 25), (-2, 35, 20)], reglages)
+        _, centre = analyser_scene([(16, 34), (16, 34, 25), (-2, 35, 20)], reglages, sans_tir=True)
         _, aile = analyser_scene([(16, 34), (16, 34, 25), (4, 5, 25)], reglages)
     finally:
         JOUEURS[:] = joueurs
     assert [a["type"] for a in tir if a["type"] in ("tir", "passe")] == ["tir"]
-    assert not [a for a in aile if a["type"] == "tir"]
+    assert not [a for a in aile + centre if a["type"] == "tir"]
 
 
 def test_sortie_comptee_une_fois():
@@ -291,6 +294,21 @@ def test_but_deduit_de_l_engagement(reglages):
     filets[20] = np.nan
     assert buts([], equipes, positions, filets, *suite)[0]["image"] == 130
     assert buts([tir], equipes, positions, filets, *suite)[0]["joueur"] == 3
+    # Un but est aussi un tir, même si personne n'a vu la frappe
+    trouvees = actions([], equipes, positions, absent, np.zeros(1200, bool), *suite)
+    assert [(a["type"], a["image"]) for a in trouvees] == [("tir", 225), ("but", 225)]
+    # Frappe refusée par le réseau : le but prouve que c'était un tir
+    liste = [(90, 100, 3), (110, 115, 4)]
+    avis = {"lances": {liste[0]}, "tirs": {liste[0]}, "refuses": {liste[0]}}
+    trouvees = actions(liste, equipes, positions, absent, np.zeros(1200, bool), *suite, **avis)
+    assert [(a["type"], a["image"], a["joueur"]) for a in trouvees] == [
+        ("tir", 100, 3),
+        ("but", 100, 3),
+    ]
+    sans_but = actions(
+        liste, equipes, positions[:500], absent[:500], np.zeros(500, bool), *suite, **avis
+    )
+    assert "tir" not in [a["type"] for a in sans_but]
     # Engagement au début de l'extrait : coup d'envoi, pas un but
     assert buts([], equipes, positions[940:], absent[940:], *suite) == []
 
@@ -307,6 +325,8 @@ def test_tir_deduit_du_six_metres(reglages):
     assert [(a["type"], a["image"], a["joueur"], a["deduit"]) for a in trouvees] == [
         ("tir", 100, 1, True)
     ]
+    refuses = {(80, 100, 1)}  # le réseau y voit un centre
+    assert tirs_deduits(liste, genres, [passe], *autour, refuses) == [passe]
     # Tir déjà vu, ou dernière action loin du but : rien à ajouter
     tir = {"type": "tir", "image": 100, "equipe": 0}
     assert tirs_deduits(liste, genres, [tir], *autour) == [tir]

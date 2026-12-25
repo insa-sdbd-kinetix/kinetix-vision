@@ -10,6 +10,7 @@ l'apparence (`apparence.py`) :
    (ressemblance, déplacement, place dans l'équipe), puis réunion des morceaux les plus sûrs.
    Deux morceaux présents en même temps ne sont jamais réunis.
 4. `intrus` : personnes comptées comme joueurs à tort (arbitre, remplaçant, second gardien).
+5. `rattacher` : les morceaux restés seuls sont rendus au joueur absent à ce moment.
 
 Les coefficients de la probabilité sont appris par `entrainement/identites.py`.
 Idée de départ : GTA-Link (Sun et al., 2024, https://github.com/sjc042/gta-link).
@@ -368,17 +369,16 @@ def comparer(m, fps, lignes=slice(None)):
     return indices, possible
 
 
-def regrouper(m, fps, reglages, lus=None):
-    """Réunit les morceaux d'un même joueur, du plus sûr au moins sûr.
-
-    `lus` : numéros lus sur chaque morceau, voir `numeros.cumuler`. Contrairement à la position,
-    un numéro reste vrai tout le match : il s'additionne dans le groupe et ne perd pas de poids
-    avec le temps. None = pas de lecteur.
+def peser(m, fps, reglages):
+    """Preuves entre tous les morceaux, pour `regrouper` et `rattacher`.
 
     Returns
     -------
-    np.ndarray
-        Numéro de groupe (n,) de chaque morceau.
+    somme, poids : np.ndarray
+        Tableaux (n, n) : `somme / poids` est la preuve que deux morceaux sont le même joueur. Les
+        morceaux longs et proches dans le temps pèsent plus ; poids 0 : on n'en sait rien.
+    interdit : np.ndarray
+        Booléens (n, n) : présents en même temps, ou pas dans la même équipe.
     """
     n = len(m["debut"])
     preuve, possible = np.zeros((n, n)), np.zeros((n, n), dtype=bool)
@@ -391,12 +391,28 @@ def regrouper(m, fps, reglages, lus=None):
     debut, fin, longueur = m["debut"], m["fin"], m["longueur"]
     commun = np.minimum(fin[:, None], fin[None]) - np.maximum(debut[:, None], debut[None]) + 1
     interdit = (commun > fps) | (m["equipe"][:, None] != m["equipe"][None])
-    np.fill_diagonal(interdit, True)
-    # Entre deux groupes : moyenne des preuves, les morceaux longs et proches comptant plus
     trou = np.maximum(debut[None] - fin[:, None], debut[:, None] - fin[None])
     poids = np.sqrt(np.minimum(longueur[:, None], longueur[None])) * possible
     poids = poids * np.exp(-np.clip(trou, 0, None) / fps / reglages["memoire_s"])
-    somme = poids * preuve
+    return poids * preuve, poids, interdit
+
+
+def regrouper(matrices, reglages, lus=None):
+    """Réunit les morceaux d'un même joueur, du plus sûr au moins sûr.
+
+    Entre deux groupes, la preuve est la moyenne de celles de leurs morceaux (`matrices`, voir
+    `peser`). `lus` : numéros lus sur chaque morceau, voir `numeros.cumuler`. Contrairement à la
+    position, un numéro reste vrai tout le match : il s'additionne dans le groupe et ne perd pas
+    de poids avec le temps. None = pas de lecteur.
+
+    Returns
+    -------
+    np.ndarray
+        Numéro de groupe (n,) de chaque morceau.
+    """
+    somme, poids, interdit = (tableau.copy() for tableau in matrices)
+    np.fill_diagonal(interdit, True)
+    n = len(somme)
     groupe = np.arange(n)
     maillots = np.zeros_like(somme)
     if lus is not None:
@@ -442,6 +458,86 @@ def regrouper(m, fps, reglages, lus=None):
         partenaire[gagne] = a
         partenaire[change] = score[change].argmax(axis=1)
     return groupe
+
+
+def rattacher(groupes, matrices, longueurs, fps, reglages, lus=None, ecartes=(), tours=10):
+    """Rend chaque morceau au joueur le plus probable parmi ceux qu'on ne voit pas ailleurs.
+
+    `regrouper` laisse des morceaux seuls, qui deviennent des joueurs en trop. Or une équipe a
+    onze joueurs : un morceau isolé est presque toujours celui des onze qui manque à ce moment.
+    Chaque morceau, du plus court au plus long, va donc au groupe où sa preuve moyenne est la
+    meilleure, avec un avantage aux joueurs vus longtemps (`poids_presence`).
+
+    Parameters
+    ----------
+    groupes : np.ndarray
+        Résultat (n,) de `regrouper`.
+    matrices : tuple of np.ndarray
+        Résultat de `peser`.
+    longueurs : np.ndarray
+        Nombre d'images (n,) de chaque morceau.
+    fps : float
+        Images par seconde.
+    reglages : dict
+        Section `identites` de la config.
+    lus : np.ndarray or None, optional
+        Numéros lus sur chaque morceau.
+    ecartes : iterable of int, optional
+        Groupes qui ne sont pas des joueurs : ils ne donnent et ne reçoivent rien.
+    tours : int, optional
+        Passages au plus sur tous les morceaux.
+
+    Returns
+    -------
+    np.ndarray
+        Numéro de groupe (n,) de chaque morceau.
+    """
+    somme, poids, interdit = matrices
+    a_part = np.isin(groupes, list(ecartes))
+    interdit = (interdit | a_part[:, None] | a_part[None]).astype(float)
+    np.fill_diagonal(interdit, 0)
+    noms, g = np.unique(groupes, return_inverse=True)
+    appartient = np.eye(len(noms))[g]
+    # Totaux de chaque morceau vers chaque groupe, tenus à jour à chaque déplacement
+    totaux = [(tableau, tableau @ appartient) for tableau in (somme, poids, interdit)]
+    preuve, poids_groupe, genes = (total for _, total in totaux)
+    durees = longueurs / fps
+    presence = durees @ appartient
+    maillots = None if lus is None else appartient.T @ lus
+    for _ in range(tours):
+        deplaces = 0
+        for i in np.argsort(longueurs, kind="stable"):
+            ici = g[i]
+            reste = presence.copy()
+            reste[ici] -= durees[i]
+            score = np.full(len(noms), float(reglages["preuve_min"]))
+            connu = poids_groupe[i] > 1e-9
+            score[connu] = preuve[i, connu] / poids_groupe[i, connu]
+            score += reglages["poids_presence"] * np.log1p(np.maximum(reste, 0))
+            if lus is not None:
+                autres = maillots.copy()
+                autres[ici] -= lus[i]
+                p = probabilites(lus[i : i + 1])
+                score += reglages["poids_numero"] * meme_numero(p, probabilites(autres))[0]
+            libre = (genes[i] == 0) & (reste > 1e-6)
+            libre[ici] = reste[ici] > 1e-6
+            score[~libre] = -np.inf
+            la = int(score.argmax())
+            if la == ici or score[la] <= max(score[ici], reglages["preuve_min"]):
+                continue
+            for tableau, total in totaux:
+                total[:, ici] -= tableau[:, i]
+                total[:, la] += tableau[:, i]
+            presence[ici] -= durees[i]
+            presence[la] += durees[i]
+            if lus is not None:
+                maillots[ici] -= lus[i]
+                maillots[la] += lus[i]
+            g[i] = la
+            deplaces += 1
+        if not deplaces:
+            break
+    return noms[g]
 
 
 def suites(images, ids, etats):
@@ -786,7 +882,8 @@ def identifier(
         if lectures is not None:
             n_morceaux = len(resume["debut"])
             lus = cumuler(lectures, rangs[j], morceaux, n_morceaux, reglages["redite_numero"])
-        groupes = regrouper(resume, fps, reglages, lus)
+        matrices = peser(resume, fps, reglages)
+        groupes = regrouper(matrices, reglages, lus)
         bruts[j] = attribuer(images[j], pistes[j], morceaux, groupes, resume["debut"])
         arbitre_present = np.zeros(images.max() + 1, dtype=bool)
         arbitre_present[images[(etats == AUTRE) & dans_le_jeu(positions, dimensions)]] = True
@@ -805,6 +902,8 @@ def identifier(
             dimensions,
             reglages.get("joueurs_max", 11),
         )
+        groupes = rattacher(groupes, matrices, resume["longueur"], fps, reglages, lus, ecartes)
+        bruts[j] = attribuer(images[j], pistes[j], morceaux, groupes, resume["debut"])
         ecartees = j[np.isin(bruts[j], ecartes)]
         etats[ecartees] = AUTRE
         bruts[ecartees] = pistes[ecartees] + len(ids)

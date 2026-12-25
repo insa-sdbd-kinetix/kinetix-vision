@@ -640,7 +640,7 @@ def buts(trouvees, equipes, positions, ballon_m, sens, dimensions, fps, reglages
         avant, apres = (fin - 60 * fps, fin) if arrivee is None else (arrivee - 10 * fps, arrivee)
         tirs = [
             a
-            for a in trouvees
+            for a in sorted(trouvees, key=lambda a: a["image"])
             if a["type"] == "tir" and a["equipe"] == marque and avant < a["image"] <= apres
         ]
         if tirs:
@@ -655,7 +655,9 @@ def buts(trouvees, equipes, positions, ballon_m, sens, dimensions, fps, reglages
     return resultat
 
 
-def tirs_deduits(liste, genres, trouvees, equipes, positions, sens, dimensions, fps, reglages):
+def tirs_deduits(
+    liste, genres, trouvees, equipes, positions, sens, dimensions, fps, reglages, refuses=()
+):
     """Tirs non vus, déduits de ce qui les suit : six mètres, corner ou ballon gardé par le gardien.
 
     Le ballon est rarement vu à la frappe. Mais sur 20 mi-temps annotées, un six mètres suit un tir
@@ -670,7 +672,7 @@ def tirs_deduits(liste, genres, trouvees, equipes, positions, sens, dimensions, 
         Remise en jeu de chaque possession, voir `remises`.
     trouvees : list of dict
         Actions déjà trouvées. Une passe ratée qui était un tir en est retirée.
-    equipes, positions, sens, dimensions, fps, reglages
+    equipes, positions, sens, dimensions, fps, reglages, refuses
         Voir `actions`.
 
     Returns
@@ -703,6 +705,7 @@ def tirs_deduits(liste, genres, trouvees, equipes, positions, sens, dimensions, 
         arret = liste[avant[-1]][1]
         if (
             deja
+            or liste[siennes[-1]] in refuses
             or arret - fin > reglages["tir_deduit_s"] * fps
             or not np.linalg.norm(depart - but) < reglages["tir_deduit_m"]
         ):
@@ -726,6 +729,7 @@ def actions(
     touches=(),
     lances=None,
     tirs=(),
+    refuses=(),
 ):
     """Passes, tirs, buts, conduites, récupérations et sorties, dans l'ordre du temps.
 
@@ -752,6 +756,9 @@ def actions(
     lances, tirs : set of tuple, optional
         Possessions de `liste` finies par un ballon lancé, par un tir, voir
         `reseau.touches_de_balle`. None : un lancer se déduit de la possession suivante.
+    refuses : set of tuple, optional
+        Possessions de `liste` qui ne finissent pas par un tir, même si le ballon part vers le but :
+        sinon, la moitié des centres seraient des tirs.
 
     Returns
     -------
@@ -781,7 +788,7 @@ def actions(
             if genre != "six_metres":  # la touche et le corner se jouent là où le ballon est sorti
                 lieux[sortie] = positions[debut, joueur]
     dehors = une_par_arret(dehors, liste)
-    resultat = []
+    resultat, douteux = [], []
 
     def place(image, joueur):
         return positions[image, joueur]
@@ -808,10 +815,11 @@ def actions(
         vitesse = vitesse_apres(ballon_m, vu, fin, fps)
         tir = vise_le_but(depart, vitesse, sens[equipe], dimensions, reglages)
         if (lance or lances is None) and (tir or (debut, fin, joueur) in tirs):
-            resultat.append(
-                {"type": "tir", "image": fin, "image_fin": fin, "depart": depart, **commun}
-            )
-            continue
+            frappe = {"type": "tir", "image": fin, "image_fin": fin, "depart": depart, **commun}
+            if (debut, fin, joueur) not in refuses:
+                resultat.append(frappe)
+                continue
+            douteux.append(frappe)
         if k + 1 == len(liste):
             continue
         debut_suivant, _, receveur = liste[k + 1]
@@ -883,12 +891,23 @@ def actions(
         )
     if reglages.get("tir_deduit_s"):
         resultat = tirs_deduits(
-            liste, genres, resultat, equipes, positions, sens, dimensions, fps, reglages
+            liste, genres, resultat, equipes, positions, sens, dimensions, fps, reglages, refuses
         )
-    marques = buts(resultat, equipes, positions, ballon_m, sens, dimensions, fps, reglages)
+    # Un but suit : la frappe refusée était bien un tir
+    marques = buts(
+        resultat + douteux, equipes, positions, ballon_m, sens, dimensions, fps, reglages
+    )
     for image in une_par_arret(dehors, liste, [but["image"] for but in marques]):
         depart = lieux.get(image, ballon_m[image])
         resultat.append({"type": "sortie", "image": image, "image_fin": image, "depart": depart})
+    # Un but est aussi un tir, même si la frappe n'a pas été vue
+    frappes = {(a["image"], a["joueur"]) for a in resultat if a["type"] == "tir"}
+    ajouts = {(b["image"], b["joueur"]): b for b in marques}
+    ajouts = {cle: but for cle, but in ajouts.items() if cle not in frappes}
+    resultat = [
+        a for a in resultat if a["type"] != "passe" or (a["image"], a["joueur"]) not in ajouts
+    ]
+    resultat += [b | {"type": "tir", "deduit": b["depart"] is None} for b in ajouts.values()]
     resultat += marques
     resultat.sort(key=lambda action: action["image"])
     return resultat

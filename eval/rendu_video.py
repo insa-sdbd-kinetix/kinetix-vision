@@ -130,6 +130,8 @@ def dessiner_actions(terrain, analyse, numero, fps):
         age = numero - action["frame_index"]
         if not 0 <= age <= 2 * fps or action["type"] not in ("pass", "shot"):
             continue
+        if action["position_m"] is None:  # but dont la frappe n'a pas été vue
+            continue
         couleur = COULEURS_EQUIPES[action["team"]]
         depart = vers_pixels(*action["position_m"])
         if action["type"] == "shot":

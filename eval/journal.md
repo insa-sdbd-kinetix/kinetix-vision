@@ -2470,3 +2470,77 @@ ne changent pas, les 11 extraits TeamTrack non plus (0,870 juste, 0,032 faux).
 **Référence en mètres : prudence.** En plein jeu, 3,7 % des images ont un ballon à plus de 15 m de la
 position fournie. À l'œil, la plupart sont de vrais ballons en l'air : c'est la référence, une ligne droite
 entre deux actions, qui est fausse.
+
+## 25/12 — SCRUM-203 : un seul numéro par joueur sur 45 minutes, deux fois moins de faux tirs
+
+### Identités
+
+**Le constat.** Sur les deux mi-temps complètes de mesure, un joueur garde son identité principale 83 à
+84 % du temps. Presque jamais il ne prend celle d'un autre (1,5 %) : il reçoit des identités en trop
+(11 à 13 %). `regrouper` avance de proche en proche et laisse des morceaux seuls.
+
+**L'idée.** Une équipe a onze joueurs. Un morceau seul est presque toujours celui des onze qu'on ne voit pas
+ailleurs à ce moment. `rattacher` le rend au joueur le plus probable parmi ceux-là, après le tri des
+arbitres (`intrus`), pour ne jamais donner un arbitre à un joueur.
+
+**Réglage** sur 4 matchs d'entraînement (15 min de 118575, 118576 et 118577, 30 min de 128058), contre les
+positions annotées en mètres (GSR). Plafond, si chaque morceau avait son vrai joueur : 0,93 sur les deux
+matchs où il est calculé.
+
+| IDF1 en mètres | 118575 | 118576 | 118577 | 128058 | Moyenne |
+|---|---|---|---|---|---|
+| Avant | 0,939 | 0,939 | 0,896 | 0,894 | 0,917 |
+| Après (`memoire_s: 60`, `poids_presence: 2`) | 0,942 | 0,963 | 0,910 | 0,914 | **0,932** |
+
+Les 14 autres réglages essayés donnent 0,898 à 0,909 (sur 2 matchs) et 0,925 à 0,933 (sur 4) : pas de
+réglage fragile. Aucune détection perdue ni ajoutée, 2 s de calcul en plus pour 15 min.
+
+**Contrôle** sur les 4 clips de mesure de 4 min, en pixels, jamais utilisés pour régler :
+
+| IDF1 (`diagnostic_suivi.py`) | C1 | C2 | 117093 | 132877 |
+|---|---|---|---|---|
+| Avant | 0,868 | 0,910 | 0,926 | 0,949 |
+| Après | **0,895** | **0,920** | 0,923 | **0,956** |
+
+Puis sur les deux mi-temps complètes de mesure (45 min, en mètres), une seule fois, réglages figés :
+
+| 45 minutes | IDF1 avant | IDF1 après | Identités avant | Identités après | Vrais joueurs |
+|---|---|---|---|---|---|
+| 117093 | 0,839 | **0,907** | 47 | 31 | 23 |
+| 132877 | 0,847 | **0,929** | 41 | 28 | 22 |
+
+**Limite.** Sur 117093, le temps passé sous l'identité d'un autre joueur monte de 1,4 à 4,5 % : quelques
+morceaux sont rendus au mauvais joueur. Le bilan reste très positif (bonne identité : 83 → 89 % du temps).
+
+### Tirs
+
+**Le constat.** Sur 8 tranches de 15 min des matchs d'entraînement, 13 des 20 faux tirs étaient des centres :
+la règle « ballon rapide vers le but » ne les distingue pas. Le réseau d'actions, lui, les note bien.
+
+**Les changements.**
+
+- un tir vu par les règles est refusé si la note « tir » du réseau est sous 0,03 (`tir_min`) ;
+- sauf si un but suit : il y a donc bien eu frappe ;
+- un but compte toujours comme un tir, même si la frappe n'a pas été vue.
+
+| Réseau appris sans le match jugé | Tirs justes | Annoncés | Vrais |
+|---|---|---|---|
+| Avant | 18 | 39 | 37 |
+| Après | **21** | **31** | 37 |
+
+### Essayé, pas gardé
+
+- **Plus de matchs pour les actions** (10 extraits au lieu de 7) : F1 des passes 0,831 contre 0,830. Le
+  réseau n'est plus limité par la quantité de données de ce type.
+- **Moyenne de plusieurs réseaux** : 0,842 avec deux graines, ce qui semblait un gain. Avec deux autres
+  graines 0,834, avec quatre 0,836, et un réseau seul 0,831 à 0,837 : c'était du hasard.
+- **Apprentissage deux fois plus long** (1 200 pas) : 0,820 et 0,838, et moins de tirs trouvés (12 et 13 au
+  lieu de 16 à 18). Il surapprend.
+- **Récupérations notées directement par le réseau** (une note « change » en plus) : F1 0,40 contre 0,35 en
+  les déduisant des contacts, et 0,45 à partir de l'équipe en possession image par image (avec 3 s de tolérance
+  au lieu de 2). Dans un duel, l'information n'est pas dans les positions : la mesure reste indicative.
+
+### Ballons de réserve : contrôle sur les mi-temps complètes
+
+La correction précédente ne casse rien sur 117093 et 132877 : F1 des passes 0,841 et 0,884 (avant 0,840 et
+0,884), possession juste 95,3 et 96,1 %, 21 tirs justes au lieu de 20, 4 buts sur 4.
