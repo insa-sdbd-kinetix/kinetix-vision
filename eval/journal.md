@@ -2716,3 +2716,30 @@ seuil de 0 à 1 m et une pause de 3 à 8 s donnent la même chose (39 à 41 just
 
 Il manque surtout des touches du **côté lointain** : sur 18 manquées dans 5 tranches, 11 sont au fond, avec un
 ballon jamais vu dans les mains du lanceur.
+
+**Essayé, pas gardé : la touche déduite du lanceur seul.** Un joueur arrêté au ras de la ligne pendant un trou
+de jeu de 5 s, ballon presque jamais vu, et un coéquipier qui joue ensuite.
+
+| Annonces ajoutées | Justes | Fausses |
+|---|---|---|
+| 8 tranches d'entraînement (seuils choisis ici) | 8 | 0 |
+| 117093 et 132877, 1res mi-temps (jamais apprises) | 2 | 4 |
+
+À l'entraînement, changer les seuils change peu le résultat ; ce n'était pourtant pas une preuve. Sur les
+matchs jamais appris, deux annonces sur trois sont fausses. La règle est retirée.
+
+### Sorties : datées du dernier joueur, pas du ballon revu
+
+Le ballon est souvent perdu de vue quand il sort, puis revu derrière la ligne plusieurs secondes après. La
+sortie était datée de ce moment-là, donc trop tard, et comptée fausse (jugement à 1 s près). Elle est
+maintenant placée au plus tard 2,5 s après le dernier joueur qui a touché le ballon (`sortie_max_s`).
+
+| Sorties justes / annoncées / vraies | Avant | Après |
+|---|---|---|
+| 8 tranches d'entraînement (match jugé non appris) | 42 / 92 / 111 | **48** / 92 / 111 |
+| 117093, 1re mi-temps (jamais apprise) | 23 / 53 / 48 | 23 / 53 / 48 |
+| 132877, 1re mi-temps (jamais apprise) | 14 / 25 / 30 | **15** / 25 / 30 |
+
+Délai choisi à l'entraînement : 33 justes à 1,2 s, 44 à 1,8 s, 47 à 49 de 2,1 à 3,1 s, 45 à 3,5 s. Le gain est petit sur les
+matchs jamais appris. Les passes, la possession, les tirs et les buts ne changent pas. Les sorties restent une
+information **indicative** : une sur deux est juste à la seconde près.

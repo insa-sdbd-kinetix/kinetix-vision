@@ -352,6 +352,7 @@ actions:
     pause_s: 5.0            # arrêt de jeu : personne d'autre n'a eu le ballon depuis
     passe_dehors_m: 8.0     # dernier joueur à cette distance de la touche : passe ratée, pas conduite
     sortie_s: 1.8           # délai médian entre la dernière action et la sortie, 82 annotées
+    sortie_max_s: 2.5       # ballon revu dehors plus tard : il était sorti avant
     delai_touche_s: 1.6     # touche : au moins ce délai depuis le joueur d'avant, 198 annotées
     vol_s: 1.0              # ballon lancé d'une touche : pas de sortie pendant ce vol
 

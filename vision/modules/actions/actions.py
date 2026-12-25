@@ -287,6 +287,19 @@ def equipe_en_possession(liste, equipes, n_images, fps, trou_max_s=10.0):
     return resultat
 
 
+def dater_sorties(sorties, liste, retard):
+    """Sorties ramenées à `retard` images au plus après le dernier joueur qui a touché le ballon.
+
+    Le ballon est souvent perdu de vue quand il sort, puis revu derrière la ligne plusieurs secondes
+    après : la première image où il est vu dehors arrive trop tard.
+    """
+    datees = []
+    for image in sorties:
+        fins = [min(fin, image) for debut, fin, _ in liste if debut <= image]
+        datees.append(min(image, max(fins) + retard) if fins else image)
+    return datees
+
+
 def une_par_arret(sorties, liste, buts=()):
     """Une seule sortie par arrêt de jeu, aucune après un but.
 
@@ -796,6 +809,7 @@ def actions(
             dehors.append(sortie)
             if genre != "six_metres":  # la touche et le corner se jouent là où le ballon est sorti
                 lieux[sortie] = positions[debut, joueur]
+    dehors = dater_sorties(dehors, liste, round(reglages["remises"]["sortie_max_s"] * fps))
     dehors = une_par_arret(dehors, liste)
     resultat, douteux = [], []
 

@@ -11,6 +11,7 @@ from vision.modules.actions.actions import (
     ballon_sur,
     buts,
     cassures,
+    dater_sorties,
     distances_ballon,
     engagements,
     equipe_en_possession,
@@ -244,6 +245,13 @@ def test_touche_vue_au_ballon_au_dessus_de_la_tete(reglages):
     assert "touche" not in remises
     remises = [a["remise"] for a in actions(liste, *reste, [geste]) if a["type"] == "passe"]
     assert remises[-1] == "touche"
+
+
+def test_sortie_datee_du_dernier_joueur():
+    liste = [(0, 90, 1), (300, 320, 3)]
+    # Revu dehors 6 s après la passe ; 1 s après ; pendant la possession ; avant toute possession
+    assert dater_sorties([240, 115, 310], liste, 62) == [152, 115, 310]
+    assert dater_sorties([5], [(10, 20, 1)], 62) == [5]
 
 
 def test_touche_impossible_juste_apres_un_autre_joueur():
