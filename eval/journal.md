@@ -2985,3 +2985,33 @@ Un ballon parti vite vers le but comptait comme un tir dès que le réseau lui d
 réseau. Avec `tir_min` à 0,15 et `tir` à 0,2, sur les 30 tranches, match retiré : 96 tirs justes sur 170 annoncés, au lieu
 de 93 sur 197 (158 vrais) ; buts inchangés. À l'aveugle, presque rien ne bouge : 39 sur 79 au lieu de 38 sur 79 (56 vrais),
 sorties 80 sur 120. Un tir annoncé sur deux reste donc faux : à vérifier sur la vidéo.
+
+## 26/12 — SCRUM-203 : un seul détecteur de ballon, appris sur ses propres erreurs : retenu
+
+Le ballon passait par deux détecteurs dont on faisait la moyenne. `fond_v10.pt` les remplace, avec un seul passage par
+image. Il part du second (`universel_v8.pt`) et apprend en deux étapes, sans aucune image des vidéos de mesure :
+
+1. **Ballon lointain ou flou.** Les étiquettes viennent de nos propres trajectoires sur quatre matchs d'entraînement :
+   un candidat faible posé entre deux ballons très sûrs est un vrai ballon mal vu (`tuiles_ballon_suivi.py`).
+2. **Ses propres erreurs.** Regardés à l'œil, ses faux ballons les plus longs étaient le drapeau du juge de touche. Il
+   réapprend avec 6 458 tuiles sans ballon où il s'était trompé, prises sur 30 clips TeamTrack d'entraînement.
+
+Sa confiance est ensuite baissée (`avis.decalage: -0.7`) : seul, il est plus sûr de lui que la moyenne de deux avis.
+
+| Ballon juste / faux / absent (%) | deux détecteurs | un seul |
+|---|---:|---:|
+| 11 clips TeamTrack de réglage | 87,0 / 3,2 / 9,9 | **89,0** / 3,2 / **7,8** |
+| 118576, 16 min, 403 actions | 88,6 / **7,2** / 4,2 | **89,8** / 7,7 / **2,5** |
+| À l'aveugle : 117093 et 132877, 2es mi-temps, 24 min, 622 actions | 94,9 / 3,4 / 1,8 | **95,7 / 2,7 / 1,6** |
+| À l'aveugle : 6 clips TeamTrack | **91,5 / 3,3** / 5,2 | 91,4 / 5,8 / **2,8** |
+
+- **Le gain est petit et pas uniforme.** Sur les 622 actions, 8 ballons gagnés pour 3 perdus. Sur les 6 clips TeamTrack, il
+  invente plus de ballons, presque tout sur deux clips (0540 et 0690). Rien n'a été réglé sur ces clips.
+- **118576 n'est pas un match inconnu** : le modèle de départ avait appris sur ses quatre premières minutes. Les 16
+  minutes mesurées sont d'autres moments du match.
+- C1 au pixel (83 images) : 79 justes, 3 fausses, 1 absente (80 / 0 / 3 avant). C2 (77 images) : 72 / 5 / 0, inchangé.
+- **Passes** : F1 0,864 -> 0,887 sur 118576, 0,872 -> 0,895 sur les 24 min à l'aveugle. **Récupérations** : moins bonnes,
+  57 vraies seulement sur 118576 (précision 58 -> 39 %, rappel 40 -> 32 %), et 46 / 37 -> 41 / 31 % à l'aveugle. Les réseaux
+  d'actions ont appris sur les trajectoires de l'ancien duo : à réapprendre sur les nouvelles.
+- **Essayé, non retenu** : le détecteur de l'étape 1 seul (6,0 % de faux sur TeamTrack, le drapeau) ; le duo
+  `universel_v8.pt` + étape 1 (87,8 / 5,4 / 6,8 sur TeamTrack, deux fois plus de calcul) ; une baisse de -1,4 (77 % juste).

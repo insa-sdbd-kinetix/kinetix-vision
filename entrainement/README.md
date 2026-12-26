@@ -4,13 +4,12 @@ Scripts d'entraînement et d'export ONNX, exécutés sur un poste avec GPU. Mult
 
 ## Poids à copier à la main
 
-Huit fichiers, jamais dans Git, à placer sous `donnees/modeles/` sur chaque poste ou VM :
+Sept fichiers, jamais dans Git, à placer sous `donnees/modeles/` sur chaque poste ou VM :
 
 | Fichier | Rôle | Script |
 |---|---|---|
 | `joueurs_kinetix/best.pt` | Joueurs, arbitres et staff (YOLO11s, 2 classes) | `jeu_joueurs.py` |
-| `ballon_kinetix/best.pt` | Ballon (YOLO11s sur tuiles) | `entrainer_ballon.py` |
-| `ballon_kinetix/universel_v8.pt` | Ballon, second avis, autres caméras | `entrainer_ballon.py` |
+| `ballon_kinetix/fond_v10.pt` | Ballon (YOLO11s sur tuiles), seul détecteur depuis le 26/12 | `entrainer_ballon.py` |
 | `ballon_kinetix/verificateur.pt` | Ballon, second avis sur cinq images (7 Mo) | `verificateur_ballon.py` |
 | `ballon_kinetix/mains_v2.pt` | Ballon tenu par le gardien ou le lanceur d'une touche (ResNet18, 45 Mo) | `ballon_tenu.py` |
 | `apparence/apparence.pt` | Équipes, identités, non-joueurs (ResNet18) | `apparence_joueurs.py` |
@@ -38,8 +37,25 @@ python entrainement/entrainer_ballon.py <data.yaml> --modele <poids de départ> 
 ```
 
 Essayé et **pas retenu** (chiffres dans le [journal](../eval/journal.md)) : joueurs réentraînés sur
-TeamTrack et 7 tailles de tuiles (`jeu_joueurs.py`), ballon affiné sur ses propres erreurs
-(`erreurs_ballon_teamtrack.py`), moyenne des poids de deux modèles.
+TeamTrack et 7 tailles de tuiles (`jeu_joueurs.py`), moyenne des poids de deux modèles.
+
+### Un seul détecteur : `fond_v10.pt` (26/12)
+
+Il remplace le duo `best.pt` + `universel_v8.pt`. Deux étapes, depuis `universel_v8.pt` :
+
+```bash
+# 1. Ballon lointain ou flou : étiquettes tirées de nos propres trajectoires, matchs d'entraînement
+python run.py <mi-temps> --match 118575 --cache-detections --detections-seules
+python entrainement/tuiles_ballon_suivi.py <mi-temps> <cache .npz> <dossier> --match 118575
+python entrainement/entrainer_ballon.py <data.yaml> --modele universel_v8.pt --epochs 6 --lr0 0.0007
+# 2. Ses propres erreurs sur 30 clips TeamTrack : drapeau du juge de touche, chaussures, reflets
+python entrainement/erreurs_ballon_teamtrack.py <dossier TeamTrack> <dossier> --poids fond_v9.pt \
+    --taille 448 --pas 5 --clips ...
+python entrainement/entrainer_ballon.py <data.yaml> --modele fond_v9.pt --epochs 4 --lr0 0.0005
+```
+
+Le match 118576 sert de validation : aucune de ses images dans ces deux étapes. Le modèle de départ,
+lui, avait appris sur ses quatre premières minutes : mesurer sur d'autres minutes.
 
 ## Vérificateur de ballon (24/12)
 

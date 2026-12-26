@@ -154,15 +154,12 @@ ballon:
   kinetix:
     # Détecteur de ballon affiné par l'équipe (SCRUM-203, entrainement/), une seule classe.
     # Entraîné sur des tuiles de 320 px agrandies x2 : le ballon (~10 px) en fait ~20 au modèle.
-    # best.pt = YOLO11s, 6e époque du tour 3 (v3s) ; best_v3.pt = YOLO11n précédent.
+    # fond_v10.pt (26/12) = YOLO11s, appris en plus sur le ballon lointain de quatre matchs et sur
+    # ses propres erreurs (drapeau du juge de touche, chaussures, reflets). Seul, il vaut un peu mieux que
+    # le duo précédent (best.pt et `second: universel_v8.pt`) pour moitié moins de calcul.
     # Poids sous donnees/ (jamais dans Git), à copier à la main sur chaque poste.
     dossier: donnees/modeles/ballon_kinetix
-    fichier: best.pt
-    # Second détecteur (24/12), entraîné en plus sur TeamTrack, cinq autres matchs et des ballons
-    # de toutes les couleurs. La confiance est la moyenne des deux avis. Seul, il invente trois
-    # fois plus de ballons (drapeau du juge de touche). Sans cette ligne : un seul détecteur,
-    # moins de calcul.
-    second: universel_v8.pt
+    fichier: fond_v10.pt
     # Second avis sur cinq images (24/12) : écarte chaussures, gants et bouts de ligne, que le
     # détecteur prend pour un ballon. Appris sur 4 matchs et 31 clips TeamTrack, jugé sur 4 autres
     # matchs et 17 autres clips. Sans cette ligne : confiance du détecteur telle quelle.
@@ -171,6 +168,7 @@ ballon:
     avis:               # confiance finale = moyenne pondérée des cotes (logits)
       poids_detecteur: 0.7
       poids_avis: 0.3
+      decalage: -0.7    # ce détecteur est trop sûr de lui : réglé sur 118576 et 11 clips TeamTrack
     # Seuil bas (17/12 après-midi) : les candidats faibles (ballon en l'air, flou de bougé)
     # comptent peu dans la trajectoire et servent aux ponts entre deux détections.
     conf: 0.01

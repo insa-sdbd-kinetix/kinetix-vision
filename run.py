@@ -550,6 +550,8 @@ def chemin_cache(args, cfg):
                     nom += "-" + Path(cfg["ballon"][methode_ballon(cfg)][cle]).stem
         # Le seuil change les candidats gardés : un cache à 0.05 ne sert pas pour 0.01
         nom += f"-c{cfg['ballon'][methode_ballon(cfg)]['conf']:g}"
+        if cfg["ballon"][methode_ballon(cfg)].get("avis", {}).get("decalage"):
+            nom += f"-d{cfg['ballon'][methode_ballon(cfg)]['avis']['decalage']:g}"
         if modele_mains(cfg):
             nom += "-" + Path(modele_mains(cfg)).stem
         if cfg["ballon"]["fouille"]["pas"] > 1:
