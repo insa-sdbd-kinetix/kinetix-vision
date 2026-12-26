@@ -2870,3 +2870,58 @@ statistiques par joueur.
 
 **Incident.** À 13 h 26, l'expiration du ticket INSA a rendu illisibles des fichiers liés depuis le dossier personnel :
 5 tranches et les 2 mi-temps ont échoué. Ces fichiers sont maintenant copiés sur le disque du serveur.
+
+## 25/12 (soir) — SCRUM-203 : longs échanges d'identité, trois idées sans suite
+
+**Le constat.** Sur la 2e mi-temps de 132877, plusieurs joueurs restés sur le terrain prennent l'identité d'un
+joueur remplacé et la gardent jusqu'à 25 minutes. Match de mesure : regardé pour comprendre, rien n'est réglé dessus.
+
+Essais sur les matchs d'entraînement, contre les positions annotées (IDF1 en mètres, moyenne) :
+
+| Essai | Extraits | Avant | Après |
+|---|---|---:|---:|
+| Échanger la fin de parcours de deux coéquipiers, preuves pesées sur toute la mi-temps | 4 de 15 à 30 min | 0,932 | 0,933 |
+| Pareil, sur cinq matchs | 5 de 32 à 48 min | 0,9315 | 0,9277 |
+| Couper aussi les pistes derrière un adversaire (recouvrement de 0,5) | 5 de 32 à 48 min | 0,9315 | 0,9274 |
+| Neuf découpes des pistes (recouvrement, trou, durée) | 4 de 15 à 30 min | 0,932 | 0,930 à 0,933 |
+
+- **Rien n'est gardé.** Les découpes se valent. L'échange de fins de parcours ne change rien sur quatre matchs et fait
+  perdre 2 points sur le cinquième (128058 : 0,938 -> 0,919).
+- **Six remplacements simulés d'un coup** (joueurs retirés avant ou après un instant tiré au hasard) : 0,924 à
+  0,930. Le remplacement seul n'explique donc pas le cas de 132877.
+- Dans la plupart des changements de joueur à l'intérieur d'une piste, le joueur est caché par un **adversaire** et
+  le suivi repart sur un coéquipier voisin. Couper à cet endroit crée deux fois plus de morceaux, moins bien réunis.
+
+## 26/12 — SCRUM-203 : second avis réappris, et où le ballon échoue vraiment
+
+### Second avis réappris sur ses vraies erreurs : non retenu
+
+Le réseau de second avis n'avait presque jamais vu de faux ballon dont le détecteur est sûr. Réappris avec 100 814
+vignettes de plus (12 tranches de 15 min, 5 matchs d'entraînement ; 118576 gardé pour vérifier). Seul, il progresse
+nettement sur 118576 : vrais ballons difficiles acceptés 65 -> 95 %, faux les plus sûrs acceptés 44 -> 24 %.
+Dans l'analyse complète (code livré), le gain disparaît :
+
+| Second avis | TeamTrack juste / faux | Passes F1 (4 matchs) | C1, C2 au pixel (justes / faux) |
+|---|---:|---:|---:|
+| **Actuel** | 87,0 % / 3,2 % | 0,859 | 80 / 0, 72 / 5 |
+| Réappris | 87,3 % / 3,6 % | 0,858 | 80 / 1, 70 / 6 |
+| Moyenne des deux | 87,4 % / 3,2 % | 0,856 | 80 / 0, 71 / 5 |
+
+### Où le ballon échoue, sur 18 tranches de 15 min
+
+Ballon montré contre position annotée (à moins de 4 m, à 10 images près), à 7 042 événements des 5 matchs
+d'entraînement : 86,1 % juste, 8,0 % faux, 6,0 % absent.
+
+| Distance à la touche du fond | Événements | Juste | Faux | Absent |
+|---|---:|---:|---:|---:|
+| 0 à 2 m | 350 | 42,6 % | 22,9 % | 34,6 % |
+| 2 à 4 m | 242 | 68,6 % | 12,8 % | 18,6 % |
+| 4 à 8 m | 385 | 77,9 % | 14,0 % | 8,1 % |
+| Côté caméra (à plus de 45 m) | 2 329 | 95,0 % | 3,7 % | 1,3 % |
+
+- **La bande de 11 m au fond fait 43 % des erreurs.** Le ballon y fait 5 px de haut, contre 8 à 9 ailleurs.
+- **Les filtres n'y sont pour rien** : le bon candidat, quand il existe, traverse tous les filtres.
+- **Les absents du fond viennent du détecteur** : bon candidat au-dessus de 0,3 dans 18 % des cas seulement.
+- **Une partie des « faux » n'en sont pas** : la moitié sont à 4-6 m (précision de l'annotation), et loin du fond, dans
+  78 % des faux à plus de 6 m, le ballon est bien trouvé mais en l'air, donc mal placé au sol.
+- **Agrandir plus ne sert à rien** : tuiles de 213 ou 160 px au lieu de 320 sur cette bande, même résultat.
