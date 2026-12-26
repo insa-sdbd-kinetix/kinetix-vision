@@ -3254,3 +3254,20 @@ si son début est à moins de 1 s de l'annotation, avec la bonne équipe ; au ha
 - **Le prix** : un demi-point de passes données à la mauvaise équipe, et les récupérations de 117093 reculent (F1 0,462 ->
   0,429) quand celles de 132877 montent (0,498 -> 0,535).
 - **À lire avec prudence** : ces extraits avaient déjà servi à juger un réglage voisin (conduite 0,2, défense 0,1).
+
+### Contacts donnés à la mauvaise équipe : la distance au ballon n'aide pas
+
+Sur l'entraînement, 594 contacts trouvés sur 6 760 sont donnés à la mauvaise équipe (8,8 %). Dans 58 % de ces cas, le joueur
+le plus proche du ballon est pourtant de la bonne équipe. Essai : multiplier la note de chaque joueur par exp(-d), où d est
+sa distance au ballon en plus du plus proche, en tailles de joueur (24 réglages).
+
+| Avant -> après | Passes à la bonne équipe | Récupérations, F1 |
+|---|---:|---:|
+| Entraînement (24 tranches) | 92,1 -> 92,5 % | 0,449 -> 0,457 |
+| Jamais appris (22 extraits) | 93,2 -> 93,2 % | 0,483 -> 0,485 |
+| C1 | 81,0 -> 78,6 % | 0,452 -> 0,424 |
+| C2 | 89,8 -> 87,8 % | 0,593 -> 0,480 |
+
+**Non retenu** : 4 extraits mieux, 4 moins bien, 14 égaux. Trois essais sur les contacts sont faits (seuils, conduites,
+distance) : seul celui des conduites tient. Les réglages autour du réseau sont au bout ; la suite demande un réseau qui voie
+mieux les duels.
