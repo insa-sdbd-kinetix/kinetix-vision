@@ -3203,3 +3203,32 @@ La correction des arrêts reste écartée : dans l'image aussi, les faux augment
 ballon (écart médian de 0 à 0,4 m en profondeur). L'annotation place le ballon plus loin que ces
 pieds : 0,6 à 2,6 m sur l'entraînement, 0,5 à 1,3 m sur les matchs jamais appris. Projeter le
 centre de la boîte rapprocherait de l'annotation, mais écarterait le ballon des pieds : non retenu.
+
+### Récupérations : d'où viennent les manquées, et seuils de contact non retenus
+
+Sur l'entraînement (24 tranches, match retiré), 745 récupérations sur 1 187 sont manquées. En regardant les deux
+contacts qui entourent chacune :
+
+| Cause | Nombre |
+|---|---:|
+| Au moins un contact non vu | 410 |
+| Contact donné à la mauvaise équipe, l'autre étant vu | 292 |
+| Deux contacts bons, récupération ratée quand même | 43 |
+
+- **La date n'est pas la cause.** Jugées entre la dernière action d'une équipe et la première de l'autre (± 1 s, bonne
+  équipe exigée), elles ne sont pas meilleures : 45 % justes et 34 % trouvées, contre 50 et 37 % à 2 s près.
+- **Seuils plus bas.** Les seuils `conduite` et `defense` avaient été choisis pour les passes. Grille de 29 réglages sur
+  l'entraînement ; retenu pour le contrôle : 0,2 et 0,1, qui annonce autant de récupérations qu'il y en a de vraies.
+
+| | Livré (0,3 et 0,35) | Essai (0,2 et 0,1) |
+|---|---:|---:|
+| Entraînement : justes / trouvées, F1 | 50 / 37 %, 0,427 | 47 / 49 %, 0,481 |
+| Jamais appris (22 extraits) : justes / trouvées, F1 | 50 / 45 %, 0,474 | 44 / 53 %, 0,480 |
+| dont 117093, F1 | 0,445 | 0,416 |
+| dont 132877, F1 | 0,503 | 0,547 |
+| Jamais appris : conduites justes / annoncées (1 406 vraies) | 871 / 952 | 1 066 / 1 269 |
+| Jamais appris : passes, F1 et bonne équipe | 0,877 et 93,7 % | 0,879 et 93,2 % |
+
+Lecture : le gain de l'entraînement ne se retrouve pas. On échange des récupérations justes contre des fausses, et un
+match sur deux recule. **Non retenu.** Les conduites, elles, y gagnent : piste à part, si on les veut plus complètes, avec
+des seuils bas pour elles seules. Pour les récupérations, il faut mieux voir les contacts dans les duels.
