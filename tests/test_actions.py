@@ -330,7 +330,7 @@ def test_but_deduit_de_l_engagement(reglages):
     trouvees = actions([], equipes, positions, absent, np.zeros(1200, bool), *suite)
     assert [(a["type"], a["image"]) for a in trouvees] == [("tir", 225), ("but", 225)]
     # Frappe refusée par le réseau : le but prouve que c'était un tir
-    liste = [(90, 100, 3), (110, 115, 4)]
+    liste = [(95, 100, 3), (110, 115, 4)]
     avis = {"lances": {liste[0]}, "tirs": {liste[0]}, "refuses": {liste[0]}}
     trouvees = actions(liste, equipes, positions, absent, np.zeros(1200, bool), *suite, **avis)
     assert [(a["type"], a["image"], a["joueur"]) for a in trouvees] == [

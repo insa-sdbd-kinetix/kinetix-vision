@@ -3232,3 +3232,25 @@ contacts qui entourent chacune :
 Lecture : le gain de l'entraînement ne se retrouve pas. On échange des récupérations justes contre des fausses, et un
 match sur deux recule. **Non retenu.** Les conduites, elles, y gagnent : piste à part, si on les veut plus complètes, avec
 des seuils bas pour elles seules. Pour les récupérations, il faut mieux voir les contacts dans les duels.
+
+### Conduites de balle : 71 % trouvées au lieu de 60 %
+
+Deux nombres de la configuration étaient trop prudents : la note à partir de laquelle un contact compte comme une conduite
+(`actions.reseau.conduite`, 0,3 -> 0,22) et la durée minimale (`actions.conduite_s`, 0,6 -> 0,3 s). Choix fait sur
+l'entraînement, gain sur chacun des 5 matchs quand il est retiré (réglages voisins : 0,698 -> 0,734). Une conduite est juste
+si son début est à moins de 1 s de l'annotation, avec la bonne équipe ; au hasard, le F1 serait de 0,13.
+
+| 22 extraits jamais appris | avant | après (**livré**) |
+|---|---:|---:|
+| Conduites justes / trouvées (1 406 vraies) | 89 / 60 % | 81 / **71 %** |
+| Conduites, F1 | 0,717 | **0,756** |
+| dont 117093 / 132877, F1 | 0,689 / 0,744 | 0,734 / 0,778 |
+| Passes, F1 | 0,877 | 0,878 |
+| Passes données à la bonne équipe | 93,7 % | 93,2 % |
+| Récupérations justes / trouvées | 51 / 46 % | 49 / 48 % |
+| Tirs justes / annoncés (43 vrais) | 33 / 50 | 33 / 50 |
+
+- Mieux sur 17 extraits, moins bien sur 5. Buts et touches identiques.
+- **Le prix** : un demi-point de passes données à la mauvaise équipe, et les récupérations de 117093 reculent (F1 0,462 ->
+  0,429) quand celles de 132877 montent (0,498 -> 0,535).
+- **À lire avec prudence** : ces extraits avaient déjà servi à juger un réglage voisin (conduite 0,2, défense 0,1).

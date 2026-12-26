@@ -318,7 +318,7 @@ actions:
   ballon_max_ms: 35.0       # plus vite entre deux joueurs : l'une des deux possessions est fausse
   passe_min_m: 4.0          # plus court : ballon disputé, pas une passe
   passe_max_s: 8.0
-  conduite_s: 0.6           # possession plus longue : une conduite
+  conduite_s: 0.3           # possession plus longue : une conduite
   # Ballon en l'air projeté de travers au sol : le tir cadré de C1 semble passer à 6 m du poteau
   tir_distance_m: 25.0
   tir_vitesse_ms: 12.0
@@ -329,7 +329,7 @@ actions:
   reseau:                   # qui touche le ballon, entrainement/actions_match.py (25/12)
     modele: donnees/modeles/actions/actions_v5.pt   # sans ce fichier : règles seules
     lance: 0.27             # notes à partir desquelles un contact compte
-    conduite: 0.3
+    conduite: 0.22          # plus haut, 4 conduites sur 10 manquent ; plus bas, trop sont fausses
     defense: 0.35
     tir: 0.24               # suffit aussi à voir la frappe, même si `lance` reste bas
     tir_min: 0.15           # en dessous, une frappe vers le but est un centre, pas un tir
