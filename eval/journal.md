@@ -3032,3 +3032,23 @@ adverse. Le sens du jeu était alors inversé et l'analyse attribuait les action
 | Possession juste | 82,6 % | **97,2 %** |
 | Passes, bonne équipe | 78,6 % | **92,0 %** |
 | Passes, F1 | 0,895 | 0,890 |
+
+### Buts : plus aucun daté une minute trop tôt
+
+Un but est déduit de l'engagement qui le suit, puis daté par le dernier passage du ballon devant le but. Sur les 24
+tranches d'entraînement refaites avec le nouveau ballon, les 13 buts sont trouvés et aucun n'est inventé, mais deux étaient
+datés plus d'une minute trop tôt : on cherchait jusqu'à 3 minutes avant l'engagement, et une ancienne action devant le but
+passait pour le but. Or l'engagement suit le but de 26 à 45 s. La recherche est ramenée à 60 s (`attente_s`), plus les 15 s
+de `retour_s`.
+
+| Écart entre la date trouvée et la vraie | avant (180 s) | après (60 s) |
+|---|---:|---:|
+| 13 buts, nouveau ballon : à 2 s près | 8 | **9** |
+| 13 buts, nouveau ballon : plus grand écart | 84 s | **6 s** |
+| 21 buts, ancien ballon : à 2 s près | 12 | **13** |
+| 21 buts, ancien ballon : à plus de 10 s | 5 | **1** (14 s) |
+
+- Même résultat à 30, 45 ou 60 s : le réglage n'est pas fragile. Ces deux séries partagent des buts, elles ne s'ajoutent pas.
+- Le but de C2, seul but des 4 vidéos de mesure, est inchangé (daté juste).
+- **Limite** : si l'engagement tarde plus de 75 s (blessé, longue célébration), le but est daté 31 s avant lui, donc trop
+  tard. Les écarts de 2 à 6 s qui restent viennent de frappes non vues.

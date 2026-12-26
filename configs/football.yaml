@@ -344,7 +344,8 @@ actions:
     tolerance: 1            # joueur mal placé accepté
     joueurs_min: 14         # sinon, trop de joueurs non vus pour conclure
     retour_s: 15.0          # temps minimal entre le but et l'engagement
-    attente_s: 180.0        # temps maximal (joueur blessé, longue célébration)
+    attente_s: 60.0         # recherche du but avant ce délai ; à 180 s, une ancienne action devant
+                            # le but était prise pour le but, 1 min trop tôt (plateau de 30 à 60)
     habituel_s: 31.0        # date du but si ni le tir ni le ballon ne sont vus : 26 à 44 s sur
                             # 21 buts des matchs d'entraînement
   remises:
