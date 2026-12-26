@@ -2970,3 +2970,18 @@ minutes : une erreur ne peut pas se confirmer elle-même. L'avis s'ajoute aux pr
 - Réglé sur les secondes mi-temps d'entraînement : plateau de 0,1 à 0,4 pour le poids, de 120 à 600 s pour les blocs.
 - Environ 10 s de calcul de plus par mi-temps, sans carte graphique. Aucun effet sur un extrait de moins de 5 minutes.
 - **Reste à faire** : en seconde mi-temps, 6 à 12 % du temps de jeu porte encore le nom d'un autre joueur.
+
+### Fins de parcours échangées après un remplacement : cause trouvée, pas encore de remède
+
+En seconde mi-temps, les longues erreurs restantes naissent aux remplacements : un joueur sort, et ceux qui restent
+s'échangent leurs fins de parcours en chaîne (sur 118575, une identité porte le sortant jusqu'à la 12e minute, puis un
+coéquipier jusqu'au bout). Essai : à chaque minute, comparer l'apparence moyenne avant et après dans toute l'équipe et
+remettre les fins dans l'ordre. Au mieux 0,875 -> 0,881, avec deux corrections justes sur deux mi-temps ; mais la
+première correction fausse a presque la même note (48 contre 62). **Non retenu** : le seuil ne tiendrait pas ailleurs.
+
+### Tirs : la règle de vitesse écoute davantage le réseau
+
+Un ballon parti vite vers le but comptait comme un tir dès que le réseau lui donnait 0,02. Ce seuil datait de l'ancien
+réseau. Avec `tir_min` à 0,15 et `tir` à 0,2, sur les 30 tranches, match retiré : 96 tirs justes sur 170 annoncés, au lieu
+de 93 sur 197 (158 vrais) ; buts inchangés. À l'aveugle, presque rien ne bouge : 39 sur 79 au lieu de 38 sur 79 (56 vrais),
+sorties 80 sur 120. Un tir annoncé sur deux reste donc faux : à vérifier sur la vidéo.

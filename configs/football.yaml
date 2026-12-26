@@ -333,8 +333,8 @@ actions:
     lance: 0.27             # notes à partir desquelles un contact compte
     conduite: 0.3
     defense: 0.35
-    tir: 0.24               # suffit aussi à voir la frappe, même si `lance` reste bas
-    tir_min: 0.02           # en dessous, une frappe vers le but est un centre, pas un tir
+    tir: 0.2                # suffit aussi à voir la frappe, même si `lance` reste bas
+    tir_min: 0.15           # en dessous, une frappe vers le but est un centre, pas un tir
     sortie: 0.2             # sortie que les règles n'ont pas vue
     sortie_min: 0.1         # sortie des règles que le réseau ne confirme pas : retirée
     sortie_ecart_s: 2.0     # écart accepté entre les deux ; plateau de 1,5 à 3 s
