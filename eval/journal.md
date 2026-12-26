@@ -3052,3 +3052,40 @@ de `retour_s`.
 - Le but de C2, seul but des 4 vidéos de mesure, est inchangé (daté juste).
 - **Limite** : si l'engagement tarde plus de 75 s (blessé, longue célébration), le but est daté 31 s avant lui, donc trop
   tard. Les écarts de 2 à 6 s qui restent viennent de frappes non vues.
+
+### Temps et énergie du détecteur unique, serveur calme
+
+V1 (30 s, 750 images), une RTX A4500, 4 processus, sans cache, trois passages de chaque en alternance ; médiane.
+
+| | deux détecteurs | un seul |
+|---|---:|---:|
+| Temps total | 124,6 s | **88,7 s** (-29 %) |
+| dont détection (joueurs et ballon) | 111,7 s | **77,3 s** |
+| Énergie | 9,4 Wh | **6,5 Wh** (-31 %) |
+| RAM maximale | 2,34 Go | 2,30 Go |
+
+Les trois passages diffèrent de moins de 2 %. Objectif de 10 min pour V1 : tenu, avec un GPU.
+
+### Actions réapprises avec le nouveau ballon : seulement les tirs sont retenus
+
+Les quatre réseaux d'actions avaient appris sur les trajectoires de l'ancien duo. Je refais 24 tranches de 15 à 19 min des
+cinq matchs d'entraînement avec le détecteur unique, complète par 8 anciennes, et réapprends avec la même recette
+(`actions_v4.pt`). Seuils choisis sur l'entraînement, match retiré : `tir` à 0,24. Règle fixée avant de juger : livrer si,
+sur 18 extraits de matchs non appris, ni les passes ni les tirs ne reculent.
+
+| | livré (v3) | réappris (v4) | v3, tirs jugés par v4 (**v5, retenu**) |
+|---|---:|---:|---:|
+| Entraînement, match retiré, 24 tranches : passes F1 | 0,851 | **0,856** | 0,852 |
+| idem : tirs justes / annoncés (111 vrais) | 70 / 144 | 69 / 114 | 67 / **112** |
+| 14 extraits de 117093 et 132877, 67 min : passes F1 | 0,880 | 0,881 | 0,881 |
+| idem : tirs justes / annoncés (17 vrais) | 14 / 30 | 13 / 20 | 13 / **19** |
+| C1, C2, 117093, 132877 (4 min chacun) : passes F1 | **0,890** | 0,877 | **0,890** |
+
+- **v4 seul est écarté** : sur les 18 extraits, les passes font 0,880 contre 0,882. Il ne gagne nettement que sur les tirs.
+- **v5** garde donc v3 pour tout et prend la note de tir de v4, dans un seul fichier. Un vrai tir perdu, 11 faux tirs de
+  moins. Les 4 vidéos de 4 min sont inchangées.
+- **À lire avec prudence** : v5 est un second essai jugé sur les mêmes extraits, avec 17 tirs seulement. L'entraînement va
+  dans le même sens. À confirmer sur d'autres extraits.
+- **Récupérations** : aucun progrès, environ 3 sur 10 trouvées. Les anciennes trajectoires n'expliquaient donc pas leur
+  baisse avec le nouveau ballon.
+- **Essayé, non retenu** : la moyenne des huit réseaux (0,856, comme v4 seul).

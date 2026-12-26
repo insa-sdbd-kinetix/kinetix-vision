@@ -138,6 +138,22 @@ def test_plusieurs_reseaux_dans_un_fichier(tmp_path):
         assert np.allclose((seul + autre) / 2, ensemble, atol=1e-3)
 
 
+def test_les_tirs_ont_leurs_propres_reseaux(tmp_path):
+    t = jeu(400)
+    joueurs, ballon, distances = preparer(t, *entrees(t)[:2], TERRAIN)
+    for nom in ("a", "b"):
+        torch.save(ReseauActions().state_dict(), tmp_path / f"{nom}.pt")
+    assembler(tmp_path / "ab.pt", [tmp_path / "a.pt"], tirs=[tmp_path / "b.pt"])
+    (genres_a, qui_a), (genres_b, _), (genres, qui) = (
+        noter(charger_reseau(tmp_path / f"{nom}.pt"), joueurs, ballon, distances)
+        for nom in ("a", "b", "ab")
+    )
+    attendu = genres_a.copy()
+    attendu[:, RANG["tir"]] = genres_b[:, RANG["tir"]]
+    assert not np.allclose(genres_a, genres_b, atol=1e-3)
+    assert np.allclose(genres, attendu, atol=1e-3) and np.allclose(qui, qui_a, atol=1e-3)
+
+
 def test_un_defenseur_ne_tire_pas_devant_son_but():
     """Le défenseur 1 est mieux noté que l'attaquant 0, mais il est à 95 m du but adverse."""
     n = 100

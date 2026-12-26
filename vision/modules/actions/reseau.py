@@ -194,25 +194,38 @@ class Reseaux(nn.Module):
     Tous tiennent dans un même fichier, et restent petits (moins d'un million de poids chacun).
     """
 
-    def __init__(self, poids):
+    def __init__(self, poids, tirs=()):
         super().__init__()
-        self.reseaux = nn.ModuleList(ReseauActions() for _ in poids)
-        for reseau, valeurs in zip(self.reseaux, poids, strict=True):
+        self.reseaux, self.tirs = (
+            nn.ModuleList(ReseauActions() for _ in liste) for liste in (poids, tirs)
+        )
+        for reseau, valeurs in zip([*self.reseaux, *self.tirs], [*poids, *tirs], strict=True):
             reseau.load_state_dict(valeurs)
 
     def forward(self, joueurs, ballon):
         genres, qui = zip(*(reseau(joueurs, ballon) for reseau in self.reseaux), strict=True)
         genres = torch.stack([g.sigmoid() for g in genres]).mean(0)
+        if len(self.tirs):
+            tir = list(GENRES).index("tir")
+            notes = [reseau(joueurs, ballon)[0][..., tir].sigmoid() for reseau in self.tirs]
+            genres[..., tir] = torch.stack(notes).mean(0)
         qui = torch.stack([q.softmax(-1) for q in qui]).mean(0)
         # `noter` attend des scores, pas des parts
         return torch.logit(genres, eps=1e-6), qui.clamp(min=1e-9).log()
 
 
 def charger_reseau(chemin):
-    """Réseau prêt à servir, sur le GPU s'il y en a un. Le fichier en contient un ou plusieurs."""
+    """Réseau prêt à servir, sur le GPU s'il y en a un.
+
+    Le fichier contient un réseau, une liste, ou un dict `reseaux` et `tirs`.
+    """
     appareil = "cuda" if torch.cuda.is_available() else "cpu"
     poids = torch.load(chemin, map_location="cpu", weights_only=True)
-    return Reseaux(poids if isinstance(poids, list) else [poids]).to(appareil).eval()
+    if isinstance(poids, dict) and "reseaux" in poids:
+        ensemble = Reseaux(poids["reseaux"], poids["tirs"])
+    else:
+        ensemble = Reseaux(poids if isinstance(poids, list) else [poids])
+    return ensemble.to(appareil).eval()
 
 
 @torch.no_grad()

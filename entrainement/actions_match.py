@@ -17,6 +17,10 @@ par `matchs_publics.py`. Le modèle retenu réunit quatre réseaux (`assembler`)
     ... entrainer a/ m0.pt --publics publics/ --pas 1500 --part 0.5 --graine 0
     ... entrainer a/ p0.pt --publics publics/ --pas-publics 2000 --pas 600 --part 0.25 --graine 0
     ... assembler actions_v3.pt m0.pt m1.pt p0.pt p1.pt
+    ... assembler actions_v5.pt actions_v3.pt --tirs actions_v4.pt
+
+Le dernier fichier garde les réseaux de `actions_v3.pt`, sauf pour les tirs, jugés par ceux de
+`actions_v4.pt` : même recette, réapprise sur les trajectoires du détecteur de ballon unique.
 """
 
 import argparse
@@ -224,9 +228,14 @@ def apprendre(reseau, moyenne, matchs, chances, pas, vitesse, hasard):
             print(k, f"perte {cout.item():.3f}", flush=True)
 
 
-def assembler(sortie, reseaux):
-    """Réunit plusieurs réseaux dans un seul fichier, voir `reseau.Reseaux`."""
-    torch.save([torch.load(c, map_location="cpu", weights_only=True) for c in reseaux], sortie)
+def assembler(sortie, reseaux, tirs=()):
+    """Réunit plusieurs réseaux, ou ensembles, dans un seul fichier, voir `reseau.Reseaux`."""
+
+    def lire(chemins):
+        lus = [torch.load(c, map_location="cpu", weights_only=True) for c in chemins]
+        return [poids for lu in lus for poids in (lu if isinstance(lu, list) else [lu])]
+
+    torch.save({"reseaux": lire(reseaux), "tirs": lire(tirs)} if tirs else lire(reseaux), sortie)
 
 
 def main():
@@ -251,13 +260,14 @@ def main():
     e = sous.add_parser("assembler")
     e.add_argument("sortie", type=Path)
     e.add_argument("reseaux", type=Path, nargs="+")
+    e.add_argument("--tirs", type=Path, nargs="+", default=[], help="réseaux qui jugent les tirs")
     args = parser.parse_args()
     if args.etape == "entrainer":
         reglages = (args.sans, args.pas, args.graine, args.publics, args.part, args.pas_publics)
         entrainer(args.dossier, args.sortie, *reglages)
         return
     if args.etape == "assembler":
-        assembler(args.sortie, args.reseaux)
+        assembler(args.sortie, args.reseaux, args.tirs)
         return
     refuser_reserves([args.match])
     resultat = json.loads(args.resultat.read_text(encoding="utf-8"))
