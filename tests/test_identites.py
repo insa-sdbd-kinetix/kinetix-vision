@@ -33,7 +33,7 @@ def piste(numero, debut, fin, x, vecteur, role=0, autre=0.0):
     return [[image, numero, x, role, autre, *vecteur] for image in range(debut, fin)]
 
 
-def lancer(lignes):
+def lancer(lignes, gardiens=()):
     d = np.array(lignes, dtype=float)
     d[:, 5:] += np.random.default_rng(0).normal(0, 0.05, d[:, 5:].shape)
     positions = np.column_stack([d[:, 2], np.full(len(d), 30.0)])
@@ -46,7 +46,7 @@ def lancer(lignes):
         positions,
         boites,
         d[:, 3].astype(int),
-        np.zeros(len(d), dtype=bool),
+        np.isin(d[:, 1], gardiens),
         vecteurs.astype(np.float32),
         d[:, 4],
         np.arange(len(d)),
@@ -65,6 +65,15 @@ def test_retrouve_deux_coequipiers_apres_un_trou():
     assert set(ids[d[:, 1] == 1]) == set(ids[d[:, 1] == 4])
     assert set(ids[d[:, 1] == 2]) == set(ids[d[:, 1] == 3])
     assert (roles == d[:, 3]).all()
+
+
+def test_gardien_du_cote_ou_son_equipe_defend():
+    """La couleur s'était trompée de côté : le gardien suit les joueurs, pas son premier rôle."""
+    lignes = piste(1, 0, 100, 30.0, A) + piste(2, 0, 100, 40.0, B)
+    lignes += piste(5, 0, 100, 60.0, C, role=1) + piste(6, 0, 100, 70.0, D, role=1)
+    lignes += piste(8, 0, 100, 5.0, D, role=1) + piste(9, 0, 100, 100.0, A, role=0)
+    d, _, roles = lancer(lignes, gardiens=(8, 9))
+    assert set(roles[d[:, 1] == 8]) == {0} and set(roles[d[:, 1] == 9]) == {1}
 
 
 def test_corrige_un_echange_au_croisement():

@@ -3,6 +3,7 @@ import numpy as np
 from vision.modules.equipes.equipes import (
     ARBITRE,
     descripteurs_maillots,
+    equipe_cote_gauche,
     etiqueter_equipes,
     gardiens,
     joueurs_pris_pour_arbitres,
@@ -13,6 +14,17 @@ from vision.modules.equipes.equipes import (
 
 DIMENSIONS = (105.0, 68.0)
 REGLAGES = {"penalite_changement": 5.0, "part_hors_lignes": 0.5, "marge_lignes_m": 0.3}
+
+
+def test_cote_gauche_malgre_un_defenseur_mal_reconnu():
+    # Équipe 0 à gauche ; le joueur le plus reculé de chaque côté porte la mauvaise étiquette
+    x = np.array([20.0, 30, 35, 40, 50, 45, 60, 65, 70, 85])
+    etiquettes = np.array([1, 0, 0, 0, 0, 1, 1, 1, 1, 0])
+    images = np.repeat(np.arange(5), len(x))
+    positions = np.column_stack([np.tile(x, 5), np.full(len(images), 30.0)])
+    exclus = np.zeros(len(images), dtype=bool)
+    args = (images, positions, np.tile(etiquettes, 5), exclus, (105.0, 68.0))
+    assert equipe_cote_gauche(*args) == 0
 
 
 def test_deux_maillots_distincts_sur_image_synthetique():

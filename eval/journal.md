@@ -3015,3 +3015,20 @@ Sa confiance est ensuite baissée (`avis.decalage: -0.7`) : seul, il est plus s�
   d'actions ont appris sur les trajectoires de l'ancien duo : à réapprendre sur les nouvelles.
 - **Essayé, non retenu** : le détecteur de l'étape 1 seul (6,0 % de faux sur TeamTrack, le drapeau) ; le duo
   `universel_v8.pt` + étape 1 (87,8 / 5,4 / 6,8 sur TeamTrack, deux fois plus de calcul) ; une baisse de -1,4 (77 % juste).
+
+### Gardiens rangés dans l'équipe adverse sur un extrait court : corrigé
+
+Trouvé en vérifiant le ballon : sur 4 minutes de 117093 (2e mi-temps, 30000 à 36000), les deux gardiens portaient l'équipe
+adverse. Le sens du jeu était alors inversé et l'analyse attribuait les actions à la mauvaise équipe.
+
+- **Cause** : la couleur seule confondait les deux maillots (40 000 détections d'un côté, 85 000 de l'autre). L'étape
+  suivante corrige les joueurs par l'apparence, mais les gardiens gardaient l'équipe donnée par la couleur.
+- **Correction** : le côté de chaque équipe est relu après cette étape, et chaque gardien prend l'équipe qui défend son but.
+- La règle du côté regarde aussi la position moyenne de l'équipe au lieu du seul joueur le plus reculé : 6 erreurs sur
+  1131 extraits de 30 s au lieu de 18. Seule, elle ne corrigeait pas cet extrait : ma première explication était fausse.
+
+| 6 extraits de 4 min, jamais appris | avant | après |
+|---|---:|---:|
+| Possession juste | 82,6 % | **97,2 %** |
+| Passes, bonne équipe | 78,6 % | **92,0 %** |
+| Passes, F1 | 0,895 | 0,890 |

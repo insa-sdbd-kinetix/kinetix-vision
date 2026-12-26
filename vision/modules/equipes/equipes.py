@@ -338,8 +338,9 @@ def gardiens(
 def equipe_cote_gauche(images, positions, etiquettes, exclus, dimensions):
     """Équipe qui défend le but de gauche (x = 0).
 
-    À chaque image, la personne la plus à gauche (gardiens exclus) est presque toujours un
-    défenseur de l'équipe de gauche (règle du hors-jeu) ; de même à droite.
+    À chaque image, l'équipe dont la position moyenne est la plus à gauche (gardiens exclus) a une
+    voix. Sur 1131 extraits de 30 s, 6 erreurs, contre 18 en ne regardant que la personne la plus
+    reculée de chaque côté (journal du 26/12).
 
     Returns
     -------
@@ -352,11 +353,10 @@ def equipe_cote_gauche(images, positions, etiquettes, exclus, dimensions):
     votes = np.zeros(2)
     for groupe in groupes_par_image(images):
         groupe = groupe[dedans[groupe]]
-        if len(groupe) < 3:
+        premiere = etiquettes[groupe] == 0
+        if min(premiere.sum(), (~premiere).sum()) < 2:
             continue
-        tri = groupe[np.argsort(x[groupe])]
-        votes[etiquettes[tri[0]]] += 1
-        votes[1 - etiquettes[tri[-1]]] += 1
+        votes[int(x[groupe][premiere].mean() > x[groupe][~premiere].mean())] += 1
     return int(np.argmax(votes))
 
 

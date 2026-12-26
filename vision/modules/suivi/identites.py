@@ -19,6 +19,7 @@ Idée de départ : GTA-Link (Sun et al., 2024, https://github.com/sjc042/gta-lin
 
 import numpy as np
 
+from vision.modules.equipes.equipes import equipe_cote_gauche
 from vision.modules.suivi.numeros import cumuler, meme_numero, probabilites
 
 AUTRE = 2  # non-joueur, même valeur que equipes.ARBITRE
@@ -803,8 +804,14 @@ def preparer(
     etats = equipe_par_apparence(
         images, ids, boites, apparences, autre, rangs, roles, fps, regl["penalite_equipe"]
     )
-    # Le gardien ne porte pas la couleur de son équipe : on garde celle de `roles_et_equipes`
-    etats[gardiens] = roles[gardiens]
+    # Le gardien ne porte pas la couleur de son équipe : il est du côté où elle défend. Côté relu
+    # ici, car l'apparence vient de corriger des maillots que la couleur seule confondait.
+    exclus = gardiens | (etats == AUTRE)
+    gauche = equipe_cote_gauche(images, positions, etats, exclus, dimensions)
+    for piste in np.unique(ids[gardiens]):
+        lui = gardiens & (ids == piste)
+        a_gauche = np.median(positions[lui, 0]) < dimensions[0] / 2
+        etats[lui] = gauche if a_gauche else 1 - gauche
     # Une piste qui change d'équipe devient plusieurs pistes
     pistes = suites(images, ids, etats)
     etats = rappeler_joueurs(
