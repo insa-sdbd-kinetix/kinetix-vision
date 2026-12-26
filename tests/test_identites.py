@@ -8,6 +8,7 @@ from vision.modules.suivi.identites import (
     peser,
     rattacher,
     regrouper,
+    ressembler_au_reste,
     reunir_blocs,
 )
 
@@ -257,3 +258,23 @@ def test_joueur_coupe_en_deux_groupes_malgre_un_intrus():
     interdit[[0, 2], [2, 0]] = True
     ensemble = reunir_blocs(groupes, (0 * poids, poids, interdit), longueurs, reglages)
     assert ensemble.tolist() == groupes.tolist()
+
+
+def test_morceau_juge_sur_les_autres_minutes():
+    # Deux coéquipiers bien distincts, vus dans trois blocs ; au 3e, leurs morceaux sont échangés
+    hasard = np.random.default_rng(0)
+    joueurs = np.tile([0, 1], 30)
+    milieux = np.repeat(np.arange(30), 2) * 30.0
+    traits = np.eye(8)[joueurs] + hasard.normal(0, 0.1, (60, 8))
+    groupes = np.where(milieux >= 600, 1 - joueurs, joueurs)
+    reglages = {"bloc_s": 300, "poids": 0.2, "ecart_max": 40}
+    vignettes, equipes = np.full(60, 20.0), np.zeros(60, dtype=int)
+
+    avis = ressembler_au_reste(traits * 20, vignettes, equipes, milieux, groupes, reglages)
+    fin = milieux >= 600
+    assert (avis[fin].argmax(axis=1) == joueurs[fin]).all()
+    assert avis.max() == 0 and avis.min() >= -0.2 * 40
+
+    # Extrait d'un seul bloc : rien pour apprendre, aucun avis
+    court = ressembler_au_reste(traits * 20, vignettes, equipes, milieux / 10, groupes, reglages)
+    assert not court.any()

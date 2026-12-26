@@ -2951,3 +2951,22 @@ dont 15 de secondes mi-temps) et toujours les 7 matchs de Bundesliga.
 - Seuils réglés sur les 30 tranches seulement : `tir` 0,2 -> 0,24 et `sortie` 0,15 -> 0,2. Moins de sorties inventées.
 - **Tirs : le gain n'est pas net.** Plus de tirs trouvés, mais aussi plus d'annonces fausses.
 - **Essayé, sans suite** : faire voter ensemble les anciens et les nouveaux réseaux (passes F1 0,836 contre 0,838).
+
+### Identités : chaque morceau comparé au reste du match, retenu
+
+Sur les secondes mi-temps, les échanges longs se font presque tous entre coéquipiers qui se ressemblent (moins de 0,5 % du
+temps entre équipes). Le programme comparait les morceaux deux à deux. Une fois les groupes faits, chaque joueur a
+pourtant des centaines de vignettes : `ressembler_au_reste` apprend, dans chaque équipe et sans annotation, ce qui le
+distingue de ses coéquipiers, puis donne un avis sur chaque morceau. Un morceau n'est jamais jugé sur ses propres cinq
+minutes : une erreur ne peut pas se confirmer elle-même. L'avis s'ajoute aux preuves de `rattacher`, trois tours.
+
+| IDF1 en mètres | avant | après |
+|---|---:|---:|
+| 5 secondes mi-temps d'entraînement | 0,859 | **0,875** (les cinq montent) |
+| 5 premières mi-temps d'entraînement | 0,932 | 0,933 |
+| À l'aveugle, 117093, 45 min | 0,907 | **0,928** |
+| À l'aveugle, 132877, 45 min | 0,947 | **0,952** |
+
+- Réglé sur les secondes mi-temps d'entraînement : plateau de 0,1 à 0,4 pour le poids, de 120 à 600 s pour les blocs.
+- Environ 10 s de calcul de plus par mi-temps, sans carte graphique. Aucun effet sur un extrait de moins de 5 minutes.
+- **Reste à faire** : en seconde mi-temps, 6 à 12 % du temps de jeu porte encore le nom d'un autre joueur.

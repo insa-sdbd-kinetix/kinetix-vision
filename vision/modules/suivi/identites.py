@@ -22,6 +22,7 @@ import numpy as np
 from vision.modules.suivi.numeros import cumuler, meme_numero, probabilites
 
 AUTRE = 2  # non-joueur, même valeur que equipes.ARBITRE
+VIGNETTES_JOUEUR = 100  # vues ailleurs dans le match, pour connaître un joueur
 FENETRE_S = 0.5  # durée utilisée pour la vitesse au bout d'un morceau
 
 
@@ -461,7 +462,9 @@ def regrouper(matrices, reglages, lus=None):
     return groupe
 
 
-def rattacher(groupes, matrices, longueurs, fps, reglages, lus=None, ecartes=(), tours=10):
+def rattacher(
+    groupes, matrices, longueurs, fps, reglages, lus=None, ecartes=(), tours=10, avis=None
+):
     """Rend chaque morceau au joueur le plus probable parmi ceux qu'on ne voit pas ailleurs.
 
     `regrouper` laisse des morceaux seuls, qui deviennent des joueurs en trop. Or une équipe a
@@ -487,6 +490,8 @@ def rattacher(groupes, matrices, longueurs, fps, reglages, lus=None, ecartes=(),
         Groupes qui ne sont pas des joueurs : ils ne donnent et ne reçoivent rien.
     tours : int, optional
         Passages au plus sur tous les morceaux.
+    avis : np.ndarray or None, optional
+        Résultat (n, g) de `ressembler_au_reste`, ajouté à la preuve.
 
     Returns
     -------
@@ -515,6 +520,8 @@ def rattacher(groupes, matrices, longueurs, fps, reglages, lus=None, ecartes=(),
             connu = poids_groupe[i] > 1e-9
             score[connu] = preuve[i, connu] / poids_groupe[i, connu]
             score += reglages["poids_presence"] * np.log1p(np.maximum(reste, 0))
+            if avis is not None:
+                score += avis[i]
             if lus is not None:
                 autres = maillots.copy()
                 autres[ici] -= lus[i]
@@ -539,6 +546,64 @@ def rattacher(groupes, matrices, longueurs, fps, reglages, lus=None, ecartes=(),
         if not deplaces:
             break
     return noms[g]
+
+
+def ressembler_au_reste(sommes, vignettes, equipes, milieux, groupes, reglages, ecartes=()):
+    """Compare chaque morceau à ce que chaque joueur montre dans le reste du match.
+
+    `regrouper` compare les morceaux deux à deux. Une fois les groupes faits, chaque joueur a des
+    centaines de vignettes : on apprend alors, dans chaque équipe, ce qui le distingue de ses
+    coéquipiers (analyse discriminante). Un morceau n'est jamais jugé sur son propre moment du
+    match : une erreur de suite ne peut pas se confirmer elle-même.
+
+    Parameters
+    ----------
+    sommes : np.ndarray
+        Somme (n, d) des descripteurs des vignettes de chaque morceau.
+    vignettes, equipes, milieux : np.ndarray
+        Nombre de vignettes, équipe et milieu en secondes (n,) de chaque morceau.
+    groupes, ecartes
+        Voir `rattacher`.
+    reglages : dict
+        Section `reste` des réglages : `bloc_s`, `poids`, `ecart_max`.
+
+    Returns
+    -------
+    np.ndarray
+        Avis (n, g) de chaque morceau sur chaque groupe, dans l'ordre de `np.unique(groupes)` :
+        0 pour le plus ressemblant, négatif pour les autres.
+    """
+    noms, g = np.unique(groupes, return_inverse=True)
+    avis = np.zeros((len(groupes), len(noms)))
+    moyennes = sommes / np.maximum(vignettes, 1)[:, None]
+    blocs = (milieux // reglages["bloc_s"]).astype(int)
+    appris = (vignettes > 0) & ~np.isin(groupes, list(ecartes))
+    for equipe, bloc in {(e, b) for e, b in zip(equipes, blocs, strict=True)}:
+        ailleurs = np.flatnonzero(appris & (equipes == equipe) & (blocs != bloc))
+        juges = np.flatnonzero((vignettes > 0) & (equipes == equipe) & (blocs == bloc))
+        total = np.bincount(g[ailleurs], vignettes[ailleurs], len(noms))
+        connus = np.flatnonzero(total >= VIGNETTES_JOUEUR)
+        if len(connus) < 2:
+            continue
+        centres = np.zeros((len(noms), sommes.shape[1]))
+        np.add.at(centres, g[ailleurs], sommes[ailleurs])
+        centres /= np.maximum(total, 1)[:, None]
+        # Ce qui change d'un morceau à l'autre chez un même joueur : pose, ombre, distance
+        poids = np.minimum(vignettes[ailleurs], 50)
+        reste = (moyennes[ailleurs] - centres[g[ailleurs]]) * np.sqrt(poids)[:, None]
+        dispersion = reste.T @ reste / poids.sum()
+        ajout = 0.3 * np.trace(dispersion) / len(dispersion) + 1e-9
+        dispersion += ajout * np.eye(len(dispersion))
+        base = np.linalg.cholesky(np.linalg.inv(dispersion))
+        x, y = moyennes[juges] @ base, centres[connus] @ base
+        carres = (x**2).sum(axis=1)[:, None] + (y**2).sum(axis=1)[None] - 2 * x @ y.T
+        ecart = np.minimum((carres - carres.min(axis=1)[:, None]) / 2, reglages["ecart_max"])
+        ecart *= np.sqrt(np.minimum(vignettes[juges] / 20, 1))[:, None]
+        # Joueur trop peu vu pour être connu, un remplaçant par exemple : avis moyen
+        lignes = np.repeat(-ecart.mean(axis=1)[:, None], len(noms), axis=1)
+        lignes[:, connus] = -ecart
+        avis[juges] = reglages["poids"] * lignes
+    return avis
 
 
 def reunir_blocs(groupes, matrices, longueurs, reglages, lus=None, ecartes=()):
@@ -961,6 +1026,17 @@ def identifier(
         groupes = rattacher(groupes, matrices, longueurs, fps, reglages, lus, ecartes)
         groupes = reunir_blocs(groupes, matrices, longueurs, reglages, lus, ecartes)
         groupes = rattacher(groupes, matrices, longueurs, fps, reglages, lus, ecartes)
+        if "reste" in reglages:
+            utiles = (rangs[j] >= 0) & (morceaux >= 0)
+            sommes = np.zeros((len(longueurs), apparences.shape[1]))
+            np.add.at(sommes, morceaux[utiles], apparences[rangs[j][utiles]])
+            milieux = (resume["debut"] + resume["fin"]) / 2 / fps
+            decrits = (sommes, resume["vignettes"], resume["equipe"], milieux)
+            for _ in range(reglages["reste"]["tours"]):
+                avis = ressembler_au_reste(*decrits, groupes, reglages["reste"], ecartes)
+                groupes = rattacher(
+                    groupes, matrices, longueurs, fps, reglages, lus, ecartes, avis=avis
+                )
         bruts[j] = attribuer(images[j], pistes[j], morceaux, groupes, resume["debut"])
         ecartees = j[np.isin(bruts[j], ecartes)]
         etats[ecartees] = AUTRE

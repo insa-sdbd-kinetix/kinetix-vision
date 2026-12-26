@@ -85,6 +85,13 @@ identites:            # qui est qui sur tout l'extrait (vision/modules/suivi/ide
   memoire_s: 60             # entre deux morceaux plus éloignés, la preuve compte moins
   poids_presence: 2.0       # morceau resté seul : rendu au joueur absent, vu longtemps de préférence
   part_bloc: 0.6            # deux groupes réunis si l'un est absent de l'autre au moins cette part du temps
+  # Morceau comparé à ce que chaque joueur montre dans les autres minutes (26/12) : sans effet sur
+  # un extrait de moins d'un bloc. Réglé sur 5 mi-temps, contrôlé sur 5 autres.
+  reste:
+    bloc_s: 300             # un morceau n'est jamais jugé sur son propre bloc ; pareil de 120 à 600
+    poids: 0.2              # plateau de 0,1 à 0,4
+    ecart_max: 40           # écart au joueur le plus ressemblant, en log des chances
+    tours: 3
   # Personne écartée des joueurs : distance au maillot (1 = joueur médian) + proba non-joueur.
   # Sur 4 matchs : vrais joueurs 1,28 au plus, intrus 1,45 au moins.
   etrangete_max: 1.35
