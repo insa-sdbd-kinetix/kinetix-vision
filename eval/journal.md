@@ -3177,3 +3177,29 @@ Autres essais, non retenus :
   tirs, autres graines) : F1 des tirs de 0,612 à 0,630 contre 0,615, dans l'écart entre graines.
   Un vote de 8 réseaux donne 32 tirs justes sur 50 sur les 22 extraits jamais appris, contre 33
   sur 50.
+
+### Le ballon jugé dans l'image : la mesure en mètres exagérait les faux
+
+Le tableau ci-dessus juge le ballon en mètres (faux à plus de 4 m de l'annotation). Dans l'image,
+sur les 669 faux de l'entraînement, 532 sont pourtant tout près du vrai ballon. La caméra est
+rasante : au fond du terrain, quelques pixels de hauteur font plusieurs mètres.
+
+Nouvelle mesure : l'écart dans l'image, ramené à l'échelle du lieu. Juste à moins de 2 m, à ± 10
+images de l'événement. Hors sorties et touches, où le ballon est en main ou hors du terrain.
+
+| Ballon pendant le jeu | Juste | Faux | Absent |
+|---|---:|---:|---:|
+| Entraînement (7 731 événements) | 94,9 % | 2,4 % | 2,7 % |
+| Jamais appris (3 407 événements) | 96,7 % | 2,0 % | 1,3 % |
+
+Le seuil compte : sur les matchs jamais appris, 9,0 % des ballons sont à plus de 1 m et 0,6 % à
+plus de 4 m. Points faibles, avec peu d'exemples : les têtes (3 faux sur 5), les contres (6 sur 52)
+et les tirs (4 sur 36). Aux sorties, 48 % des ballons sont à plus de 2 m de l'annotation.
+
+La correction des arrêts reste écartée : dans l'image aussi, les faux augmentent un peu (4,2 à
+4,6 % sur tous les événements jamais appris) et les actions n'y gagnent rien.
+
+**Position en mètres.** Le bas de notre boîte tombe au niveau des pieds du joueur qui conduit le
+ballon (écart médian de 0 à 0,4 m en profondeur). L'annotation place le ballon plus loin que ces
+pieds : 0,6 à 2,6 m sur l'entraînement, 0,5 à 1,3 m sur les matchs jamais appris. Projeter le
+centre de la boîte rapprocherait de l'annotation, mais écarterait le ballon des pieds : non retenu.
