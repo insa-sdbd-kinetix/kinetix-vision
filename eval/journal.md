@@ -3110,3 +3110,22 @@ récupérations annoncées pour 1 187 vraies sur les 24 tranches d'entraînement
   sont reperdues ou sorties aussitôt (contre, tête, dégagement) : ce sont les plus ratées, 18 % trouvées contre 38 % pour les autres.
 - **Essayé, non retenu** : une habitude qui dépend du temps écoulé (rien de plus) ; aucune habitude (44 % trouvées, mais 45 %
   justes et bonne équipe à 90,6 %) ; ne compter que les changements où l'équipe garde le ballon (F1 0,33 contre 0,36).
+
+### Confirmation sur 80 minutes nouvelles : récupérations confirmées, tirs en partie, un but mal daté
+
+Les 1res mi-temps de 117093 et 132877 (8 tranches de 10 min, à partir de la 4e minute), jamais apprises ni regardées jusqu'ici.
+
+| | avant (v3, but cherché à 180 s) | v5, but cherché à 60 s | + enchaînement à 0,4 (**livré**) |
+|---|---:|---:|---:|
+| Passes F1 | 0,875 | 0,874 | 0,874 |
+| Passes données à la bonne équipe | 93,9 % | 94,3 % | **94,4 %** |
+| Récupérations justes / trouvées | 54 / 37 % | 54 / 37 % | 51 / **47 %** |
+| Tirs justes / annoncés (26 vrais) | 20 / 35 | 20 / 32 | 20 / **31** |
+| Buts justes / annoncés (4 vrais) | **4 / 4** | 3 / 4 | 3 / 4 |
+
+- **Récupérations : confirmé.** Dix points de plus trouvés, trois points de précision en moins.
+- **Tirs : le gain est réel mais plus petit qu'annoncé.** Ici 15 -> 11 faux tirs. Avec les 67 min précédentes : 31 -> 17, donc
+  presque moitié moins, et non trois fois moins comme l'écrit le titre du commit `8114018`. Un vrai tir sur 34 est perdu.
+- **Un but recule.** Sur 132877, l'engagement vient 122 s après le but : la limite notée plus haut. Le but est trouvé, mais daté
+  1 min 31 trop tard. Chercher plus loin seulement si rien n'est trouvé dans les 60 s le rattraperait, mais ramène 1 à 2
+  buts sur 13 datés plus d'une minute trop tôt sur l'entraînement. Non retenu : 60 s reste le meilleur choix connu.
