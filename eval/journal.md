@@ -3139,4 +3139,41 @@ On ne marque pas directement sur une touche : elle ne peut donc plus être un ti
 
 - **Essayé, non retenu** : exiger une note plus forte quand le but est vu sous un angle fermé, d'où partent les centres. Sur 20
   réglages, le F1 des tirs va de 0,595 à 0,633 contre 0,615 sans la règle, et le sens change d'un match à l'autre.
+- **Essayé, non retenu** : écarter un tir quand la note « centre » du réseau domine. Sur 18 réglages, F1 de 0,579 à 0,632 : même
+  plafond. Les règles n'apportent plus rien aux tirs, la limite est dans ce que le réseau a appris.
 - Sur les 43 tirs manqués, le ballon est peu ou mal vu à la frappe 23 fois (moins des trois quarts des images à 1 s près).
+
+### Ballon effacé pendant les arrêts : correction essayée, non retenue
+
+Sur les matchs d'entraînement, 28 % des passes manquées (674) viennent de 211 contacts où le
+ballon n'est presque pas montré. Pourtant, dans 91 % de ces cas, le détecteur propose un ballon à
+moins de 4 m du vrai. Sur 196 contacts suivis étape par étape, la règle des arrêts de jeu en efface
+57, dont 53 avec une confiance d'au moins 0,3.
+
+Correction essayée : dans un passage retiré, garder les images où le ballon est bien vu
+(confiance relative d'au moins 0,5).
+
+| | Sans | Avec |
+|---|---:|---:|
+| Entraînement (24 tranches), F1 des passes | 0,852 | 0,853 |
+| Entraînement, récupérations trouvées | 37,6 % | 38,5 % |
+| Entraînement, ballon juste / faux aux événements | 88,0 / 8,1 % | 88,9 / 8,5 % |
+| Jamais appris (22 extraits), F1 des passes | 0,877 | 0,877 |
+| Jamais appris, tirs justes / annoncés (43 vrais) | 33 / 50 | 32 / 49 |
+| Jamais appris, ballon juste / faux aux événements | 93,1 / 4,6 % | 93,4 / 5,1 % |
+
+Lecture : sur les matchs jamais appris, le ballon est un peu plus souvent montré, mais plus souvent
+faux aussi, et les actions n'y gagnent rien. C1 et C2 au pixel ne changent pas. Sur TeamTrack, un
+clip passe de 3,3 à 4,1 % de faux ballons. La priorité est de ne pas se tromper de ballon : la règle
+reste telle quelle.
+
+Autres essais, non retenus :
+
+- Desserrer le filtre des ballons incertains ou le coût d'une trajectoire (13 réglages,
+  entraînement) : au plus 95,8 % de ballons justes au lieu de 94,4 %, mais 1,8 % de faux au lieu de
+  1,2 % et 27 % d'images avec un ballon inventé pendant les arrêts au lieu de 21 %.
+- Accepter plus facilement une passe quand le ballon est caché : au mieux +0,002 de F1.
+- Réseaux d'actions spécialisés dans les tirs (tirs pesés 4 fois plus, fenêtres centrées sur les
+  tirs, autres graines) : F1 des tirs de 0,612 à 0,630 contre 0,615, dans l'écart entre graines.
+  Un vote de 8 réseaux donne 32 tirs justes sur 50 sur les 22 extraits jamais appris, contre 33
+  sur 50.
