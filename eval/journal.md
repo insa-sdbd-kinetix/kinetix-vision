@@ -3129,3 +3129,14 @@ Les 1res mi-temps de 117093 et 132877 (8 tranches de 10 min, à partir de la 4e 
 - **Un but recule.** Sur 132877, l'engagement vient 122 s après le but : la limite notée plus haut. Le but est trouvé, mais daté
   1 min 31 trop tard. Chercher plus loin seulement si rien n'est trouvé dans les 60 s le rattraperait, mais ramène 1 à 2
   buts sur 13 datés plus d'une minute trop tôt sur l'entraînement. Non retenu : 60 s reste le meilleur choix connu.
+
+### Faux tirs : une touche lancée vers le but n'en est plus un
+
+Sur les 24 tranches d'entraînement (match retiré), 44 tirs annoncés sont faux : surtout des centres (13) et des
+passes (11), et 3 touches. Pour ces touches, la note de tir du réseau est presque nulle, mais son refus ne s'appliquait pas : les touches sont ajoutées après lui.
+On ne marque pas directement sur une touche : elle ne peut donc plus être un tir. Tirs justes / annoncés : 68 / 112 -> 68 /
+**110**, le reste ne bouge pas.
+
+- **Essayé, non retenu** : exiger une note plus forte quand le but est vu sous un angle fermé, d'où partent les centres. Sur 20
+  réglages, le F1 des tirs va de 0,595 à 0,633 contre 0,615 sans la règle, et le sens change d'un match à l'autre.
+- Sur les 43 tirs manqués, le ballon est peu ou mal vu à la frappe 23 fois (moins des trois quarts des images à 1 s près).

@@ -893,7 +893,7 @@ def actions(
         lance = lances is not None and (debut, fin, joueur) in lances
         vitesse = vitesse_apres(ballon_m, vu, fin, fps)
         tir = vise_le_but(depart, vitesse, sens[equipe], dimensions, reglages)
-        if genres[k] == "corner":
+        if genres[k] in ("corner", "touche"):  # on ne marque pas directement sur une touche
             tir = False
         if (lance or lances is None) and (tir or (debut, fin, joueur) in tirs):
             frappe = {"type": "tir", "image": fin, "image_fin": fin, "depart": depart, **commun}

@@ -286,6 +286,18 @@ def test_ballon_lance_d_une_touche_ne_sort_pas_en_vol(reglages):
     assert len(dehors) == 1 and dehors[0] < 250
 
 
+def test_une_touche_vers_le_but_n_est_pas_un_tir(reglages):
+    n = 400
+    positions = np.repeat(JOUEURS[None], n, axis=0)
+    positions[:, 2] = 20.0, -0.3
+    ballon_m = np.repeat([[20.0, -0.3]], n, axis=0)
+    ballon_m[300:340] = np.linspace([20.0, -0.3], [1.0, 34.0], 40)  # lancé droit vers le but
+    liste = [(0, 50, 1), (250, 300, 2), (345, 399, 0)]
+    sens = sens_attaque(positions, EQUIPES, TERRAIN[0])
+    reste = (EQUIPES, positions, ballon_m, np.ones(n, dtype=bool), sens, TERRAIN, FPS, reglages)
+    assert "tir" not in [a["type"] for a in actions(liste, *reste, [liste[1]])]
+
+
 def test_but_deduit_de_l_engagement(reglages):
     """Tir à l'image 100, puis tout le monde dans son camp et l'équipe 1 au centre à 1000."""
     equipes = np.repeat([0, 1], 8)
