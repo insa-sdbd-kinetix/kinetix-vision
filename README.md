@@ -92,14 +92,15 @@ suivi de son identifiant de suivi : « ?8 » n'est pas le numéro 8.
 `home` et `away` sont les deux équipes du résultat : le programme ne sait pas laquelle reçoit. Un
 extrait doit tenir dans une seule mi-temps, car le sens d'attaque est supposé fixe.
 
-Fiabilité mesurée sur des mi-temps jamais apprises (`eval/journal.md`, entrée du 25/12). Les passes, la
-possession, les touches, les buts et les tirs viennent d'un contrôle à l'aveugle sur 93 min :
+Fiabilité mesurée sur des mi-temps jamais apprises (`eval/journal.md`, entrées du 25 et du 26/12). Les
+actions viennent de quatre mi-temps entières de deux matchs :
 
 - bonne : possession (96 % à la bonne équipe), distances (2 % d'écart par joueur), vitesses, forme du
   bloc ;
-- correcte : passes (87 % des passes annoncées sont vraies, 86 % des vraies sont trouvées, et 84 à 89 %
-  sont données au bon joueur), touches (22 justes sur 29 annoncées, 32 vraies) ;
-- à vérifier sur la vidéo : buts (3 justes sur 3 annoncés, 4 vrais : trop peu de cas pour conclure), tirs
-  (12 justes sur 26 annoncés, 26 vrais), sorties et récupérations (moins d'une sur deux) ;
+- correcte : passes (88 % des passes annoncées sont vraies, 86 % des vraies sont trouvées, et 84 à 89 %
+  sont données au bon joueur), touches (49 justes sur 60 annoncées, 70 vraies) ;
+- à vérifier sur la vidéo : buts (7 justes sur 7 annoncés, 8 vrais : trop peu de cas pour conclure), tirs
+  (38 justes sur 79 annoncés, 56 vrais), sorties (79 justes sur 120, 145 vraies) et récupérations (la
+  moitié de celles annoncées sont vraies) ;
 - numéros de maillot : pas de faux sur les extraits mesurés, mais un numéro lu pour un joueur sur trois
   en 4 minutes.

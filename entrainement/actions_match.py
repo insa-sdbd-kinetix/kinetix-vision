@@ -16,7 +16,7 @@ par `matchs_publics.py`. Le modèle retenu réunit quatre réseaux (`assembler`)
 
     ... entrainer a/ m0.pt --publics publics/ --pas 1500 --part 0.5 --graine 0
     ... entrainer a/ p0.pt --publics publics/ --pas-publics 2000 --pas 600 --part 0.25 --graine 0
-    ... assembler actions_v2.pt m0.pt m1.pt p0.pt p1.pt
+    ... assembler actions_v3.pt m0.pt m1.pt p0.pt p1.pt
 """
 
 import argparse

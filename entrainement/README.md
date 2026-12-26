@@ -15,7 +15,7 @@ Huit fichiers, jamais dans Git, à placer sous `donnees/modeles/` sur chaque pos
 | `ballon_kinetix/mains_v2.pt` | Ballon tenu par le gardien ou le lanceur d'une touche (ResNet18, 45 Mo) | `ballon_tenu.py` |
 | `apparence/apparence.pt` | Équipes, identités, non-joueurs (ResNet18) | `apparence_joueurs.py` |
 | `numeros/numeros.pt` | Numéros de maillot (petit réseau, 3 Mo) | `numeros_maillots.py` |
-| `actions/actions_v2.pt` | Qui touche le ballon : passes, conduites, tirs, sorties (4 petits réseaux, 14 Mo) | `actions_match.py`, `matchs_publics.py` |
+| `actions/actions_v3.pt` | Qui touche le ballon : passes, conduites, tirs, sorties (4 petits réseaux, 14 Mo) | `actions_match.py`, `matchs_publics.py` |
 
 Après un changement du modèle d'apparence ou du suivi, relancer `run.py --sauver-suivi` sur les
 matchs annotés, puis `identites.py`, et recopier les coefficients dans `configs/football.yaml`.
@@ -82,7 +82,7 @@ python entrainement/ballon_tenu.py entrainer <dossier> mains_v2.pt --validation 
 
 Un petit réseau lit 15 s de trajectoires (boîtes, positions, ballon), jamais l'image. Il apprend sur les
 résultats de `run.py`, avec leurs erreurs, et sur les actions annotées de SoccerTrack v2. Les matchs de
-mesure sont refusés. Sans `actions_v2.pt`, `analyser.py` revient aux règles.
+mesure sont refusés. Sans `actions_v3.pt`, `analyser.py` revient aux règles.
 
 Nos vidéos n'ont que 37 tirs. `matchs_publics.py` ajoute 7 matchs de Bundesliga (jeu IDSSE : positions et
 actions, sans vidéo, 171 tirs), vus par une caméra simulée. Source à citer : Bassek et al. (2025), *An
@@ -99,5 +99,5 @@ python entrainement/actions_match.py entrainer <dossier> controle.pt --sans 1185
 python entrainement/actions_match.py entrainer <dossier> m0.pt --publics <publics> --pas 1500 --graine 0
 python entrainement/actions_match.py entrainer <dossier> p0.pt --publics <publics> --pas-publics 2000 \
     --pas 600 --part 0.25 --graine 0
-python entrainement/actions_match.py assembler actions_v2.pt m0.pt m1.pt p0.pt p1.pt
+python entrainement/actions_match.py assembler actions_v3.pt m0.pt m1.pt p0.pt p1.pt
 ```

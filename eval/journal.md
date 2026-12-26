@@ -2925,3 +2925,29 @@ d'entraînement : 86,1 % juste, 8,0 % faux, 6,0 % absent.
 - **Une partie des « faux » n'en sont pas** : la moitié sont à 4-6 m (précision de l'annotation), et loin du fond, dans
   78 % des faux à plus de 6 m, le ballon est bien trouvé mais en l'air, donc mal placé au sol.
 - **Agrandir plus ne sert à rien** : tuiles de 213 ou 160 px au lieu de 320 sur cette bande, même résultat.
+
+### Identités : contrôle sur cinq vraies secondes mi-temps
+
+Les positions annotées des secondes mi-temps des 5 matchs d'entraînement (45 à 49 min chacune, avec les vrais
+remplacements) sont maintenant utilisables. IDF1 en mètres du code livré : **0,859** en moyenne (0,81 à 0,90), contre
+0,93 en première mi-temps. L'échange de fins de parcours y fait perdre 1 point (0,846) : piste fermée. La seconde
+mi-temps est le point faible des statistiques par joueur, et on a maintenant de quoi régler dessus.
+
+### Actions réapprises sur 32 tranches de match : retenu
+
+Les mêmes quatre petits réseaux (`actions_v3.pt`), appris sur les cinq matchs d'entraînement presque entiers (32 tranches,
+dont 15 de secondes mi-temps) et toujours les 7 matchs de Bundesliga.
+
+| | 30 tranches, match retiré : avant | après | 4 mi-temps jamais apprises : avant | après |
+|---|---:|---:|---:|---:|
+| Passes, précision / rappel | 84,2 / 82,1 % | 85,4 / 82,4 % | 86,8 / 86,4 % | **88,3 / 86,5 %** |
+| Passes, bonne équipe | 92,6 % | 93,1 % | 93,0 % | 93,7 % |
+| Récupérations, précision / rappel | 47,5 / 28,5 % | 52,9 / 29,6 % | 48,2 / 37,7 % | 51,9 / 36,0 % |
+| Tirs justes / annoncés / vrais | 90 / 173 / 158 | 93 / 197 / 158 | 33 / 63 / 56 | 38 / 79 / 56 |
+| Buts | 13 / 21 / 22 | 12 / 21 / 22 | 7 / 7 / 8 | 7 / 7 / 8 |
+| Sorties | 204 / 371 / 390 | 193 / 315 / 390 | 75 / 126 / 145 | **79 / 120 / 145** |
+| Touches | 129 / 168 / 198 | 126 / 165 / 198 | 49 / 59 / 70 | 49 / 60 / 70 |
+
+- Seuils réglés sur les 30 tranches seulement : `tir` 0,2 -> 0,24 et `sortie` 0,15 -> 0,2. Moins de sorties inventées.
+- **Tirs : le gain n'est pas net.** Plus de tirs trouvés, mais aussi plus d'annonces fausses.
+- **Essayé, sans suite** : faire voter ensemble les anciens et les nouveaux réseaux (passes F1 0,836 contre 0,838).
