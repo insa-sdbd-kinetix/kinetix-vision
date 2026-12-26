@@ -3089,3 +3089,24 @@ sur 18 extraits de matchs non appris, ni les passes ni les tirs ne reculent.
 - **Récupérations** : aucun progrès, environ 3 sur 10 trouvées. Les anciennes trajectoires n'expliquaient donc pas leur
   baisse avec le nouveau ballon.
 - **Essayé, non retenu** : la moyenne des huit réseaux (0,856, comme v4 seul).
+
+### Récupérations : la règle d'enchaînement effaçait les vrais changements d'équipe
+
+Pour choisir qui touche le ballon, le programme mêle la note du réseau et une habitude du jeu : après une passe, c'est un
+équipier 4 fois sur 5 (`ENCHAINEMENTS`). Suivie à la lettre, l'habitude l'emportait souvent sur ce que voyait le réseau : 688
+récupérations annoncées pour 1 187 vraies sur les 24 tranches d'entraînement. Elle ne compte plus que pour 0,4
+(`FORCE_ENCHAINEMENTS`), valeur choisie sur l'entraînement, match retiré.
+
+| Récupérations justes / trouvées, à 2 s près | avant | après |
+|---|---:|---:|
+| Entraînement, 24 tranches, match retiré | 51 / 30 % | 50 / **37 %** |
+| 14 extraits de 117093 et 132877, jamais appris, 67 min | 47 / 38 % | **50 / 44 %** |
+| Mêmes extraits : passes données à la bonne équipe | 91,9 % | **92,7 %** |
+
+- Le rappel monte sur chacun des 5 matchs d'entraînement et ne baisse sur aucun des 14 extraits, ni sur C1, C2 et les deux
+  autres vidéos de 4 min (132877 : 36 -> 64 %). Passes, possession, tirs, buts et sorties ne bougent pas.
+- **La mesure est sévère.** Nous datons la récupération au premier contact, l'annotation à la première action qui suit : à 5 s
+  près, 71 % des récupérations annoncées sur l'entraînement étaient justes, avant ce réglage. Et 38 % des récupérations annotées
+  sont reperdues ou sorties aussitôt (contre, tête, dégagement) : ce sont les plus ratées, 18 % trouvées contre 38 % pour les autres.
+- **Essayé, non retenu** : une habitude qui dépend du temps écoulé (rien de plus) ; aucune habitude (44 % trouvées, mais 45 %
+  justes et bonne équipe à 90,6 %) ; ne compter que les changements où l'équipe garde le ballon (F1 0,33 contre 0,36).

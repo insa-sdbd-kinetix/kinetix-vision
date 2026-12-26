@@ -100,6 +100,13 @@ def test_suite_de_joueurs_corrige_un_contact_douteux():
     assert suite_de_joueurs([], np.zeros((0, 3)), np.array([0, 1, 0])).tolist() == []
 
 
+def test_suite_de_joueurs_garde_une_recuperation_nette():
+    """L'adversaire est nettement mieux noté que l'équipier : le ballon a changé de camp."""
+    contacts = [(0, "lance"), (40, "conduite"), (60, "lance")]
+    parts = np.array([[0.9, 0.05, 0.05], [0.05, 0.3, 0.65], [0.05, 0.3, 0.65]])
+    assert suite_de_joueurs(contacts, parts, np.array([0, 0, 1])).tolist() == [0, 2, 2]
+
+
 def test_possessions_lues_dans_les_notes():
     n = 300
     genres, qui = np.zeros((n, len(GENRES))), np.zeros((n, 3))

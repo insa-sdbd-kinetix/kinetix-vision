@@ -42,6 +42,9 @@ ENCHAINEMENTS = {
     "defense": (0.35, 0.35, 0.30),
 }
 COEQUIPIERS = 4  # parmi les dix joueurs proches du ballon
+# Suivre ces parts à la lettre efface les vrais changements d'équipe. À 0,4 : 37 % des récupérations
+# trouvées au lieu de 30 %, aussi souvent justes, mieux sur chacun des 5 matchs (retiré)
+FORCE_ENCHAINEMENTS = 0.4
 
 
 def pente(valeurs, k):
@@ -289,7 +292,7 @@ def suite_de_joueurs(contacts, parts, equipes, oubli=250):
         else:
             lui, equipier, adversaire = ENCHAINEMENTS[genre]
             chances = np.where(meme_equipe, equipier / COEQUIPIERS, adversaire / (COEQUIPIERS + 1))
-            passage = np.log(np.where(meme_joueur, lui, chances))
+            passage = FORCE_ENCHAINEMENTS * np.log(np.where(meme_joueur, lui, chances))
         choix = total[:, None] + passage
         origines.append(choix.argmax(axis=0))
         total = choix.max(axis=0) + notes[k]
