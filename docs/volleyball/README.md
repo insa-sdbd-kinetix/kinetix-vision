@@ -12,6 +12,8 @@ Objectif de démonstration avant le 5 janvier 2027 : analyser un extrait de voll
 
 ## État de la branche
 
+**27 décembre 2026 · Calibration.** La [décision D64](D64-calibration.md) retient la géométrie adaptative pour le MVP. Les six vues respectent la cible moyenne sur les points mesurés. L’intégration au service Vision et la validation sur un match inédit restent à faire. Voir la [progression](PROGRESSION.md) pour reprendre les essais.
+
 Le socle examiné est le commit `8460bbd` de `kinetix-vision`. Les documents décrivent la cible. Aucun résultat de performance volley n’est acquis. Le programme existant charge par défaut la configuration football. L’argument `--sport` seul ne valide donc pas une exécution volley.
 
 ## Vérifier l’environnement de développement

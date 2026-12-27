@@ -26,6 +26,8 @@ Une **piste** regroupe les observations attribuées à un même joueur. Une **d�
 
 ## 3. Exigences vérifiables
 
+**Calibration retenue pour le MVP · [D64](D64-calibration.md).** Pour un cadrage fixe pris en charge, estimer automatiquement la projection au sol sans clic obligatoire. Réutiliser la calibration tant que le cadrage reste identique. Un zoom ou un déplacement impose de réexaminer la projection. La correction manuelle est reportée. Les clics des essais servent uniquement à mesurer les écarts. La précision au sol ne couvre ni les objets en vol ni les décisions de faute sur une ligne.
+
 | ID | Comportement attendu |
 |---|---|
 | EX01 | Traiter le volleyball intérieur 6 contre 6 avec une caméra fixe, sans zoom ni changement de plan. Aucun nombre minimal de coins visibles n’est imposé. Au moins quatre correspondances géométriques exploitables et correctement réparties sont nécessaires pour une homographie. La précision doit être vérifiée indépendamment. Accepter différents angles selon validation. |

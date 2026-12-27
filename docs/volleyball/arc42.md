@@ -53,6 +53,17 @@ Exécuter les essais locaux sous WSL puis reproduire les mesures pertinentes sur
 
 ## 9. Registre des décisions
 
+### Complément du 27 décembre 2026
+
+| ID | Choix et justification |
+|---|---|
+| D61 | Privilégier la géométrie OpenCV pour une caméra fixe. Conserver les essais IA pour comparaison. Tester d’autres angles et revêtements. |
+| D62 | Comparer les fonds de 3, 9 et 15 images, l’affinement sous-pixel et l’ajustement robuste. Explorer aussi les terrains colorés. |
+| D63 | Affiner automatiquement les marquages réels après l’écart observé sur le fond éloigné de single_rally. |
+| [D64](D64-calibration.md) | Retenir neuf images et la géométrie adaptative du test 06 pour le MVP. Calculer une homographie par cadrage fixe et réutiliser cette transformation. Reporter la correction manuelle et les optimisations énergétiques. |
+
+### Registre initial
+
 Les choix sont révisables sur preuve. « Provisoire » indique un paramètre à mesurer. « Ouvert » indique un arbitrage restant. Consigner toute révision avec sa date, sa raison et le résultat d’essai associé.
 
 | ID | Choix et justification |

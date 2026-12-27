@@ -20,6 +20,10 @@ Annoter seulement les données de référence manquantes sur les séquences éva
 
 ## 2. Matrice de vérification
 
+**Bilan exploratoire du 27 décembre · [D64](D64-calibration.md).** Sur chaque vue, comparer les repères identifiables aux positions théoriques au sol. Rapporter le nombre de points, la moyenne, le maximum, la couverture à 25 cm et les alertes. Documenter les points masqués. La cible de D23 s’applique à la moyenne par vue. Les six vues de développement ne suffisent pas à prononcer la recette.
+
+Pour la validation, réserver un match inédit, une vue latérale fixe et d’autres revêtements. Refaire les contrôles au début, au milieu et à la fin. Vérifier les alertes sur des échecs connus. Mesurer séparément le coût de préparation, de calibration et de traitement global sur le matériel cible.
+
 | Test | Exigences | Procédure et résultat attendu |
 |---|---|---|
 | T01 · Import | EX01, EX02 | Importer V1 puis un média illisible. Le premier fournit dimensions, FPS et durée. Le second s’arrête avec une explication. Répéter sur une séquence longue et relever les limites. |
