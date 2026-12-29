@@ -30,9 +30,17 @@ for source in $SOURCES; do
   soccertrack)
     for m in 128057 132831; do
       echo "== SoccerTrack v2 $m, 2e mi-temps"
-      hf download atomscott/soccertrack-v2 --repo-type dataset --local-dir donnees/soccertrack_v2 \
-        --include "videos/$m/${m}_panorama_2nd_half.mp4" "gsr/$m/${m}_2nd.json" \
-        "ball/${m}_2nd_ball.npz" "bas/$m/${m}_12_class_events.json"
+      fichiers="videos/$m/${m}_panorama_2nd_half.mp4 gsr/$m/${m}_2nd.json ball/${m}_2nd_ball.npz
+        bas/$m/${m}_12_class_events.json"
+      manque=0
+      for f in $fichiers; do [ -s "donnees/soccertrack_v2/$f" ] || manque=1; done
+      if [ "$manque" = 1 ]; then
+        # Jeu protégé : demander l'accès sur huggingface.co/datasets/atomscott/soccertrack-v2, ou
+        # déposer ces fichiers sous donnees/soccertrack_v2/ (miroir Google Drive, voir eval/README.md)
+        # shellcheck disable=SC2086
+        hf download atomscott/soccertrack-v2 $fichiers --repo-type dataset \
+          --local-dir donnees/soccertrack_v2
+      fi
       "$FFMPEG" -nostdin -y -loglevel error -i "donnees/soccertrack_v2/videos/$m/${m}_panorama_2nd_half.mp4" \
         -t $((MINUTES * 60)) -c copy "$VIDEOS/${m}_2.mp4"
       if [ ! -f "donnees/cache/gsr_${m}_2nd.npy" ]; then

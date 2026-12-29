@@ -45,6 +45,9 @@ ECART_MAX_S = 0.15  # position ZXY gardée si un relevé est à moins de 0,15 s 
 MARGE_M = 3.0  # positions hors du terrain plus loin que ça (banc, échauffement) écartées
 CAMERAS_RETOURNEES = (2, 6)  # README d'ISSIA-3D, vérifié sur les vidéos le 29/12
 TERRAIN = (105.0, 68.0)
+# datasets.simula.no n'envoie pas ce certificat intermédiaire : Windows le retrouve seul, curl sous
+# Linux non (erreur 60, vérifié le 29/12). Il est contrôlé par la racine Sectigo R46 de certifi.
+INTERMEDIAIRE = "http://crt.sectigo.com/SectigoPublicServerAuthenticationCADVR36.crt"
 
 
 def outil_ffmpeg():
@@ -60,14 +63,39 @@ def outil_ffmpeg():
         sys.exit("ffmpeg introuvable : installer ffmpeg, ou `pip install imageio-ffmpeg`.")
 
 
+def certificats(dossier=RACINE / "donnees/cache"):
+    """Autorités de certifi plus l'intermédiaire que datasets.simula.no oublie d'envoyer."""
+    import ssl
+
+    import certifi
+
+    chemin = Path(dossier) / "autorites_simula.pem"
+    if not chemin.exists():
+        der = subprocess.run(
+            ["curl", "-sSfL", "--retry", "3", INTERMEDIAIRE], check=True, capture_output=True
+        ).stdout
+        chemin.parent.mkdir(parents=True, exist_ok=True)
+        texte = Path(certifi.where()).read_text(encoding="ascii")
+        chemin.write_text(texte + "\n" + ssl.DER_cert_to_PEM_cert(der), encoding="ascii")
+    return chemin
+
+
+def curl(url, *options):
+    """Commande curl ; pour Alfheim, avec la chaîne de certificats complétée."""
+    commande = ["curl", "-sSfL", "--retry", "3", *options]
+    if url.startswith(ALFHEIM):
+        commande += ["--cacert", str(certificats())]
+    return [*commande, url]
+
+
 def telecharger(url, sortie):
-    """Télécharge avec curl (le certificat de datasets.simula.no gêne certains clients Python)."""
+    """Télécharge avec curl, une seule fois."""
     sortie = Path(sortie)
     if sortie.exists() and sortie.stat().st_size > 0:
         return sortie
     sortie.parent.mkdir(parents=True, exist_ok=True)
     partiel = sortie.with_name(sortie.name + ".partiel")
-    subprocess.run(["curl", "-sSfL", "--retry", "3", "-o", str(partiel), url], check=True)
+    subprocess.run(curl(url, "-o", str(partiel)), check=True)
     partiel.rename(sortie)
     return sortie
 
@@ -85,10 +113,7 @@ def segments_alfheim(match, mi_temps):
     """Noms des segments du panorama d'une mi-temps, dans l'ordre."""
     moitie = "First%20Half" if mi_temps == 1 else "Second%20Half"
     page = subprocess.run(
-        ["curl", "-sSfL", f"{ALFHEIM}/{match}/{moitie}/panorama/"],
-        check=True,
-        capture_output=True,
-        text=True,
+        curl(f"{ALFHEIM}/{match}/{moitie}/panorama/"), check=True, capture_output=True, text=True
     ).stdout
     noms = sorted(set(re.findall(r"\d{4}_\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+\.h264", page)))
     return [f"{ALFHEIM}/{match}/{moitie}/panorama/{nom.replace(' ', '%20')}" for nom in noms], noms
