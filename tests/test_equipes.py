@@ -3,14 +3,28 @@ import numpy as np
 from vision.modules.equipes.equipes import (
     ARBITRE,
     descripteurs_maillots,
+    equipe_cote_gauche,
     etiqueter_equipes,
     gardiens,
+    joueurs_pris_pour_arbitres,
     lisser_equipe,
     roles_et_equipes,
+    sans_les_extremes,
 )
 
 DIMENSIONS = (105.0, 68.0)
 REGLAGES = {"penalite_changement": 5.0, "part_hors_lignes": 0.5, "marge_lignes_m": 0.3}
+
+
+def test_cote_gauche_malgre_un_defenseur_mal_reconnu():
+    # Équipe 0 à gauche ; le joueur le plus reculé de chaque côté porte la mauvaise étiquette
+    x = np.array([20.0, 30, 35, 40, 50, 45, 60, 65, 70, 85])
+    etiquettes = np.array([1, 0, 0, 0, 0, 1, 1, 1, 1, 0])
+    images = np.repeat(np.arange(5), len(x))
+    positions = np.column_stack([np.tile(x, 5), np.full(len(images), 30.0)])
+    exclus = np.zeros(len(images), dtype=bool)
+    args = (images, positions, np.tile(etiquettes, 5), exclus, (105.0, 68.0))
+    assert equipe_cote_gauche(*args) == 0
 
 
 def test_deux_maillots_distincts_sur_image_synthetique():
@@ -120,3 +134,59 @@ def test_kmeans_ajuste_sur_les_joueurs_seulement():
     etiquettes, _, _ = etiqueter_equipes(x, ajuster=ajuster)
     assert len(set(etiquettes[:40])) == 1 and len(set(etiquettes[40:80])) == 1
     assert etiquettes[0] != etiquettes[40]
+
+
+def test_gardien_malgre_un_arbitre_de_but():
+    """Quelqu'un derrière la ligne, ou un « autre » plus près du but, ne prend pas sa place."""
+    images = np.repeat(np.arange(40), 3)
+    ids = np.tile([1, 2, 3], 40)
+    # 1 : gardien avancé ; 2 : arbitre à côté du but ; 3 : gardien d'en face
+    positions = np.tile([[9.0, 34.0], [-1.5, 26.0], [104.0, 34.0]], (40, 1))
+    assert gardiens(images, ids, positions, DIMENSIONS) == {1, 3}
+    positions[ids == 2, 0] = 0.8
+    assert gardiens(images, ids, positions, DIMENSIONS, autres=ids == 2) == {1, 3}
+    # Le détecteur prend le gardien pour un « autre », personne d'autre près du but
+    positions[ids == 2, 0] = 40.0
+    assert gardiens(images, ids, positions, DIMENSIONS, autres=ids == 1) == {1, 3}
+
+
+def test_equipe_en_noir_prise_pour_des_arbitres():
+    """11 « autres » dans le terrain : une équipe, sauf l'arbitre d'une autre couleur."""
+    rng = np.random.default_rng(0)
+    couleurs = [[200.0, 0]] * 11 + [[-200.0, 0]] * 11 + [[0.0, 900.0]]
+    n_images = 20
+    images = np.repeat(np.arange(n_images), 23)
+    descripteurs = np.tile(couleurs, (n_images, 1)) + rng.normal(0, 5, (23 * n_images, 2))
+    positions = np.tile(np.column_stack([np.linspace(10, 95, 23), np.full(23, 30.0)]), (20, 1))
+    qui = np.tile(np.arange(23), n_images)
+    corriges = joueurs_pris_pour_arbitres(images, qui >= 11, positions, descripteurs, DIMENSIONS)
+    assert corriges[qui < 22].all() and not corriges[qui == 22].any()
+    # Match ordinaire, un seul arbitre : la classe est fiable, rien ne change
+    assert not joueurs_pris_pour_arbitres(
+        images, qui == 22, positions, descripteurs, DIMENSIONS
+    ).any()
+
+
+def test_un_maillot_fluo_ne_prend_pas_un_groupe_a_lui_seul():
+    """Deux équipes de couleurs proches et un joueur très différent, 1 détection sur 21."""
+    hasard = np.random.default_rng(0)
+    equipe = np.r_[np.arange(200) % 2, np.zeros(10, int)]
+    x = hasard.normal(0, 1, (210, 60))
+    x[:, :20] += 1.5 * equipe[:, None]
+    x[200:, 20:] += 40.0
+    etiquettes, _, ecarts = etiqueter_equipes(x)
+    accord = np.mean(etiquettes[:200] == equipe[:200])
+    assert max(accord, 1 - accord) > 0.95
+    assert np.median(ecarts[200:]) > 1.7
+
+
+def test_sans_les_extremes_de_chaque_image():
+    images = np.array([1, 1, 1, 1, 1, 0, 0, 0, 0])
+    x = np.array([5.0, 50.0, 99.0, 60.0, 70.0, 30.0, 2.0, 80.0, 40.0])
+    joueurs = np.ones(9, dtype=bool)
+    joueurs[2] = False
+    garde = sans_les_extremes(images, x, joueurs)
+    assert np.flatnonzero(garde).tolist() == [1, 3, 5, 8]
+    peu = sans_les_extremes(images[:3], x[:3], np.ones(3, dtype=bool))
+    assert peu.all()  # il n'en resterait qu'un sur trois
+    assert not sans_les_extremes(images, x, np.zeros(9, dtype=bool)).any()

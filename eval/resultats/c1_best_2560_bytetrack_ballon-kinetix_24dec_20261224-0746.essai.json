@@ -1,0 +1,140 @@
+{
+  "nom": "c1_best_2560_bytetrack_ballon-kinetix_24dec",
+  "date": "2026-12-24T07:48:14",
+  "resultat": "eval/resultats/c1_best_2560_bytetrack_ballon-kinetix_24dec_20261224-0746.json",
+  "video": "donnees/soccertrack_v2/mot/clips/128057.mp4",
+  "match": "128057",
+  "video_id": "c1",
+  "debut": 0,
+  "fin": 5976,
+  "n_images": 5976,
+  "resolution": [
+    4096,
+    1080
+  ],
+  "adaptation": {
+    "echelle": 1.0,
+    "cadence": 1.0
+  },
+  "vue_redressee": null,
+  "calibration": "points",
+  "modele": "donnees/modeles/joueurs_kinetix/best.pt",
+  "imgsz": 2560,
+  "tuiles": false,
+  "tracker": "bytetrack",
+  "conf": 0.1,
+  "marge_filtre_m": 2.0,
+  "k_equipes": 2,
+  "filtre_ballon": true,
+  "methode_ballon": "kinetix",
+  "reglages_ballon": {
+    "dossier": "donnees/modeles/ballon_kinetix",
+    "fichier": "best.pt",
+    "second": "universel.pt",
+    "conf": 0.01,
+    "imgsz": 1280,
+    "precision": 16,
+    "temporel": 0,
+    "filtre_joueur": {
+      "part_haute": 0.0
+    },
+    "tuiles": {
+      "taille": 320,
+      "recouvrement": 0.15,
+      "imgsz": 640
+    }
+  },
+  "ballon_images": 5315,
+  "ballon_images_interpolees": 302,
+  "lissage_s": 0.5,
+  "reglages_suivi": "track_high_thresh=0.4 new_track_thresh=0.7",
+  "detections_en_cache": true,
+  "repetitions": 1,
+  "temps_chargement_s": 1.86,
+  "temps_total_s": 116.19,
+  "temps_total_s_reps": [
+    116.19
+  ],
+  "temps_etapes_s": {
+    "lecture": 15.02,
+    "detection": 0.01,
+    "projection_filtre": 2.0,
+    "suivi": 35.39,
+    "equipes": 45.22,
+    "ballon": 12.52
+  },
+  "energie_wh": 9.373,
+  "energie_wh_reps": [
+    9.373
+  ],
+  "ram_max_go": 2.81,
+  "detections_brutes": 131011,
+  "detections_apres_filtre": 216430,
+  "equipes": {
+    "taille_groupes": [
+      70160,
+      146270
+    ],
+    "reglages": {
+      "part_incertaine": 0.3,
+      "penalite_suivi": 0.3,
+      "penalite_changement": 100.0,
+      "part_hors_lignes": 0.5,
+      "marge_lignes_m": 0.3,
+      "part_autre": 0.5,
+      "arbitres_max": 5,
+      "ecart_couleur_max": 1.7
+    },
+    "classes_detecteur": {
+      "personnes": [
+        0
+      ],
+      "autres": [
+        1
+      ],
+      "ballons": []
+    },
+    "pistes_arbitres": [
+      27,
+      28,
+      29,
+      30,
+      31,
+      32,
+      33,
+      34,
+      35,
+      36,
+      37,
+      38,
+      39,
+      40,
+      41,
+      42,
+      43,
+      44,
+      45,
+      46,
+      47,
+      48,
+      49,
+      50,
+      51,
+      52,
+      53,
+      54,
+      55,
+      56
+    ]
+  },
+  "machine": {
+    "cpu": "Intel(R) Xeon(R) Gold 6426Y",
+    "threads": 64,
+    "ram_totale_go": 263.6,
+    "gpu": "NVIDIA RTX A4500",
+    "systeme": "Linux-7.0.0-44-generic-x86_64-with-glibc2.39",
+    "python": "3.13.9",
+    "torch": "2.14.1+cu126",
+    "ultralytics": "8.4.215"
+  }
+}

@@ -4,7 +4,7 @@ Service d'intelligence artificielle de Kinetix : il transforme une vidéo en pos
 
 | Dossier | Rôle |
 |---|---|
-| `vision/modules` | Les 8 modules du pipeline |
+| `vision/modules` | Les 9 modules du pipeline |
 | `entrainement` | Entraînement des modèles et export ONNX, exécutés hors production |
 | `tests` | Tests automatisés |
 
@@ -19,7 +19,8 @@ Service d'intelligence artificielle de Kinetix : il transforme une vidéo en pos
 | 5 | `suivi` | Suit les joueurs et lit leurs numéros |
 | 6 | `ballon` | Localise le ballon |
 | 7 | `trajectoires` | Convertit les pixels en positions sur le terrain |
-| 8 | `actions` | Reconnaît les actions (modèle entraîné sur MultiSports) |
+| 8 | `actions` | Reconnaît les actions : possession, passes, conduites, tirs, sorties (petit réseau et règles sur les trajectoires) |
+| 9 | `statistiques` | Distances, vitesses, jeu avec le ballon, forme des équipes |
 
 ## Démarrer
 
@@ -29,3 +30,77 @@ pre-commit install
 ```
 
 Les vidéos, jeux de données et poids de modèles ne vont jamais dans Git.
+
+## Analyser une vidéo de football
+
+```bash
+python tester.py ma_video.mp4
+```
+
+Crée `donnees/tests/ma_video/` avec `video.mp4` (joueurs, équipes, ballon et actions dessinés),
+`rapport.html` (le rapport du match) et `bilan.txt` (six lignes). Pour le résultat seul, sans la
+vidéo dessinée : `python run.py ma_video.mp4`.
+
+Conditions : caméra fixe qui voit tout le terrain. Le reste est automatique :
+
+- **calibration** : trouvée sur les lignes blanches, une fois par vidéo (environ une minute sur
+  8 cœurs), puis gardée dans `donnees/cache/`. Si les lignes sont trop effacées, ou si les joueurs
+  n'auraient pas une taille humaine avec la caméra trouvée, `run.py` s'arrête et demande au moins
+  6 points (10 conseillés) dans `configs/matchs/<nom de la vidéo>.yaml` :
+
+  ```yaml
+  calibration:
+    type: points
+    taille: [3840, 2160]          # largeur et hauteur de la vidéo
+    points:                       # x, y sur le terrain (mètres), colonne, ligne dans l'image
+      - [0, 0, 412, 655]          # coin lointain gauche ; y va vers la caméra
+      - [52.5, 34, 1920, 870]     # centre du terrain
+  ```
+
+- **réglages** en pixels et en images : adaptés à la taille des joueurs et à la cadence.
+- **vidéo à plat très large** (gens étirés au bord de l'image) : redressée avant l'analyse. Les
+  boîtes du résultat restent dans les pixels de la vidéo d'origine.
+
+Les poids à copier sont listés dans [entrainement/README.md](entrainement/README.md).
+
+## Analyse de match
+
+`run.py` écrit aussi `<résultat>.analyse.json`. Pour refaire l'analyse sans relire la vidéo (2 s pour
+4 minutes) et obtenir une page web à montrer à un entraîneur :
+
+```bash
+python analyser.py resultat.json --rapport rapport.html --csv
+```
+
+`--csv` ajoute deux tables pour tableur (joueurs, actions). Pour voir l'analyse sur la vidéo :
+`python eval/rendu_video.py resultat.json --video match.mp4 --analyse resultat.analyse.json`.
+
+| Clé | Contenu |
+|---|---|
+| `metadata` | celles du résultat, plus `duration_s`, `ball_seen` (part des images où le ballon est assez sûr) et `possession_known` (part des images où l'on sait quelle équipe l'a) |
+| `teams.home`, `teams.away` | sens d'attaque, possession, passes (nombre, réussite, longueur, progression, adversaires éliminés, pression), tirs, récupérations, distance, sprints, ballon par tiers de terrain, forme du bloc avec et sans ballon, gardien, réseau de passes |
+| `players` | par joueur suivi au moins 10 s : numéro de maillot (`shirt_number`, vide s'il n'a pas été assez lu), distance, distance par minute, distance au-dessus de 20 km/h, sprints, vitesse de pointe, position moyenne, ballons joués, passes, récupérations, tirs, `heatmap_s` (secondes par case de 5 m) |
+| `events` | `pass`, `carry`, `recovery`, `shot`, `goal` (déduit de l'engagement qui suit), `ball_out`, avec image, joueur, équipe, départ et arrivée en mètres ; `set_piece` d'une passe : `throw_in`, `corner`, `free_kick`, `goal_kick` ou vide |
+| `possession`, `on_ball` | morceaux de temps où une équipe, puis un joueur, a le ballon |
+
+Dans `<résultat>.json`, l'objet `ball` porte aussi `held_by` (par exemple `player_12`) quand un gardien
+ou le lanceur d'une touche a le ballon dans les mains. Il est alors placé aux pieds de ce joueur.
+
+Dans le rapport et sur la vidéo, un joueur porte son numéro de maillot s'il a été lu, sinon « ? »
+suivi de son identifiant de suivi : « ?8 » n'est pas le numéro 8.
+
+`home` et `away` sont les deux équipes du résultat : le programme ne sait pas laquelle reçoit. Un
+extrait doit tenir dans une seule mi-temps, car le sens d'attaque est supposé fixe.
+
+Fiabilité mesurée sur des mi-temps jamais apprises (`eval/journal.md`, entrées du 25 et du 26/12). Les
+actions viennent de quatre mi-temps entières de deux matchs :
+
+- bonne : possession (96 % à la bonne équipe), distances (2 % d'écart par joueur), vitesses, forme du
+  bloc ;
+- correcte : passes (88 % des passes annoncées sont vraies, 86 % des vraies sont trouvées, et 84 à 89 %
+  sont données au bon joueur), touches (49 justes sur 60 annoncées, 70 vraies) ;
+- à vérifier sur la vidéo : buts (7 justes sur 7 annoncés, 8 vrais : trop peu de cas pour conclure), tirs
+  (39 justes sur 79 annoncés, 56 vrais), sorties (80 justes sur 120, 145 vraies) et récupérations (la
+  moitié de celles annoncées sont vraies) ;
+- numéros de maillot : pas de faux sur les extraits mesurés, mais un numéro lu pour un joueur sur trois
+  en 4 minutes.

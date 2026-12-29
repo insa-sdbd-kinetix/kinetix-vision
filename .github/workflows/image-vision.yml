@@ -9,6 +9,7 @@ on:
       - ".dockerignore"
       - "requirements.txt"
       - "run.py"
+      - "analyser.py"
       - "vision/**"
       - "configs/**"
       - "eval/**"

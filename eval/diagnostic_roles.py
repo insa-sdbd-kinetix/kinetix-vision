@@ -25,7 +25,7 @@ from chargeurs import ROLES, charger_ballon, charger_gsr, infos_extrait, lire_js
 from evaluer import lire_verite  # noqa: E402
 from mesures import mesures_suivi_pixels  # noqa: E402
 
-from run import charger_config  # noqa: E402
+from run import charger_config, charger_table  # noqa: E402
 
 
 def lire_objets(resultat, centre):
@@ -126,7 +126,7 @@ def diagnostiquer(resultat, videos):
 
     extrait = infos_extrait(videos, metadata["video_id"])
     cfg = charger_config(RACINE / "configs/football.yaml", extrait["match"])
-    table = np.load(RACINE / cfg["calibration"]["table"])
+    table = charger_table(cfg)
     vt = lire_verite(extrait, table, images, centre)
     personnes, ballon = lire_objets(resultat, centre)
 

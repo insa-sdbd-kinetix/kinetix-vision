@@ -6,11 +6,10 @@ Méthodes (`ballon.methode` dans la config) :
   voir `choisir_ballon` ;
 - "soccana" et "kinetix" (retenue) : un détecteur dédié au foot donne des candidats avec un
   seuil très bas, puis `choisir_ballons` décide sur tout l'extrait : candidats immobiles
-  retirés (ballon posé hors jeu, point de penalty), trajectoire la plus cohérente sur les
-  candidats assez confiants (`trajectoire_ballon`), puis ponts entre deux détections parmi
-  les candidats faibles, ballon en l'air ou flou (`relier_trous`). Repris des essais du 06/12
-  (`soccana_detection_trajectoire_v2.py`), sans la compensation du mouvement de caméra : la
-  caméra est fixe (règle de tournage du projet).
+  retirés (ballon posé hors jeu, point de penalty), trajectoires de meilleur score total
+  (`trajectoire_ballon`), puis ponts entre deux détections parmi les candidats faibles, ballon
+  en l'air ou flou (`relier_trous`). La caméra est fixe (règle de tournage du projet) : pas de
+  compensation de son mouvement.
 
 Toutes les boîtes sont au format du pipeline : x, y (coin haut gauche), largeur, hauteur,
 confiance, en pixels.
@@ -18,16 +17,19 @@ confiance, en pixels.
 
 import cv2
 import numpy as np
+from scipy.spatial import cKDTree
 
-# Réglages par défaut de la trajectoire (repris de l'essai du 06/12, vidéo à 60 im/s).
-# `v_max_px` dépend de la vidéo (résolution, images par seconde) : il se règle dans la config.
+# Réglages par défaut de la trajectoire (vidéo 4096 px de large, 25 images par seconde).
+# `v_max_px` dépend de la vidéo : `run.adapter_reglages` l'adapte.
 REGLAGES_TRAJECTOIRE = {
-    "v_max_px": 25.0,  # déplacement maximal du ballon entre deux images, en pixels
-    "trou_max": 6,  # nombre maximal d'images sans candidat au sein d'une trajectoire
-    "poids_distance": 0.3,  # poids du déplacement dans le coût d'une transition
-    "penalite_trou": 0.1,  # pénalité par image manquante
-    "score_min": 1.2,  # score minimal pour garder une trajectoire
-    "chaines_max": 20,  # nombre maximal de trajectoires sur l'extrait
+    "conf_neutre": 0.15,  # confiance qui ne rapporte ni ne coûte rien ; plus bas = pénalité
+    "cout_depart": 8.0,  # prix d'une nouvelle trajectoire : il faut plusieurs bonnes détections
+    "cout_vitesse": 5.0,  # prix d'un déplacement à `v_max_px` par image (au carré)
+    "cout_trou": 0.2,  # prix d'une image sans candidat
+    "v_max_px": 60.0,  # déplacement maximal du ballon entre deux images, en pixels
+    "trou_max": 25,  # images sans candidat tolérées dans une trajectoire
+    "candidats_max": 8,  # candidats regardés par image, les plus sûrs
+    "gain_immobile": 0.0005,  # gain d'un candidat immobile : gardé seulement s'il est relié
     "interpoler": True,  # comble les trous d'une trajectoire en ligne droite
 }
 
@@ -116,7 +118,50 @@ def sur_un_joueur(ballons, joueurs, part_haute=0.7, conf_min=0.3):
     return rejete
 
 
-def retirer_immobiles(candidats, fenetre=15, rayon_px=4.0, part=0.5, voisins_min=8):
+def fusionner_candidats(a, b, rayon_px=8.0):
+    """Réunit les candidats de deux détecteurs : confiance = moyenne des deux avis.
+
+    Un candidat vu par un seul détecteur garde la moitié de sa confiance. Une chaussure ou un
+    drapeau trompe rarement les deux détecteurs, le ballon est souvent vu par les deux.
+
+    Parameters
+    ----------
+    a, b : np.ndarray
+        Candidats (n, 5) et (m, 5) : x, y, largeur, hauteur, confiance.
+    rayon_px : float, optional
+        Distance entre centres en dessous de laquelle c'est le même objet.
+
+    Returns
+    -------
+    np.ndarray
+        Candidats (k, 5), boîtes moyennées pour les objets vus deux fois.
+    """
+    a, b = (np.asarray(x, dtype=np.float32).reshape(-1, 5) for x in (a, b))
+    reste = np.ones(len(b), dtype=bool)
+    fusion = []
+    for candidat in a[np.argsort(-a[:, 4])]:
+        ecarts = np.hypot(*(centres(b) - centres(candidat[None])).T)
+        ecarts[~reste] = np.inf
+        if len(b) and ecarts.min() < rayon_px:
+            k = ecarts.argmin()
+            reste[k] = False
+            fusion.append((candidat + b[k]) / 2)
+        else:
+            fusion.append(candidat * [1, 1, 1, 1, 0.5])
+    fusion += [candidat * [1, 1, 1, 1, 0.5] for candidat in b[reste]]
+    return np.array(fusion, dtype=np.float32).reshape(-1, 5)
+
+
+def dans_zone(boites, zone):
+    """Boîtes (n, 4 ou plus) dont le centre est dans la zone (h, w) : booléens (n,)."""
+    colonnes = (boites[:, 0] + boites[:, 2] / 2).astype(int).clip(0, zone.shape[1] - 1)
+    lignes = (boites[:, 1] + boites[:, 3] / 2).astype(int).clip(0, zone.shape[0] - 1)
+    return zone[lignes, colonnes]
+
+
+def retirer_immobiles(
+    candidats, fenetre=15, rayon_px=4.0, part=0.5, voisins_min=8, pas=1, groupe=1
+):
     """Retire les candidats qui restent au même endroit de l'image d'une image à l'autre.
 
     Un ballon posé au bord de la touche, un point de penalty ou une tache sur la pelouse sont
@@ -135,6 +180,11 @@ def retirer_immobiles(candidats, fenetre=15, rayon_px=4.0, part=0.5, voisins_min
         Part des images voisines au-delà de laquelle le candidat est immobile.
     voisins_min : int, optional
         Nombre minimal d'images voisines pour décider (bords de l'extrait).
+    pas : int, optional
+        Une image voisine regardée sur `pas`, pour une longue fenêtre.
+    groupe : int, optional
+        Images comptées ensemble. Quand une image sur trois est fouillée en entier
+        (`fouille.pas`), un objet fixe peut n'être vu que sur celle-là : il faut 3.
 
     Returns
     -------
@@ -143,42 +193,50 @@ def retirer_immobiles(candidats, fenetre=15, rayon_px=4.0, part=0.5, voisins_min
     immobiles : list of np.ndarray
         Candidats retirés, image par image.
     """
-    points = [centres(c) for c in candidats]
-    gardes = []
-    immobiles = []
-    n_images = len(candidats)
-    for t in range(n_images):
-        c = candidats[t]
-        if len(c) == 0:
-            gardes.append(c)
-            immobiles.append(c)
-            continue
-        compte = np.zeros(len(c))
-        n_voisins = 0
-        for s in range(max(0, t - fenetre), min(n_images, t + fenetre + 1)):
-            if s == t:
+    n = len(candidats)
+    fins = np.cumsum([len(c) for c in candidats])
+    if n == 0 or fins[-1] == 0:
+        return list(candidats), list(candidats)
+    points = np.concatenate([np.reshape(centres(c), (-1, 2)) for c in candidats])
+    rangs = np.repeat(np.arange(n), np.diff(np.r_[0, fins])) // groupe
+    n, fenetre = -(-n // groupe), max(fenetre // groupe, 1)
+    pas, voisins_min = max(pas // groupe, 1), max(voisins_min // groupe, 1)
+    compte = np.zeros(len(points))
+    for reste in range(pas):  # les images t, comparées aux images t - fenetre + k * pas
+        ici = np.flatnonzero(rangs % pas == reste)
+        voisins = np.flatnonzero((rangs + fenetre) % pas == reste)
+        for debut in range(0, n, 2 * fenetre):
+            bornes = [debut, debut + 2 * fenetre]
+            a = ici[slice(*np.searchsorted(rangs[ici], bornes))]
+            bornes = [debut - fenetre, debut + 3 * fenetre]
+            b = voisins[slice(*np.searchsorted(rangs[voisins], bornes))]
+            if len(a) == 0 or len(b) == 0:
                 continue
-            n_voisins += 1
-            if len(points[s]) == 0:
-                continue
-            ecarts = points[t][:, None, :] - points[s][None, :, :]
-            distances = np.hypot(ecarts[..., 0], ecarts[..., 1])
-            compte += distances.min(axis=1) < rayon_px
-        if n_voisins >= voisins_min:
-            immobile = compte / n_voisins >= part
-        else:
-            immobile = np.zeros(len(c), dtype=bool)
-        gardes.append(c[~immobile])
-        immobiles.append(c[immobile])
-    return gardes, immobiles
+            arbre = cKDTree(points[a])
+            paires = arbre.sparse_distance_matrix(
+                cKDTree(points[b]), rayon_px, output_type="ndarray"
+            )
+            i, t = a[paires["i"]], rangs[b[paires["j"]]]
+            ecart = np.abs(t - rangs[i])
+            proches = (paires["v"] < rayon_px) & (ecart > 0) & (ecart <= fenetre)
+            revus = np.unique(i[proches] * n + t[proches]) // n  # une fois par image voisine
+            compte += np.bincount(revus, minlength=len(points))
+    decalages = np.arange(-fenetre, fenetre + 1, pas)
+    decalages = decalages[decalages != 0]
+    n_voisins = np.searchsorted(decalages, n - rangs) - np.searchsorted(decalages, -rangs)
+    immobile = (n_voisins >= voisins_min) & (compte >= part * n_voisins)
+    par_image = np.split(immobile, fins[:-1])
+    gardes = [c[~m] for c, m in zip(candidats, par_image, strict=True)]
+    return gardes, [c[m] for c, m in zip(candidats, par_image, strict=True)]
 
 
-def meilleure_chaine(images, points, confiances, actif, reglages):
-    """Trouve la suite de candidats de meilleur score (programmation dynamique).
+def meilleur_chemin(images, points, gains, reglages):
+    """Trajectoires du ballon de meilleur score total sur tout l'extrait.
 
-    Le score d'une chaîne est la somme des confiances de ses candidats, moins un coût par
-    transition : déplacement (rapporté au déplacement maximal) et images manquantes. Une
-    transition plus rapide que `v_max_px` par image est interdite.
+    Programmation dynamique : à chaque image, le ballon est absent ou sur un candidat. Prendre un
+    candidat rapporte son gain ; passer d'un candidat au suivant coûte selon la vitesse et les
+    images sautées ; repartir d'un autre endroit coûte `cout_depart`. Le ballon n'est donc jamais
+    forcé : une suite de candidats faibles ne paie pas son départ et reste vide.
 
     Parameters
     ----------
@@ -186,70 +244,71 @@ def meilleure_chaine(images, points, confiances, actif, reglages):
         Numéro de chaque image.
     points : list of np.ndarray
         Centres (m_t, 2) des candidats de chaque image.
-    confiances : list of np.ndarray
-        Confiances (m_t,) des candidats de chaque image.
-    actif : np.ndarray
-        Booléens (T,) : images encore libres (pas prises par une chaîne précédente).
+    gains : list of np.ndarray
+        Gain (m_t,) de chaque candidat, négatif s'il est peu crédible.
     reglages : dict
         Voir `REGLAGES_TRAJECTOIRE`.
 
     Returns
     -------
-    chaine : list of tuple or None
-        [(indice de l'image, indice du candidat), ...] dans l'ordre, ou None.
-    score : float
+    list of list of tuple
+        Trajectoires dans l'ordre du temps, chacune [(indice de l'image, indice du candidat), ...].
     """
-    n_images = len(points)
-    meilleur = [np.zeros(len(p)) for p in points]
-    precedent = [[(-1, -1)] * len(p) for p in points]
-    for t in range(n_images):
-        if not actif[t] or len(points[t]) == 0:
+    n_max = max((len(p) for p in points), default=0)
+    if n_max == 0:
+        return []
+    numeros = np.asarray(images, dtype=np.float64)
+    scores = np.full((len(points), n_max), -np.inf)
+    positions = np.zeros((len(points), n_max, 2))
+    precedents = {}
+    # Meilleur score de tout ce qui finit avant l'image courante, et son dernier candidat
+    fini, dernier = 0.0, None
+    for t, (points_t, gains_t) in enumerate(zip(points, gains, strict=True)):
+        n = len(points_t)
+        if n == 0:
             continue
-        for j in range(len(points[t])):
-            score, avant = confiances[t][j], (-1, -1)
-            for s in range(max(0, t - reglages["trou_max"]), t):
-                if not actif[s] or len(points[s]) == 0:
-                    continue
-                dt = max(1, images[t] - images[s])
-                distances = np.hypot(
-                    points[s][:, 0] - points[t][j, 0], points[s][:, 1] - points[t][j, 1]
-                )
-                possible = distances <= reglages["v_max_px"] * dt
-                if not possible.any():
-                    continue
-                cout = reglages["poids_distance"] * distances / (reglages["v_max_px"] * dt)
-                cout = cout + reglages["penalite_trou"] * (t - s - 1)
-                valeurs = np.where(possible, meilleur[s] - cout, -np.inf)
-                k = int(np.argmax(valeurs))
-                if confiances[t][j] + valeurs[k] > score:
-                    score, avant = confiances[t][j] + valeurs[k], (s, k)
-            meilleur[t][j] = score
-            precedent[t][j] = avant
+        positions[t, :n] = points_t
+        valeurs = np.full(n, fini - reglages["cout_depart"])
+        avant = [(dernier, True)] * n
+        debut = max(0, t - reglages["trou_max"] - 1)
+        if t > debut:
+            duree = (numeros[t] - numeros[debut:t])[:, None, None]
+            distance = np.linalg.norm(positions[debut:t, :, None] - points_t[None, None], axis=3)
+            vitesse = distance / duree / reglages["v_max_px"]
+            cout = reglages["cout_vitesse"] * vitesse**2 + reglages["cout_trou"] * (duree - 1)
+            suite = np.where(vitesse <= 1, scores[debut:t, :, None] - cout, -np.inf)
+            suite = suite.reshape(-1, n)
+            for j, k in enumerate(suite.argmax(axis=0)):
+                if suite[k, j] > valeurs[j]:
+                    valeurs[j] = suite[k, j]
+                    avant[j] = ((debut + int(k) // n_max, int(k) % n_max), False)
+        scores[t, :n] = valeurs + gains_t
+        for j in range(n):
+            precedents[t, j] = avant[j]
+        j = int(scores[t, :n].argmax())
+        if scores[t, j] > fini:
+            fini, dernier = scores[t, j], (t, j)
 
-    fin, score_fin = None, -np.inf
-    for t in range(n_images):
-        if not actif[t] or len(points[t]) == 0:
-            continue
-        j = int(np.argmax(meilleur[t]))
-        if meilleur[t][j] > score_fin:
-            score_fin, fin = meilleur[t][j], (t, j)
-    if fin is None:
-        return None, 0.0
-
-    chaine = []
-    courant = fin
-    while courant != (-1, -1):
-        chaine.append(courant)
-        courant = precedent[courant[0]][courant[1]]
-    return chaine[::-1], float(score_fin)
+    chaines, courant = [], dernier
+    while courant is not None:
+        chaine, depart = [], False
+        while not depart:
+            chaine.append(courant)
+            courant, depart = precedents[courant]
+        chaines.append(chaine[::-1])
+    return chaines[::-1]
 
 
-def trajectoire_ballon(images, candidats, reglages=None):
+def trajectoire_ballon(images, candidats, reglages=None, immobiles=None):
     """Position du ballon sur tout l'extrait, à partir des candidats de chaque image.
 
-    On cherche la meilleure chaîne de candidats, on la garde si son score dépasse
-    `score_min`, on bloque ses images, et on recommence (au plus `chaines_max` fois). Entre
-    deux candidats d'une chaîne, les images manquantes sont comblées en ligne droite.
+    Le gain d'un candidat est le logarithme de sa cote (confiance / (1 - confiance)) moins celui
+    de `conf_neutre` : voir `meilleur_chemin`. Entre deux candidats d'une trajectoire, les images
+    manquantes sont comblées en ligne droite.
+
+    Un objet immobile peut être un ballon posé pour un corner, ou un point de penalty. Son gain
+    est presque nul : seul, il ne paie jamais le prix d'une trajectoire ; il n'est gardé que
+    si un ballon en mouvement y arrive ou en part.
 
     Parameters
     ----------
@@ -259,6 +318,8 @@ def trajectoire_ballon(images, candidats, reglages=None):
         Candidats (m_t, 5) de chaque image, déjà filtrés.
     reglages : dict or None, optional
         Remplace une partie de `REGLAGES_TRAJECTOIRE`.
+    immobiles : list of np.ndarray or None, optional
+        Candidats immobiles (k_t, 5) de chaque image, voir `retirer_immobiles`.
 
     Returns
     -------
@@ -266,57 +327,32 @@ def trajectoire_ballon(images, candidats, reglages=None):
         {numéro d'image: (boîte (5,), interpolé)}. La boîte d'une image interpolée a une
         confiance de 0.
     """
-    tout = dict(REGLAGES_TRAJECTOIRE)
-    if reglages:
-        tout.update(reglages)
-    points = [centres(c) for c in candidats]
-    confiances = []
+    tout = {**REGLAGES_TRAJECTOIRE, **(reglages or {})}
+    retenus, gains = [], []
+    neutre = np.log(tout["conf_neutre"] / (1 - tout["conf_neutre"]))
     for c in candidats:
-        if len(c) == 0:
-            confiances.append(np.zeros(0))
-        else:
-            confiances.append(np.asarray(c, dtype=np.float64)[:, 4])
+        c = np.asarray(c, dtype=np.float32).reshape(-1, 5)
+        c = c[np.argsort(-c[:, 4])[: tout["candidats_max"]]]
+        confiance = c[:, 4].astype(np.float64).clip(0.005, 0.97)
+        retenus.append(c)
+        gains.append((np.log(confiance / (1 - confiance)) - neutre).clip(-2, 4))
+    for t, c in enumerate(immobiles or []):
+        c = np.asarray(c, dtype=np.float32).reshape(-1, 5)
+        c = c[np.argsort(-c[:, 4])[: tout["candidats_max"]]]
+        retenus[t] = np.concatenate([retenus[t], c])
+        gains[t] = np.concatenate([gains[t], np.full(len(c), tout["gain_immobile"])])
 
-    actif = np.ones(len(candidats), dtype=bool)
     resultat = {}
-    for _ in range(tout["chaines_max"]):
-        chaine, score = meilleure_chaine(images, points, confiances, actif, tout)
-        if chaine is None or score < tout["score_min"]:
-            break
-        boites = []
-        for t, j in chaine:
-            boite = np.asarray(candidats[t][j], dtype=np.float32)
-            resultat[images[t]] = (boite, False)
-            boites.append((images[t], boite))
-        if tout["interpoler"]:
-            for (image_a, a), (image_b, b) in zip(boites[:-1], boites[1:], strict=True):
-                for image in range(image_a + 1, image_b):
-                    if image in resultat:
-                        continue
-                    alpha = (image - image_a) / (image_b - image_a)
-                    boite = a.copy()
-                    boite[:4] = a[:4] + alpha * (b[:4] - a[:4])
-                    boite[4] = 0.0
-                    resultat[image] = (boite, True)
-        actif[chaine[0][0] : chaine[-1][0] + 1] = False
-    return resultat
-
-
-def trajectoire_par_fenetres(images, candidats, reglages=None, fenetre=250):
-    """`trajectoire_ballon` sur des fenêtres successives de `fenetre` images.
-
-    Sur un long extrait, le nombre de trajectoires gardées (`chaines_max`) s'applique alors
-    à chaque fenêtre (10 s à 25 im/s) et non à tout l'extrait.
-
-    Returns
-    -------
-    dict
-        Comme `trajectoire_ballon`.
-    """
-    resultat = {}
-    for debut in range(0, len(images), fenetre):
-        fin = debut + fenetre
-        resultat.update(trajectoire_ballon(images[debut:fin], candidats[debut:fin], reglages))
+    for chaine in meilleur_chemin(images, [centres(c) for c in retenus], gains, tout):
+        boites = [(images[t], retenus[t][j]) for t, j in chaine]
+        resultat.update({image: (boite, False) for image, boite in boites})
+        if not tout["interpoler"]:
+            continue
+        for (image_a, a), (image_b, b) in zip(boites[:-1], boites[1:], strict=True):
+            for image in range(image_a + 1, image_b):
+                boite = a + (image - image_a) / (image_b - image_a) * (b - a)
+                boite[4] = 0.0
+                resultat[image] = (boite, True)
     return resultat
 
 
@@ -509,15 +545,266 @@ def relier_trous(images, trajectoire, candidats, joueurs, reglages):
     return resultat
 
 
-def choisir_ballons(images, candidats, joueurs, reglages):
+def retirer_decor(
+    candidats,
+    zones,
+    fenetre=250,
+    rayon_px=4.0,
+    part=0.5,
+    pas=5,
+    conf_sol=0.0,
+    fenetre_loin=50,
+    part_loin=0.2,
+    groupe=1,
+):
+    """Retire les objets fixes là où un ballon en jeu ne peut pas être posé longtemps.
+
+    La zone de recherche comprend l'air au-dessus du terrain, donc aussi ce qui est derrière :
+    parabole, projecteur, ballon de réserve au pied du but. Un candidat qui ne bouge pas est jugé
+    selon l'endroit :
+
+    - loin des lignes, un ballon en jeu est forcément en l'air : 2 s presque sur place suffisent
+      pour le retirer ;
+    - au bord, un ballon à remettre en jeu attend quelques secondes ; le décor, lui, reste : il
+      faut le revoir au même endroit sur la moitié des 20 s autour ;
+    - sur le terrain, même règle, mais pour les candidats faibles seulement : un morceau de ligne
+      blanche est vu avec peu de confiance, un vrai ballon arrêté est bien vu.
+
+    Parameters
+    ----------
+    candidats : list of np.ndarray
+        Candidats (m_t, 5) de chaque image.
+    zones : np.ndarray
+        Entiers (h, w) : 2 où un ballon en jeu peut être posé, 1 au bord des lignes, 0 plus loin.
+    fenetre, rayon_px, part, pas
+        Voir `retirer_immobiles`.
+    conf_sol : float, optional
+        Confiance sous laquelle un candidat posé sur le terrain est faible.
+    fenetre_loin, part_loin
+        `fenetre` et `part` loin des lignes.
+    groupe : int, optional
+        Images comptées ensemble, voir `retirer_immobiles`.
+
+    Returns
+    -------
+    list of np.ndarray
+        Candidats gardés.
+    """
+
+    def retirer(candidats, surs, *reglages):
+        douteux = [c[~s] for c, s in zip(candidats, surs, strict=True)]
+        mobiles, _ = retirer_immobiles(douteux, *reglages, groupe=groupe)
+        return [np.vstack([c[s], m]) for c, s, m in zip(candidats, surs, mobiles, strict=True)]
+
+    pres = [dans_zone(c, zones >= 1) for c in candidats]
+    candidats = retirer(candidats, pres, fenetre_loin, rayon_px, part_loin, 8, 1)
+    surs = [dans_zone(c, zones == 2) & (c[:, 4] >= conf_sol) for c in candidats]
+    return retirer(candidats, surs, fenetre, rayon_px, part, 8, pas)
+
+
+def defavoriser_dehors(candidats, zones, malus=1.0, fenetre=12, rayon_px=4.0, part=0.5):
+    """Baisse la confiance des candidats lents hors des lignes : souvent un ballon de réserve.
+
+    Un ballon en l'air va vite, il n'est pas touché. Un ballon qui attend la remise en jeu reste
+    choisi s'il est seul ; s'il y en a un autre sur le terrain, c'est l'autre qui est en jeu.
+
+    Parameters
+    ----------
+    candidats : list of np.ndarray
+        Candidats (m_t, 5) de chaque image.
+    zones : np.ndarray
+        Voir `retirer_decor`.
+    malus : float, optional
+        Baisse du logarithme de la cote (confiance / (1 - confiance)).
+    fenetre, rayon_px, part
+        Un candidat lent est un candidat immobile sur cette courte durée, voir
+        `retirer_immobiles`.
+
+    Returns
+    -------
+    list of np.ndarray
+        Tous les candidats, confiance corrigée.
+    """
+    dedans = [dans_zone(c, zones == 2) for c in candidats]
+    dehors = [c[~d] for c, d in zip(candidats, dedans, strict=True)]
+    rapides, lents = retirer_immobiles(dehors, fenetre, rayon_px, part)
+    corriges = []
+    for c, d, rapide, lent in zip(candidats, dedans, rapides, lents, strict=True):
+        lent = lent.copy()
+        cote = lent[:, 4] / (1 - lent[:, 4]).clip(1e-6) * np.exp(-malus)
+        lent[:, 4] = cote / (1 + cote)
+        corriges.append(np.vstack([c[d], rapide, lent]))
+    return corriges
+
+
+def suites(marque):
+    """Suites d'images marquées : liste de (début, fin exclue)."""
+    bords = np.flatnonzero(np.diff(np.r_[False, marque, False].astype(int)))
+    return list(zip(bords[::2], bords[1::2], strict=True))
+
+
+def confiances_relatives(images, trajectoire):
+    """Confiance du ballon à chaque image, 1 = comme les images les mieux vues (90e centile).
+
+    Relative, elle vaut aussi pour une caméra où le détecteur est moins sûr de lui. Une image
+    interpolée prend la confiance des détections qui l'encadrent.
+
+    Parameters
+    ----------
+    images : list of int
+        Numéro de chaque image, dans l'ordre.
+    trajectoire : dict
+        {numéro: (boîte (5,), interpolé)}.
+
+    Returns
+    -------
+    present : np.ndarray
+        Booléen (n,) : un ballon est donné sur l'image.
+    confiances : np.ndarray
+        Confiance (n,), 0 sans ballon.
+    """
+    present = np.array([t in trajectoire for t in images], dtype=bool)
+    detecte = np.array([t in trajectoire and not trajectoire[t][1] for t in images], dtype=bool)
+    if not detecte.any():
+        return present, np.zeros(len(images))
+    rangs = np.arange(len(images))
+    vues = np.array([trajectoire[images[k]][0][4] for k in rangs[detecte]], dtype=float)
+    confiances = np.interp(rangs, rangs[detecte], vues) / np.percentile(vues, 90)
+    return present, np.where(present, confiances, 0.0)
+
+
+def masquer_arrets(
+    images,
+    trajectoire,
+    positions,
+    dimensions,
+    part=0.5,
+    bord_m=3.0,
+    pres_m=5.0,
+    demi_fenetre=25,
+    contact=13,
+):
+    """Retire le faux ballon suivi pendant un arrêt de jeu.
+
+    Ballon sorti, la trajectoire suit une chaussure, l'arbitre ou un poteau de corner jusqu'à la
+    remise en jeu. Un passage peu sûr est retiré si le passage sûr d'avant finit au bord du
+    terrain, ou si celui d'après y commence. En plein jeu, un ballon mal vu est gardé, et aussi
+    près de l'endroit de la sortie ou de la reprise : il y attend souvent la touche.
+
+    Parameters
+    ----------
+    images : list of int
+        Numéro de chaque image, dans l'ordre.
+    trajectoire : dict
+        {numéro: (boîte (5,), interpolé)}.
+    positions : np.ndarray
+        Position (n, 2) du ballon de chaque image, en mètres, origine au coin, NaN sans ballon.
+    dimensions : array_like
+        Longueur et largeur du terrain, en mètres.
+    part : float, optional
+        Confiance relative moyenne d'un passage sûr (voir `confiances_relatives`).
+    bord_m : float, optional
+        Distance à une ligne de sortie, en mètres, sous laquelle le ballon est au bord.
+    pres_m : float, optional
+        Distance au lieu de la sortie ou de la reprise où un ballon peu sûr est gardé.
+    demi_fenetre : int, optional
+        Images de la moyenne, avant ou après l'image : la meilleure des deux compte, pour
+        garder le début et la fin d'un passage sûr.
+    contact : int, optional
+        Images du passage sûr voisin où l'on cherche le bord.
+
+    Returns
+    -------
+    dict
+        Même forme que `trajectoire`.
+    """
+    present, confiances = confiances_relatives(images, trajectoire)
+    n = len(images)
+    cumul = np.r_[0.0, np.cumsum(confiances)]
+    rangs = np.arange(n)
+    bas, haut = np.maximum(rangs - demi_fenetre, 0), np.minimum(rangs + demi_fenetre + 1, n)
+    avant = (cumul[rangs + 1] - cumul[bas]) / (rangs + 1 - bas)
+    apres = (cumul[haut] - cumul[rangs]) / (haut - rangs)
+    sur = present & (np.maximum(avant, apres) >= part)
+    # Un passage douteux commence et finit aux premières images faibles, pas au bout de la moyenne
+    faible = ~present | (confiances < part)
+    au_bord = np.minimum(positions, np.asarray(dimensions) - positions).min(axis=1) <= bord_m
+    retires = set()
+    for debut, fin in suites(~sur):
+        while debut > 0 and faible[debut - 1]:
+            debut -= 1
+        while fin < n and faible[fin]:
+            fin += 1
+        sortie = np.flatnonzero(au_bord[:debut] & (rangs[:debut] >= debut - contact))[-1:]
+        reprise = fin + np.flatnonzero(au_bord[fin : fin + contact])[:1]
+        lieux = positions[np.r_[sortie, reprise]]
+        if len(lieux) == 0:
+            continue
+        distances = np.linalg.norm(positions[debut:fin, None] - lieux, axis=2).min(axis=1)
+        retires.update(np.asarray(images)[debut:fin][~(distances <= pres_m)].tolist())
+    return {t: valeur for t, valeur in trajectoire.items() if t not in retires}
+
+
+def masquer_incertains(images, trajectoire, part=0.2, demi_fenetre=3, court=12):
+    """Retire le ballon là où il est trop peu sûr pour être montré.
+
+    Quand le vrai ballon est caché, la trajectoire suit de faibles fausses détections. La
+    confiance moyenne autour de l'image les distingue. Une image comblée par un pont prend la
+    confiance des détections qui l'encadrent : un tir relié entre deux détections sûres reste.
+
+    Parameters
+    ----------
+    images : list of int
+        Numéro de chaque image, dans l'ordre.
+    trajectoire : dict
+        {numéro: (boîte (5,), interpolé)}.
+    part : float, optional
+        Confiance relative minimale, voir `confiances_relatives`.
+    demi_fenetre : int, optional
+        Images de chaque côté dans la moyenne.
+    court : int, optional
+        Une baisse au plus aussi longue, entre deux images sûres, est gardée.
+
+    Returns
+    -------
+    dict
+        Même forme que `trajectoire`.
+    """
+    present, confiances = confiances_relatives(images, trajectoire)
+    noyau = np.ones(2 * demi_fenetre + 1)
+    lissees = np.convolve(confiances, noyau)[demi_fenetre : demi_fenetre + len(images)]
+    lissees /= np.convolve(np.ones(len(images)), noyau)[demi_fenetre : demi_fenetre + len(images)]
+    sur = present & (lissees >= part)
+
+    masque = np.zeros(len(images), dtype=bool)
+    for debut, fin in suites(present & ~sur):
+        encadre = debut > 0 and fin < len(images) and sur[debut - 1] and sur[fin]
+        masque[debut:fin] = not (encadre and fin - debut <= court)
+    return {
+        t: trajectoire[t] for t, m in zip(images, masque, strict=True) if t in trajectoire and not m
+    }
+
+
+def trier_candidats(candidats, reglages, zones=None):
+    """Étapes 1 et 2 de `choisir_ballons` : candidats gardés et candidats immobiles."""
+    if zones is not None:
+        groupe = (reglages.get("fouille") or {}).get("pas", 1)
+        candidats = retirer_decor(candidats, zones, groupe=groupe, **reglages.get("decor", {}))
+        candidats = defavoriser_dehors(candidats, zones, **reglages.get("dehors", {}))
+    return retirer_immobiles(candidats, **reglages.get("immobiles", {}))
+
+
+def choisir_ballons(images, candidats, joueurs, reglages, zones=None, tenus=None, tries=None):
     """Ballon de chaque image de l'extrait, à partir des candidats de toutes les images.
 
     Étapes, chacune réglée par sa clé de `reglages` (section `ballon` de la config) :
-    candidats immobiles retirés (`immobiles`), trajectoire la plus cohérente sur les
-    candidats assez confiants (`trajectoire`, `conf_trajectoire`, `fenetre_images`), puis
-    trous comblés : par des ponts entre
-    détections (`ponts`) ou, à défaut, en ligne droite avec repli au pied d'un joueur
-    (`repli_joueur`).
+
+    1. objets du décor retirés (`decor`), ballons de réserve défavorisés (`dehors`) ;
+    2. candidats immobiles mis à part (`immobiles`) ;
+    3. trajectoires de meilleur score total (`trajectoire`) ;
+    4. trous comblés par des ponts entre détections (`ponts`) ou, à défaut, en ligne droite avec
+       repli au pied d'un joueur (`repli_joueur`) ;
+    5. ballon non montré là où il est trop peu sûr (`incertain`).
 
     Parameters
     ----------
@@ -528,28 +815,38 @@ def choisir_ballons(images, candidats, joueurs, reglages):
     joueurs : list of np.ndarray
         Boîtes (n_t, ≥4) des joueurs de chaque image.
     reglages : dict
+    zones : np.ndarray or None, optional
+        Où un ballon peut être posé, voir `retirer_decor`. None = étape sautée.
+    tenus : dict or None, optional
+        {numéro: boîte (5,)} du ballon dans les mains du gardien (`mains.ballons_tenus`). Ajouté
+        après les étapes 1 et 2 : un gardien peut rester immobile.
+    tries : tuple or None, optional
+        Sortie de `trier_candidats`, pour ne pas refaire les étapes 1 et 2.
 
     Returns
     -------
     dict
         {numéro: (boîte (5,), interpolé)}.
     """
-    gardes, _ = retirer_immobiles(candidats, **reglages.get("immobiles", {}))
-    conf = reglages.get("conf_trajectoire", 0.0)
-    surs = [c[np.asarray(c)[:, 4] >= conf] if len(c) else c for c in gardes]
+    gardes, immobiles = tries or trier_candidats(candidats, reglages, zones)
+    if tenus:
+        gardes = [
+            np.concatenate([np.reshape(c, (-1, 5)), tenus[t][None]]) if t in tenus else c
+            for t, c in zip(images, gardes, strict=True)
+        ]
     trajet = dict(reglages.get("trajectoire") or {})
     ponts = reglages.get("ponts")
     if ponts:
         trajet["interpoler"] = False
-    fenetre = reglages.get("fenetre_images")
-    if fenetre:
-        trajectoire = trajectoire_par_fenetres(images, surs, trajet, fenetre)
-    else:
-        trajectoire = trajectoire_ballon(images, surs, trajet)
+    if trajet.get("gain_immobile", 0) is None:
+        immobiles = None
+    trajectoire = trajectoire_ballon(images, gardes, trajet, immobiles)
     if ponts:
-        return relier_trous(images, trajectoire, gardes, joueurs, ponts)
-    if reglages.get("repli_joueur"):
+        trajectoire = relier_trous(images, trajectoire, gardes, joueurs, ponts)
+    elif reglages.get("repli_joueur"):
         trajectoire = combler_avec_joueurs(images, trajectoire, joueurs, **reglages["repli_joueur"])
+    if reglages.get("incertain"):
+        trajectoire = masquer_incertains(images, trajectoire, **reglages["incertain"])
     return trajectoire
 
 
@@ -604,3 +901,47 @@ def empiler_temps(avant, image, apres):
         return im if im.ndim == 2 else cv2.cvtColor(im, cv2.COLOR_BGR2GRAY)
 
     return np.dstack([gris(avant), gris(image), gris(apres)])
+
+
+def zone_a_fouiller(avant, apres, forme, conf=0.05, rayon_px=60, saut_px=400, nombre=6):
+    """Où chercher le ballon entre deux images fouillées en entier.
+
+    Autour des meilleurs candidats des deux images, et sur le trajet de l'un à l'autre : un tir
+    peut faire 200 px en 0,2 s, et n'être près d'aucun des deux bouts.
+
+    Parameters
+    ----------
+    avant, apres : np.ndarray
+        Candidats (n, 5) des deux images voisines fouillées : x, y, largeur, hauteur, confiance.
+    forme : tuple of int
+        (hauteur, largeur) de l'image.
+    conf : float, optional
+        Candidats plus faibles ignorés.
+    rayon_px : float, optional
+        Marge autour d'un candidat ou d'un trajet.
+    saut_px : float, optional
+        Deux candidats plus éloignés ne peuvent pas être le même ballon.
+    nombre : int, optional
+        Candidats gardés dans chaque image, les plus sûrs.
+
+    Returns
+    -------
+    np.ndarray or None
+        Masque (h, w), pour `detecter_tuiles`. None si une des images n'a pas de candidat : il
+        faut alors chercher partout.
+    """
+    centres = []
+    for candidats in (avant, apres):
+        sur = candidats[candidats[:, 4] >= conf]
+        sur = sur[np.argsort(-sur[:, 4])[:nombre]]
+        if len(sur) == 0:
+            return None
+        centres.append(sur[:, :2] + sur[:, 2:4] / 2)
+    masque = np.zeros(forme, dtype=bool)
+    trajets = [(p, p) for p in np.concatenate(centres)]
+    trajets += [(a, b) for a in centres[0] for b in centres[1] if np.hypot(*(a - b)) < saut_px]
+    for a, b in trajets:
+        x0, y0 = np.maximum(np.minimum(a, b) - rayon_px, 0).astype(int)
+        x1, y1 = (np.maximum(a, b) + rayon_px).astype(int) + 1
+        masque[y0:y1, x0:x1] = True
+    return masque

@@ -1,0 +1,188 @@
+{
+  "nom": "c1_best_2560_bytetrack_ballon-kinetix_25dec",
+  "date": "2026-12-25T00:31:42",
+  "resultat": "eval/resultats/c1_best_2560_bytetrack_ballon-kinetix_25dec_20261225-0031.json",
+  "video": "donnees/soccertrack_v2/mot/clips/128057.mp4",
+  "match": "128057",
+  "video_id": "c1",
+  "debut": 0,
+  "fin": 5976,
+  "n_images": 5976,
+  "resolution": [
+    4096,
+    1080
+  ],
+  "adaptation": {
+    "echelle": 1.0,
+    "cadence": 1.0
+  },
+  "vue_redressee": null,
+  "calibration": "points",
+  "modele": "donnees/modeles/joueurs_kinetix/best.pt",
+  "imgsz": 2560,
+  "tuiles": false,
+  "tracker": "bytetrack",
+  "conf": 0.1,
+  "marge_filtre_m": 2.0,
+  "k_equipes": 2,
+  "filtre_ballon": true,
+  "methode_ballon": "kinetix",
+  "reglages_ballon": {
+    "dossier": "donnees/modeles/ballon_kinetix",
+    "fichier": "best.pt",
+    "second": "universel_v8.pt",
+    "verificateur": "verificateur.pt",
+    "avis": {
+      "poids_detecteur": 0.7,
+      "poids_avis": 0.3
+    },
+    "conf": 0.01,
+    "imgsz": 1280,
+    "precision": 16,
+    "temporel": 0,
+    "filtre_joueur": {
+      "part_haute": 0.0
+    },
+    "tuiles": {
+      "taille": 320,
+      "recouvrement": 0.15,
+      "imgsz": 640
+    }
+  },
+  "ballon_images": 4095,
+  "ballon_images_interpolees": 630,
+  "lissage_s": 0.5,
+  "reglages_suivi": "track_high_thresh=0.4 new_track_thresh=0.7",
+  "detections_en_cache": false,
+  "repetitions": 1,
+  "processus": 10,
+  "temps_chargement_s": 2.2,
+  "temps_total_s": 525.7,
+  "temps_total_s_reps": [
+    525.7
+  ],
+  "temps_etapes_s": {
+    "lecture": 20.06,
+    "detection": 407.78,
+    "projection_filtre": 2.32,
+    "suivi": 20.32,
+    "equipes": 47.01,
+    "ballon": 23.97
+  },
+  "energie_wh": 63.63,
+  "energie_wh_reps": [
+    63.63
+  ],
+  "ram_max_go": 3.07,
+  "detections_brutes": 131011,
+  "detections_apres_filtre": 216430,
+  "equipes": {
+    "taille_groupes": [
+      70160,
+      146270
+    ],
+    "reglages": {
+      "part_incertaine": 0.3,
+      "penalite_suivi": 0.3,
+      "penalite_changement": 100.0,
+      "part_hors_lignes": 0.5,
+      "marge_lignes_m": 0.3,
+      "part_autre": 0.5,
+      "arbitres_max": 5,
+      "ecart_couleur_max": 1.7
+    },
+    "classes_detecteur": {
+      "personnes": [
+        0
+      ],
+      "autres": [
+        1
+      ],
+      "ballons": []
+    },
+    "pistes_arbitres": [
+      27,
+      28,
+      29,
+      30,
+      31,
+      32,
+      33,
+      34,
+      35,
+      36,
+      37,
+      38,
+      39,
+      40,
+      41,
+      42,
+      43,
+      44,
+      45,
+      46,
+      47,
+      48,
+      49,
+      50,
+      51,
+      52,
+      53,
+      54,
+      55,
+      56
+    ],
+    "maillots": {
+      "1": {
+        "number": 17,
+        "confidence": 0.871
+      },
+      "2": {
+        "number": 38,
+        "confidence": 0.811
+      },
+      "5": {
+        "number": 57,
+        "confidence": 0.909
+      },
+      "8": {
+        "number": 9,
+        "confidence": 1.0
+      },
+      "9": {
+        "number": 14,
+        "confidence": 1.0
+      },
+      "10": {
+        "number": 11,
+        "confidence": 1.0
+      },
+      "11": {
+        "number": 13,
+        "confidence": 1.0
+      },
+      "15": {
+        "number": 15,
+        "confidence": 1.0
+      },
+      "16": {
+        "number": 45,
+        "confidence": 0.938
+      },
+      "20": {
+        "number": 8,
+        "confidence": 0.692
+      }
+    }
+  },
+  "machine": {
+    "cpu": "Intel(R) Xeon(R) Gold 6426Y",
+    "threads": 64,
+    "ram_totale_go": 263.6,
+    "gpu": "NVIDIA RTX A4500",
+    "systeme": "Linux-7.0.0-44-generic-x86_64-with-glibc2.39",
+    "python": "3.13.9",
+    "torch": "2.14.1+cu126",
+    "ultralytics": "8.4.215"
+  }
+}

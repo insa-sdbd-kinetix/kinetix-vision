@@ -24,7 +24,7 @@ from eval.chargeurs import (  # noqa: E402
     charger_points_calibration,
     lire_json,
 )
-from run import charger_config  # noqa: E402
+from run import charger_config, charger_table  # noqa: E402
 from vision.modules.terrain.terrain import (  # noqa: E402
     appliquer_homographie,
     homographie_4_points,
@@ -142,7 +142,8 @@ def main():
         videos = yaml.safe_load(f)
     px, m = charger_points_calibration(str(RACINE / cfg["points"]))
     cles = list(lire_json(RACINE / cfg["points"]))
-    table = np.load(RACINE / cfg["table"])
+    # Ici on mesure la calibration fournie, plus celle du pipeline (type: points)
+    table = charger_table({"calibration": {**cfg, "type": "soccertrack_v2"}})
 
     def fournie(points):
         return projeter(points, table)

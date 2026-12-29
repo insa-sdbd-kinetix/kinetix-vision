@@ -11,6 +11,7 @@ from eval.mesures import (
     part_vitesses_aberrantes,
     taux_ballon,
 )
+from eval.rendu_video import photographier_equipes, suivre_le_jeu
 
 
 def _vt(n=20):
@@ -121,3 +122,75 @@ def test_infos_extrait():
     }
     extrait = infos_extrait(videos, "v9")
     assert extrait["source"] == "clip7.mp4" and extrait["debut"] == 10 and extrait["match"] == "7"
+
+
+def test_vue_agrandie_suit_le_ballon_sans_sortir_de_l_image():
+    joueur = {"type": "player", "video_bbox_px": [500, 300, 8, 20]}
+    ballons = [[{"type": "ball", "video_bbox_px": [x, 300, 10, 10]}] for x in range(0, 4000, 10)]
+    ballons[200] = []  # ballon perdu une image : la vue ne saute pas vers le joueur
+    frames = [{"objects": [joueur, *ballon]} for ballon in ballons]
+    coins, taille = suivre_le_jeu(frames, (4000, 1000), 25)
+    np.testing.assert_allclose(taille, [640, 640 / 3])  # joueurs de 20 px montrés à 60 px
+    assert (coins >= 0).all() and (coins + taille <= [4000, 1000]).all()
+    assert abs(coins[100, 0] + taille[0] / 2 - 1005) < 5
+    assert np.abs(np.diff(coins[:, 0])).max() < 60
+
+
+def test_photo_du_joueur_isole_le_plus_grand():
+    class Video:
+        """Fausse vidéo : l'image k est unie, de couleur k."""
+
+        def set(self, _, numero):
+            self.numero = numero
+
+        def read(self):
+            return True, np.full((400, 600, 3), self.numero, np.uint8)
+
+    def joueur(equipe, *boite):
+        return {"type": "player", "team": equipe, "video_bbox_px": boite, "state": "detected"}
+
+    colles = [joueur("home", 100, 100, 60, 160), joueur("away", 120, 110, 60, 150)]
+    seuls = [joueur("home", 100, 100, 30, 80), joueur("away", 300, 100, 20, 50)]
+    frames = [{"frame_index": k, "objects": o} for k, o in ((5, colles), (9, seuls))]
+    photos = photographier_equipes(frames, Video())
+    assert set(photos) == {"home", "away"}
+    assert all(photo.shape[0] == 130 and (photo == 9).all() for photo in photos.values())
+
+
+def test_soccertrack_compte_les_22_joueurs():
+    from evaluer_externe import evaluer_soccertrack
+
+    mot = np.array([[t, p, 50.0 * p, 10, 20, 40] for t in range(3) for p in range(1, 23)])
+    frames = [
+        {
+            "frame_index": t,
+            "objects": [
+                {
+                    "id": f"player_{p}",
+                    "type": "player",
+                    "team": "home",
+                    "video_bbox_px": [50.0 * p, 10, 20, 40],
+                    "position_m": [1.0, 1.0],
+                    "state": "detected",
+                }
+                for p in range(1, 23)
+            ],
+        }
+        for t in range(3)
+    ]
+    mesures = evaluer_soccertrack({"metadata": {"fps": 25.0}, "frames": frames}, mot)
+    assert mesures["rappel"] == mesures["precision"] == mesures["idf1"] == 1.0
+
+
+def test_ballon_invente_pendant_un_arret():
+    from eval.evaluer_actions import ballon_invente
+
+    evenements = [
+        {"image": 0, "label": "PASS"},
+        {"image": 100, "label": "OUT"},
+        {"image": 300, "label": "THROW IN"},
+    ]
+    vraies = {100: np.array([50.0, 0.0]), 300: np.array([52.0, 0.0])}
+    positions = {i: (50.0, 40.0) for i in range(150)}  # faux pendant 25 images d'arrêt
+    positions.update({i: (51.0, 1.0) for i in range(150, 300)})  # posé pour la touche
+    assert ballon_invente(positions, evenements, vraies, 25, (105, 68)) == (150, 25)

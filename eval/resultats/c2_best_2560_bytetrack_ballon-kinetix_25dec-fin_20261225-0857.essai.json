@@ -1,0 +1,292 @@
+{
+  "nom": "c2_best_2560_bytetrack_ballon-kinetix_25dec-fin",
+  "date": "2026-12-25T08:57:33",
+  "resultat": "/tmp/kinetix/juge27/c2.json",
+  "video": "donnees/soccertrack_v2/mot/clips/132831.mp4",
+  "match": "132831",
+  "video_id": "c2",
+  "debut": 0,
+  "fin": 5976,
+  "n_images": 5976,
+  "resolution": [
+    3840,
+    1504
+  ],
+  "adaptation": {
+    "echelle": 1.0,
+    "cadence": 1.0
+  },
+  "vue_redressee": null,
+  "calibration": "points",
+  "modele": "donnees/modeles/joueurs_kinetix/best.pt",
+  "imgsz": 2560,
+  "tuiles": false,
+  "tracker": "bytetrack",
+  "conf": 0.1,
+  "marge_filtre_m": 2.0,
+  "k_equipes": 2,
+  "filtre_ballon": true,
+  "methode_ballon": "kinetix",
+  "reglages_ballon": {
+    "dossier": "donnees/modeles/ballon_kinetix",
+    "fichier": "best.pt",
+    "second": "universel_v8.pt",
+    "verificateur": "verificateur.pt",
+    "pas_avis": 1,
+    "avis": {
+      "poids_detecteur": 0.7,
+      "poids_avis": 0.3
+    },
+    "conf": 0.01,
+    "imgsz": 1280,
+    "precision": 16,
+    "temporel": 0,
+    "filtre_joueur": {
+      "part_haute": 0.0
+    },
+    "tuiles": {
+      "taille": 320,
+      "recouvrement": 0.15,
+      "imgsz": 640
+    }
+  },
+  "ballon_images": 5310,
+  "ballon_images_interpolees": 99,
+  "lissage_s": 0.5,
+  "reglages_suivi": "track_high_thresh=0.4 new_track_thresh=0.7",
+  "detections_en_cache": true,
+  "repetitions": 1,
+  "processus": 1,
+  "temps_chargement_s": 7.38,
+  "temps_total_s": 232.77,
+  "temps_total_s_reps": [
+    232.77
+  ],
+  "temps_etapes_s": {
+    "lecture": 34.9,
+    "detection": 0.03,
+    "projection_filtre": 3.22,
+    "suivi": 117.6,
+    "equipes": 53.28,
+    "ballon": 11.41
+  },
+  "energie_wh": 30.065,
+  "energie_wh_reps": [
+    30.065
+  ],
+  "ram_max_go": 3.11,
+  "detections_brutes": 184135,
+  "detections_apres_filtre": 200374,
+  "equipes": {
+    "taille_groupes": [
+      69759,
+      130615
+    ],
+    "reglages": {
+      "part_incertaine": 0.3,
+      "penalite_suivi": 0.3,
+      "penalite_changement": 100.0,
+      "part_hors_lignes": 0.5,
+      "marge_lignes_m": 0.3,
+      "part_autre": 0.5,
+      "arbitres_max": 5,
+      "ecart_couleur_max": 1.7
+    },
+    "classes_detecteur": {
+      "personnes": [
+        0
+      ],
+      "autres": [
+        1
+      ],
+      "ballons": []
+    },
+    "pistes_arbitres": [
+      24,
+      25,
+      26,
+      27,
+      28,
+      29,
+      30,
+      31,
+      32,
+      33,
+      34,
+      35,
+      36,
+      37,
+      38,
+      39,
+      40,
+      41,
+      42,
+      43,
+      44,
+      45,
+      46,
+      47,
+      48,
+      49,
+      50,
+      51,
+      52,
+      53,
+      54,
+      55,
+      56,
+      57,
+      58,
+      59,
+      60,
+      61,
+      62,
+      63,
+      64,
+      65,
+      66,
+      67,
+      68,
+      69,
+      70,
+      71,
+      72,
+      73,
+      74,
+      75,
+      76,
+      77,
+      78,
+      79,
+      80,
+      81,
+      82,
+      83,
+      84,
+      85,
+      86,
+      87,
+      88,
+      89,
+      90,
+      91,
+      92,
+      93,
+      94,
+      95,
+      96,
+      97,
+      98,
+      99,
+      100,
+      101,
+      102,
+      103,
+      104,
+      105,
+      106,
+      107,
+      108,
+      109,
+      110,
+      111,
+      112,
+      113,
+      114,
+      115,
+      116,
+      117,
+      118,
+      119,
+      120,
+      121,
+      122,
+      123,
+      124,
+      125,
+      126,
+      127,
+      128,
+      129,
+      130,
+      131,
+      132,
+      133,
+      134,
+      135,
+      136,
+      137,
+      138,
+      139,
+      140,
+      141,
+      142,
+      143,
+      144,
+      145,
+      146,
+      147,
+      148,
+      149,
+      150,
+      151,
+      152,
+      153,
+      154,
+      155,
+      156
+    ],
+    "maillots": {
+      "1": {
+        "number": 11,
+        "confidence": 1.0
+      },
+      "2": {
+        "number": 51,
+        "confidence": 0.66
+      },
+      "3": {
+        "number": 13,
+        "confidence": 0.968
+      },
+      "6": {
+        "number": 20,
+        "confidence": 0.872
+      },
+      "10": {
+        "number": 27,
+        "confidence": 0.968
+      },
+      "11": {
+        "number": 15,
+        "confidence": 0.99
+      },
+      "12": {
+        "number": 28,
+        "confidence": 0.962
+      },
+      "14": {
+        "number": 42,
+        "confidence": 0.793
+      },
+      "20": {
+        "number": 22,
+        "confidence": 0.97
+      },
+      "23": {
+        "number": 49,
+        "confidence": 0.6
+      }
+    }
+  },
+  "machine": {
+    "cpu": "Intel(R) Xeon(R) Gold 6426Y",
+    "threads": 64,
+    "ram_totale_go": 263.6,
+    "gpu": "NVIDIA RTX A4500",
+    "systeme": "Linux-7.0.0-44-generic-x86_64-with-glibc2.39",
+    "python": "3.13.9",
+    "torch": "2.14.1+cu126",
+    "ultralytics": "8.4.215"
+  }
+}

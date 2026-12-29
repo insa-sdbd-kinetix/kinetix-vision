@@ -101,12 +101,12 @@ def main():
 
     from ultralytics import YOLO
 
-    from run import charger_config
+    from run import charger_config, charger_table
 
     cfg = charger_config(args.config, args.match)
     videos = yaml.safe_load(open(args.videos, encoding="utf-8"))
     verite = videos["matchs"][args.match]
-    table = np.load(cfg["calibration"]["table"])
+    table = charger_table(cfg)
     centre = np.array([cfg["terrain"]["longueur_m"] / 2, cfg["terrain"]["largeur_m"] / 2])
 
     ballon = charger_ballon(verite["ballon"])

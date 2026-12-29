@@ -6,7 +6,13 @@ from vision.modules.terrain.terrain import (
     plaque_mince,
     table_projection,
 )
-from vision.modules.trajectoires.trajectoires import dans_terrain, pieds, projeter
+from vision.modules.trajectoires.trajectoires import (
+    dans_terrain,
+    pieds,
+    positions_ballon,
+    projeter,
+    suite_atteignable,
+)
 
 
 def test_homographie_4_points_retrouve_les_coins():
@@ -59,3 +65,31 @@ def test_lissage_reduit_le_bruit_et_respecte_les_trous():
     np.testing.assert_allclose(lissees[50:], bruitees[50:])
     # duree_s = 0 : pas de lissage
     np.testing.assert_allclose(lisser_piste(images, bruitees, fps=25, duree_s=0), bruitees)
+
+
+TERRAIN = (105.0, 68.0)
+
+
+def test_un_faux_ballon_au_debut_ne_fait_pas_refuser_le_vrai():
+    positions = np.array([[28.0, 5.0]] * 3 + [[13.0, 40.0]] * 37)
+    corrigees = positions_ballon(range(40), positions, 25.0, *TERRAIN)
+    np.testing.assert_allclose(corrigees[3:], positions[3:])
+
+
+def test_un_ballon_en_l_air_est_ramene_sur_la_ligne_droite():
+    positions = np.column_stack([np.linspace(20, 40, 41), np.full(41, 30.0)])
+    attendues = positions.copy()
+    positions[15:25, 1] = 200.0  # projeté hors du terrain
+    positions[25:28, 1] = 60.0  # sur le terrain, mais à 30 m de ses voisines
+    np.testing.assert_allclose(positions_ballon(range(41), positions, 25.0, *TERRAIN), attendues)
+
+
+def test_apres_une_seconde_sans_ballon_il_peut_etre_partout():
+    images = np.r_[0:20, 60:80]
+    positions = np.array([[10.0, 10.0]] * 20 + [[90.0, 50.0]] * 20)
+    np.testing.assert_allclose(positions_ballon(images, positions, 25.0, *TERRAIN), positions)
+
+
+def test_suite_vide_et_seule():
+    assert positions_ballon([], np.zeros((0, 2)), 25.0, *TERRAIN).shape == (0, 2)
+    assert suite_atteignable(np.zeros(1), np.zeros((1, 2)), 40.0).tolist() == [0]

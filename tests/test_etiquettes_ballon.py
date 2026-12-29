@@ -9,6 +9,14 @@ from entrainement.etiquettes_ballon import (
     placer_tuile,
     taille_ballon_px,
 )
+from entrainement.etiquettes_guidees import (
+    coins_autour,
+    garder_proches,
+    garder_sures,
+    positions_annotees,
+    separer_autres,
+    vers_pixel,
+)
 from entrainement.mesurer_ballon import resumer
 
 
@@ -94,3 +102,67 @@ def test_chaines_sures_garde_les_trajectoires_longues_et_confiantes():
     trajectoire.update({n: (boite(0.2), False) for n in range(40, 50)})  # peu confiante
     sures = chaines_sures(trajectoire, longueur_min=8, conf_moyenne_min=0.5)
     assert sorted(sures) == [10, 11, 12, 13, 14, 16, 17, 18, 19]
+
+
+def test_garder_sures_garde_le_ballon_faible_sur_le_trajet():
+    def ballon(x, conf):
+        return np.array([x, 100.0, 10.0, 10.0, conf])
+
+    ballons = {
+        0: ballon(0, 0.8),
+        5: ballon(52, 0.05),  # sur le trajet de 0 à 100 : gardé
+        6: ballon(200, 0.1),  # loin du trajet
+        10: ballon(100, 0.6),
+        20: ballon(100, 0.1),  # trou trop long autour
+        40: ballon(100, 0.7),
+        41: ballon(100, 0.1),  # rien de sûr après
+    }
+    assert sorted(garder_sures(ballons)) == [0, 5, 10, 40]
+
+
+def test_ballon_de_reserve_etiquete_et_erreur_sur_le_terrain():
+    lignes, colonnes = np.mgrid[0:700, 0:1200].astype(float)
+    table = np.stack([colonnes / 10, lignes / 10], axis=2)  # terrain de 100 x 60 m : 1000 x 600 px
+    ballon = np.array([100.0, 100.0, 10.0, 10.0, 0.6])
+    proche, faible = [104.0, 100.0, 10.0, 10.0, 0.9], [900.0, 100.0, 10.0, 10.0, 0.05]
+    penalty, ligne = [600.0, 100.0, 10.0, 10.0, 0.4], [700.0, 100.0, 10.0, 10.0, 0.2]
+    reserve, flou = [300.0, 650.0, 10.0, 10.0, 0.8], [400.0, 650.0, 10.0, 10.0, 0.3]
+
+    reserves, douteux, faux = separer_autres(np.array([proche, faible]), ballon, table, (100, 60))
+    assert len(reserves) == len(douteux) == 0 and faux is None
+    tous = np.array([proche, ligne, faible, penalty, reserve, flou])
+    reserves, douteux, faux = separer_autres(tous, ballon, table, (100, 60))
+    np.testing.assert_allclose(reserves, [reserve[:4]])  # derrière la ligne et net : un ballon
+    np.testing.assert_allclose(douteux, [flou[:4]])  # pas assez net pour décider
+    np.testing.assert_allclose(faux, penalty)  # le plus confiant sur le terrain, loin du ballon
+
+
+def test_etiquettes_guidees_cherchent_au_bon_endroit(tmp_path):
+    lignes, colonnes = np.mgrid[0:600, 0:1000].astype(float)
+    table = np.stack([colonnes / 10, lignes / 10], axis=2)  # 10 pixels par mètre
+    np.savez(
+        tmp_path / "b.npz",
+        frame=[101, 102, 103],  # le fichier compte à partir de 1
+        x=[0.0, -20.0, 0.0],
+        y=[0.0, 5.0, 0.0],
+        status=[0, 0, -1],
+    )
+    positions = positions_annotees(str(tmp_path / "b.npz"), 100, 4, (100, 60))
+    np.testing.assert_allclose(positions[:2], [[50, 30], [30, 35]])  # depuis le coin du terrain
+    assert np.isnan(positions[2:]).all()  # sans donnée, puis hors du fichier
+
+    centre = vers_pixel(positions[1], table)
+    np.testing.assert_allclose(centre, [300, 350], atol=4)
+    coins = coins_autour(centre, 1000, 600)
+    assert all(0 <= x <= 1000 - 320 and 0 <= y <= 600 - 320 for x, y in coins)
+    assert all(x <= 300 <= x + 320 for x, _ in coins)
+    # Un ballon, un ballon trop loin, un morceau de ligne, un joueur
+    candidats = np.array(
+        [
+            [305, 340, 10, 10, 0.1],
+            [600, 340, 10, 10, 0.9],
+            [305, 340, 5, 14, 0.4],
+            [290, 290, 50, 60, 0.4],
+        ]
+    )
+    np.testing.assert_allclose(garder_proches(candidats, positions[1], table, 6), candidats[:1])

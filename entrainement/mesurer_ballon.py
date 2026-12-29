@@ -87,7 +87,7 @@ def main():
     import torch
     from ultralytics import YOLO
 
-    from run import charger_config
+    from run import charger_config, charger_table
 
     videos = yaml.safe_load(open(args.videos, encoding="utf-8"))
     detecteurs = []
@@ -118,7 +118,7 @@ def main():
     for match in args.match:
         cfg = charger_config(args.config, match)
         verite = videos["matchs"][match]
-        table = np.load(cfg["calibration"]["table"])
+        table = charger_table(cfg)
         longueur, largeur = cfg["terrain"]["longueur_m"], cfg["terrain"]["largeur_m"]
         centre = np.array([longueur / 2, largeur / 2])
         marge = cfg["filtre_hors_terrain"]["marge_m"]

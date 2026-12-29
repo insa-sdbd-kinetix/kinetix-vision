@@ -1,0 +1,130 @@
+{
+  "nom": "m132877_joueurs2_s_2560_bytetrack_ballon-kinetix_23dec",
+  "date": "2026-12-23T23:37:23",
+  "resultat": "eval/resultats/m132877_joueurs2_s_2560_bytetrack_ballon-kinetix_23dec_20261223-2335.json",
+  "video": "donnees/soccertrack_v2/mot/clips/132877.mp4",
+  "match": "132877",
+  "video_id": "m132877",
+  "debut": 0,
+  "fin": 5958,
+  "n_images": 5958,
+  "resolution": [
+    4096,
+    1084
+  ],
+  "modele": "donnees/modeles/essais/joueurs2_s.pt",
+  "imgsz": 2560,
+  "tuiles": false,
+  "tracker": "bytetrack",
+  "conf": 0.1,
+  "marge_filtre_m": 2.0,
+  "k_equipes": 2,
+  "filtre_ballon": true,
+  "methode_ballon": "kinetix",
+  "reglages_ballon": {
+    "dossier": "donnees/modeles/essais",
+    "fichier": "v3s_e6.pt",
+    "conf": 0.01,
+    "imgsz": 1280,
+    "precision": 16,
+    "temporel": 0,
+    "filtre_joueur": {
+      "part_haute": 0.0
+    },
+    "tuiles": {
+      "taille": 320,
+      "recouvrement": 0.15,
+      "imgsz": 640
+    }
+  },
+  "ballon_images": 5805,
+  "ballon_images_interpolees": 146,
+  "lissage_s": 0.5,
+  "reglages_suivi": "track_high_thresh=0.4 new_track_thresh=0.7",
+  "detections_en_cache": true,
+  "repetitions": 1,
+  "temps_chargement_s": 0.67,
+  "temps_total_s": 82.1,
+  "temps_total_s_reps": [
+    82.1
+  ],
+  "temps_etapes_s": {
+    "lecture": 15.32,
+    "detection": 0.01,
+    "projection_filtre": 1.98,
+    "suivi": 14.98,
+    "equipes": 38.9,
+    "ballon": 7.78
+  },
+  "energie_wh": 4.747,
+  "energie_wh_reps": [
+    4.747
+  ],
+  "ram_max_go": 2.72,
+  "detections_brutes": 145524,
+  "detections_apres_filtre": 149219,
+  "equipes": {
+    "taille_groupes": [
+      85193,
+      64026
+    ],
+    "reglages": {
+      "part_incertaine": 0.3,
+      "penalite_suivi": 0.3,
+      "penalite_changement": 100.0,
+      "part_hors_lignes": 0.5,
+      "marge_lignes_m": 0.3,
+      "part_autre": 0.5,
+      "ecart_couleur_max": 1.7
+    },
+    "classes_detecteur": {
+      "personnes": [
+        0
+      ],
+      "autres": [
+        1
+      ],
+      "ballons": []
+    },
+    "pistes_arbitres": [
+      25,
+      26,
+      27,
+      28,
+      29,
+      30,
+      31,
+      32,
+      33,
+      34,
+      35,
+      36,
+      37,
+      38,
+      39,
+      40,
+      41,
+      42,
+      43,
+      44,
+      45,
+      46,
+      47,
+      48,
+      49,
+      50,
+      51,
+      52
+    ]
+  },
+  "machine": {
+    "cpu": "Intel(R) Xeon(R) Gold 6426Y",
+    "threads": 64,
+    "ram_totale_go": 263.6,
+    "gpu": "NVIDIA RTX A4500",
+    "systeme": "Linux-7.0.0-44-generic-x86_64-with-glibc2.39",
+    "python": "3.13.9",
+    "torch": "2.14.1+cu126",
+    "ultralytics": "8.4.215"
+  }
+}
