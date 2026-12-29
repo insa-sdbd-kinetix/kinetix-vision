@@ -158,3 +158,79 @@ arbitres non annotés). Vérifié :
 | 118578 | 4096 × 1080 | 6 000 | 46 px |
 | 128058 | 4096 × 1080 | 5 981 | 47 px |
 | 132877 | 4096 × 1084 | 5 958 | 50 px |
+
+## Benchmark sur un dossier de vidéos (SCRUM-198)
+
+Mesurer le modèle sur des vidéos qu'il n'a jamais vues, en une commande, sur un serveur GPU :
+
+```bash
+bash eval/telecharger_benchmark.sh               # vidéos jamais vues, dans donnees/benchmark_videos/
+python eval/benchmark.py donnees/benchmark_videos  # résultats dans donnees/benchmark/
+```
+
+Pour chaque vidéo : `run.py` puis `analyser.py` (repris s'ils existent déjà, `--refaire` pour tout
+recalculer), puis comparaison à la vérité posée à côté de la vidéo, sous le même nom :
+
+| Fichier à côté de `clip.mp4` | Format | Mesures |
+|---|---|---|
+| `clip.txt` | MOT, pistes 0 à 21 joueurs et 22 ballon (TeamTrack) | joueurs, équipes, ballon |
+| `clip.txt` sans piste 0 | MOT de SoccerTrack v2, joueurs seuls | joueurs |
+| `clip.ballon.txt` | « image x y » du ballon, en pixels | ballon (20 px) |
+| `clip.positions.txt` | « image piste x y » en mètres, origine au coin ; en-tête `une_equipe` / `recaler` | joueurs au sol (2 m) |
+| aucun, nom qui commence par un match de `videos.yaml` | fichiers sous `donnees/` | MOT, ballon au pixel, GSR au sol, actions |
+
+Joueurs au sol : le sens du terrain de la vérité peut différer du nôtre ; on garde celui des quatre
+où le plus de joueurs sont retrouvés, et, avec `recaler` (horloge des capteurs), le décalage à ±2 s
+(colonne « Recalage sol »). Avec une seule équipe annotée, pas de précision.
+
+La colonne « Jamais vue » vient du nom (`STATUTS` de `benchmark.py`, d'après `entrainement/README.md`
+et le journal) : 2es mi-temps de C1 et C2, Alfheim et ISSIA jamais vus ; C1, C2, 117093, 132877 et
+les clips TeamTrack seulement en partie. Sorties : `benchmark.md` (deux tableaux), `benchmark.csv`,
+`benchmark.json`, réécrites après chaque vidéo.
+
+### Vidéos jamais vues (29/12)
+
+Rien de ce qui suit n'a servi à l'entraînement ni aux réglages (inventaire du 29/12). SoccerTrack v1
+(2022) est écarté : ses fichiers portent les noms des clips TeamTrack (`F_20200220_1_0000_0030`),
+ce sont les mêmes images.
+
+| Vidéo | Source, licence | Caméra | Vérité |
+|---|---|---|---|
+| `128057_2`, `132831_2` | 2es mi-temps de C1 et C2, SoccerTrack v2, CC BY 4.0 | panorama fixe, tout le terrain | positions GSR (22 joueurs), événements, ballon aux événements |
+| `alfheim_stromsgodset_1`, `alfheim_anzhi_1` | [Alfheim](https://datasets.simula.no/alfheim/), Tromsø 2013, **recherche non commerciale**, interdit de réidentifier les joueurs ou d'établir des profils | panorama fixe 4450 × 2000, tout le terrain, autre installation que le match contre Tottenham | positions ZXY des joueurs de Tromsø (20 Hz) |
+| `issia_cam1` à `issia_cam6` | [ISSIA-CNR](https://pspagnolo.jimdofree.com/download/) (**recherche non commerciale en traitement vidéo**, citer D'Orazio et al., 2009) ; ballon et calibration d'[ISSIA-3D](https://github.com/mguti97/SoccerNet-v3D) (GPL-2.0) | 6 caméras fixes Full HD, chacune sur une partie du terrain | ballon au pixel |
+
+ISSIA, vérifié sur les vidéos : la vérité d'ISSIA-3D tombe sur le ballon sans décalage d'images, et
+les caméras 2 et 6 sont filmées à l'envers (remises à l'endroit par `preparer_benchmark.py`). Vues
+partielles : `preparer_benchmark.py` écrit `configs/matchs/issia_cam<k>.yaml` (points projetés avec
+la caméra d'ISSIA-3D, hors Git). Pas d'actions sur ces vues.
+
+Actions : seules les 2es mi-temps de SoccerTrack v2 ont des événements annotés sur une caméra fixe
+qui voit tout le terrain. Le jeu DFL de Kaggle suit le jeu avec une caméra mobile ; SoccerNet est en
+vue télé.
+
+### Actions sur SkillCorner Open Data (29/12)
+
+[SkillCorner Open Data](https://github.com/SkillCorner/opendata) (licence MIT, citer la source) :
+20 matchs d'A-League 2024/2025, jamais vus, joueurs et ballon à 10 im/s et possessions annotées
+(comment chacune commence et finit : passe, tir, récupération, sortie...). Sans vidéo : on mesure
+seulement la recherche des actions (`analyser.trouver_actions`, réseau `actions_v5.pt` compris), à
+partir des positions vues par une caméra panoramique simulée au bord du terrain
+(`entrainement/matchs_publics.simuler`, comme pour IDSSE). Sans GPU, environ 15 s par extrait.
+
+```bash
+python eval/actions_skillcorner.py                          # 20 matchs x 3 extraits de 4 min
+python eval/actions_skillcorner.py --extraits 2 --minutes 3
+python eval/actions_skillcorner.py --matchs 2017461 --entier  # les deux mi-temps entières
+```
+
+Données téléchargées dans `donnees/externes/skillcorner/` (90 Mo par match), résultats dans
+`donnees/benchmark/actions_skillcorner/` (`.md`, `.csv`, `.json`, une ligne par extrait et un
+total). Les extraits sont pris dans des parts égales des deux mi-temps, là où la télé quitte le
+moins le terrain : elle passe des ralentis toutes les une à deux minutes, presque toujours jeu
+arrêté (68 trous sur 75 après un arrêt annoté sur le match 2017461). Ces trous sont comblés
+(joueurs interpolés, jeu arrêté donc ballon perdu) et rien n'y est compté (colonne « Trous »).
+Tolérance 1 s pour les passes, 2 s sinon ; une action donnée à l'autre équipe est fausse.
+Possession vraie : équipe en possession à chaque image, donnée par SkillCorner. Touches non mesurées
+(sans vidéo, pas de mains). Mesure plus facile que sur une vraie vidéo : joueurs et équipes sans
+erreur d'identité.

@@ -91,6 +91,22 @@ matchs:
     ballon: donnees/soccertrack_v2/ball/132877_1st_ball.npz
     evenements: donnees/soccertrack_v2/bas/132877/132877_12_class_events.json
     debut_clip: 9000
+  # Deuxièmes mi-temps des matchs de test, jamais apprises (SCRUM-198, 29/12) : benchmark sur des
+  # images que le modèle n'a pas vues. Le détecteur de ballon a vu la 1re mi-temps de ces matchs.
+  # Vidéo coupée par eval/telecharger_benchmark.sh, depuis l'image 0 de la mi-temps. Pas de boîtes
+  # MOT : joueurs mesurés en mètres contre le GSR, actions contre les événements annotés.
+  "128057_2":
+    source: donnees/benchmark_videos/128057_2.mp4
+    gsr_compact: donnees/cache/gsr_128057_2nd.npy
+    ballon: donnees/soccertrack_v2/ball/128057_2nd_ball.npz
+    evenements: donnees/soccertrack_v2/bas/128057/128057_12_class_events.json
+    mi_temps: 2
+  "132831_2":
+    source: donnees/benchmark_videos/132831_2.mp4
+    gsr_compact: donnees/cache/gsr_132831_2nd.npy
+    ballon: donnees/soccertrack_v2/ball/132831_2nd_ball.npz
+    evenements: donnees/soccertrack_v2/bas/132831/132831_12_class_events.json
+    mi_temps: 2
 
 videos:
   v1:

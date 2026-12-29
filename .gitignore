@@ -49,3 +49,6 @@ eval/resultats/*.json
 !eval/resultats/*.essai.json
 !eval/resultats/*.mesures.json
 eval/resultats/*.tmp
+
+# Calibrations des 6 caméras d'ISSIA, recalculées par eval/preparer_benchmark.py (données sous licence)
+configs/matchs/issia_cam*.yaml
