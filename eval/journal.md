@@ -3271,3 +3271,20 @@ sa distance au ballon en plus du plus proche, en tailles de joueur (24 réglages
 **Non retenu** : 4 extraits mieux, 4 moins bien, 14 égaux. Trois essais sur les contacts sont faits (seuils, conduites,
 distance) : seul celui des conduites tient. Les réglages autour du réseau sont au bout ; la suite demande un réseau qui voie
 mieux les duels.
+
+## 30/12 — SCRUM-198 : benchmark sur des vidéos jamais vues
+
+Tout le pipeline (`run.py` puis `analyser.py`, poids du 29/12) sur 10 vidéos absentes de l'entraînement et des réglages,
+plus 60 extraits SkillCorner sans vidéo. Machine : srv-gei-gpu1 (RTX A4500). Tableaux complets :
+`resultats/benchmark_videos_20261230.md` et `resultats/actions_skillcorner_20261230.md` ; données et licences :
+`eval/README.md`.
+
+| Source | Résultat |
+|---|---|
+| SoccerTrack v2, 2es mi-temps 128057 / 132831 (10 min) | joueurs à < 2 m 76 / 67 %, précision 77 / 53 %, erreur 1,14 / 1,44 m ; passes F1 86 / 82 % ; possession 94 / 96 % |
+| ISSIA, 6 caméras (2 min) | ballon juste 53 à 97 % des images, montré au bon endroit 88 à 99 % ; absent 40 % (cam. 2) et 24 % (cam. 3) |
+| SkillCorner, 20 matchs x 3 extraits de 4 min | passes F1 81 %, bonne équipe 91 % ; possession 84 % ; récupérations 173 justes / 512 trouvées / 535 vraies |
+| Alfheim, 2 matchs (10 min) | non exploitable : décalage d'horloge trouvé = limite de la recherche (-2 s), à élargir |
+
+Coût : 23 à 31 min et 105 à 147 Wh par vidéo de 10 min, 85 % dans la détection. À suivre : les personnes hors du jeu
+comptées comme joueurs (27,6 joueurs par image sur 132831), puis les récupérations.

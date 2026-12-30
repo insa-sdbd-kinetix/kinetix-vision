@@ -1,0 +1,11 @@
+video,duree_s,jamais_vue,verite,temps_s,energie_wh,joueurs_par_image,identites,ballon_montre,passes,possession_bleus,tirs,buts,joueurs_rappel,joueurs_precision,idf1,id_switch_par_min,equipes_accord,sol_rappel,sol_precision,sol_erreur_med_m,sol_recalage,ballon_images,ballon_juste,ballon_faux,ballon_absent,ballon_precision,passes_f1,possession_juste,tirs_justes,touches_justes,remarques
+128057_2,599.0,oui : 2e mi-temps jamais apprise (1re vue par le ballon),"positions GSR, actions",1354.98,105.086,21.5,23,0.798,122,0.54,2,1,,,,,,0.756,0.772,1.14,"sens aucune, +0.00 s",,,,,,0.864,0.935,"2 justes, 2 trouvés, 3 vrais","2 justes, 2 trouvés, 2 vrais",
+132831_2,599.0,oui : 2e mi-temps jamais apprise (1re vue par le ballon),"positions GSR, actions",1838.86,143.779,27.6,36,0.964,130,0.479,3,1,,,,,,0.669,0.533,1.44,"sens aucune, +0.00 s",,,,,,0.815,0.957,"2 justes, 3 trouvés, 4 vrais","3 justes, 3 trouvés, 9 vrais",
+alfheim_anzhi_1,600.0,oui : caméra et match jamais vus,positions au sol,1880.26,147.21,20.2,26,0.642,93,0.246,2,0,,,,,,0.247,,1.36,"sens y, -2.00 s",,,,,,,,,,
+alfheim_stromsgodset_1,600.0,oui : caméra et match jamais vus,positions au sol,1807.68,142.079,19.8,25,0.776,105,0.541,1,0,,,,,,0.247,,1.37,"sens y, -2.00 s",,,,,,,,,,
+issia_cam1,119.9,oui : caméra et match jamais vus,ballon (image x y),81.62,5.711,4.2,15,0.311,6,0.618,0,0,,,,,,,,,,509,0.857,0.108,0.035,0.888,,,,,
+issia_cam2,119.9,oui : caméra et match jamais vus,ballon (image x y),91.75,6.599,5.2,18,0.194,6,0.0,0,0,,,,,,,,,,515,0.526,0.074,0.4,0.877,,,,,
+issia_cam3,120.0,oui : caméra et match jamais vus,ballon (image x y),106.57,7.425,11.1,18,0.47,12,0.101,0,0,,,,,,,,,,1350,0.755,0.01,0.236,0.987,,,,,
+issia_cam4,120.0,oui : caméra et match jamais vus,ballon (image x y),120.08,8.346,13.5,21,0.505,17,0.584,0,0,,,,,,,,,,1273,0.952,0.024,0.024,0.976,,,,,
+issia_cam5,120.0,oui : caméra et match jamais vus,ballon (image x y),88.77,6.433,4.5,16,0.093,4,0.388,0,0,,,,,,,,,,327,0.78,0.055,0.165,0.934,,,,,
+issia_cam6,120.0,oui : caméra et match jamais vus,ballon (image x y),95.23,6.824,3.5,12,0.099,4,0.0,0,0,,,,,,,,,,253,0.972,0.02,0.008,0.98,,,,,
