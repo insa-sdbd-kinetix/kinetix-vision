@@ -84,7 +84,20 @@ from vision.modules.terrain.camera import (
     terrain_vers_image,
     zone_ballon,
 )
-from vision.modules.terrain.lignes import calibrer, fond_video
+from vision.modules.terrain.lignes import (
+    caler_sur_image,
+    calibrer,
+    fond_video,
+    raccorder,
+    tourner_sur_image,
+)
+from vision.modules.terrain.stabilite import (
+    amplitude,
+    boites_vers_image,
+    boites_vers_reference,
+    fond_stable,
+    suivre_camera,
+)
 from vision.modules.terrain.terrain import table_projection
 from vision.modules.trajectoires.trajectoires import (
     dans_terrain,
@@ -172,6 +185,11 @@ def charger_config(chemin, match=None):
         calibration = lire_yaml(fichier)["calibration"]
     calibration.setdefault("table", f"donnees/cache/table_{cfg['match']}.npy")
     calibration.setdefault("camera", f"donnees/cache/camera_{cfg['match']}.json")
+    # Caméra qui bouge : image pour laquelle vaut la calibration, et caméra calée sur elle
+    calibration.setdefault("reference", f"donnees/cache/reference_{cfg['match']}.png")
+    calee = Path(calibration["camera"]).with_suffix(".calee.json")
+    if calee.exists():
+        calibration["camera"] = str(calee)
     cfg["calibration"] = calibration
     return cfg
 
@@ -366,7 +384,8 @@ def trouver_camera(cfg, chemin_video, modele):
         camera = ajuster_camera(*points, calibration["taille"], dimensions)
     else:
         print("calibration automatique du terrain (une seule fois par caméra)...")
-        fond = fond_video(chemin_video)
+        fond = calibration.pop("fond", None)
+        fond = fond_video(chemin_video) if fond is None else fond
         joueurs = observer_joueurs(chemin_video, modele, cfg)
         tailles = cfg["terrain"]["taille_joueurs_m"]
         camera = calibrer(fond, joueurs if len(joueurs) > 20 else None, dimensions, tailles)
@@ -379,6 +398,71 @@ def trouver_camera(cfg, chemin_video, modele):
     cache.parent.mkdir(parents=True, exist_ok=True)
     ecrire_json(camera, cache, indent=2)
     return camera
+
+
+def suivre_mouvement(cfg, args, fps, modele):
+    """Suit la caméra si elle bouge, et cale alors la calibration sur le terrain stabilisé.
+
+    L'image de référence est gardée en cache avec la caméra du match : la 2e mi-temps est ramenée à
+    la même image que la 1re. Une caméra immobile ne change rien au reste du pipeline.
+
+    Parameters
+    ----------
+    cfg : dict
+        Configuration du sport ; `calibration.camera` devient la caméra calée si elle bouge.
+    args : argparse.Namespace
+        Arguments de la ligne de commande (`video`, `debut`, `fin`).
+    fps : float
+        Images par seconde de la vidéo.
+    modele : ultralytics.YOLO
+        Voir `trouver_camera`.
+
+    Returns
+    -------
+    dict or None
+        Voir `stabilite.suivre_camera`. None = caméra immobile.
+    """
+    reglages, calibration = cfg["terrain"].get("stabilite"), cfg["calibration"]
+    if not reglages or calibration["type"] == "soccertrack_v2" or args.fin - args.debut < 2:
+        return None
+    chemin = Path(calibration["reference"])
+    reference = cv2.imread(str(chemin)) if chemin.exists() else None
+    if reference is None:
+        video = cv2.VideoCapture(args.video)
+        video.set(cv2.CAP_PROP_POS_FRAMES, args.debut)
+        lue, reference = video.read()
+        video.release()
+        if not lue:
+            return None
+        chemin.parent.mkdir(parents=True, exist_ok=True)
+        cv2.imwrite(str(chemin), reference)
+    controles = np.linspace(args.debut, args.fin - 1, reglages["controles"]).astype(int)
+    essai = suivre_camera(args.video, np.unique(controles), reference)
+    if len(essai["images"]) < 0.7 * len(np.unique(controles)):
+        print("ATTENTION : décor mal suivi, mouvements de la caméra non corrigés")
+        return None
+    if amplitude(essai).max() < reglages["seuil_px"]:
+        return None
+    print(f"caméra qui bouge (jusqu'à {amplitude(essai).max():.0f} px) : suivie sur le décor")
+    pas = max(1, round(reglages["pas_s"] * fps))
+    numeros = np.unique([*range(args.debut, args.fin, pas), args.fin - 1])
+    mouvement = suivre_camera(args.video, numeros, reference)
+    calee = Path(calibration["camera"])
+    if calee.suffixes[-2:] != [".calee", ".json"]:
+        calee = calee.with_suffix(".calee.json")
+        fond = fond_stable(args.video, mouvement)
+        if calibration["type"] == "points":
+            camera = trouver_camera(cfg, args.video, modele)
+            dimensions = (cfg["terrain"]["longueur_m"], cfg["terrain"]["largeur_m"])
+            camera = tourner_sur_image(fond, camera, dimensions)
+            for rayons in ((16, 10, 6, 4, 3), (6, 4, 3), (6, 4, 3)):
+                camera = caler_sur_image(fond, camera, dimensions, rayons)
+            camera = raccorder(fond, camera, dimensions)
+            ecrire_json(camera, calee, indent=2)
+        else:
+            calibration["fond"] = fond
+        calibration["camera"] = str(calee)
+    return mouvement
 
 
 def charger_vue(cfg, chemin_video, modele):
@@ -1328,6 +1412,7 @@ def une_passe(
     carte=None,
     lecteur_numeros=None,
     fps=25.0,
+    mouvement=None,
 ):
     """Fait passer toute la vidéo dans le pipeline, une fois.
 
@@ -1363,6 +1448,8 @@ def une_passe(
         Modèle de `numeros.charger_lecteur`. None = numéros de maillot non lus.
     fps : float, optional
         Images par seconde de la vidéo.
+    mouvement : dict or None, optional
+        Voir `suivre_mouvement`. Les boîtes rendues sont alors dans l'image de référence.
 
     Returns
     -------
@@ -1395,8 +1482,9 @@ def une_passe(
         personnes, est_autre = fusionner_classes(
             detections["personnes"], detections.get("autres", np.zeros((0, 5)))
         )
-        garde = filtre_terrain(personnes, table, cfg)
-        personnes, est_autre = personnes[garde], est_autre[garde]
+        en_place = boites_vers_reference(personnes, mouvement, numero)
+        garde = filtre_terrain(en_place, table, cfg)
+        personnes, en_place, est_autre = personnes[garde], en_place[garde], est_autre[garde]
 
         t3 = time.perf_counter()
         descripteurs = descripteurs_maillots(image, personnes[:, :4])
@@ -1404,7 +1492,7 @@ def une_passe(
         t4 = time.perf_counter()
         # Ballons hors du terrain et de l'air au-dessus retirés : sinon un ballon posé au bord
         # de la touche, bien visible, gagne sur toutes les images (vu sur V1 le 19/11).
-        ballons = detections["ballons"]
+        ballons = boites_vers_reference(detections["ballons"], mouvement, numero)
         ballons = ballons[dans_zone(ballons, zone)]
         if methode_ballon(cfg) == "coco":
             ballon = choisir_ballon(ballons)
@@ -1413,7 +1501,7 @@ def une_passe(
             # Ici on retire seulement les candidats posés sur le haut d'un joueur (réglage du
             # détecteur s'il en a un, sinon le réglage commun).
             filtre_joueur = filtre_joueur_ballon(cfg)
-            ballons = ballons[~sur_un_joueur(ballons, personnes, **filtre_joueur)]
+            ballons = ballons[~sur_un_joueur(ballons, en_place, **filtre_joueur)]
             ballon = None
 
         t5 = time.perf_counter()
@@ -1438,7 +1526,7 @@ def une_passe(
         images.append(
             {
                 "numero": numero,
-                "personnes": personnes,
+                "personnes": en_place,
                 "est_autre": est_autre,
                 "descripteurs": descripteurs,
                 "ballon": ballon,
@@ -1624,7 +1712,9 @@ def nom_equipe(role):
     return None
 
 
-def construire_resultat(args, cfg, table, images, fps, resolution, carte=None, maillots=None):
+def construire_resultat(
+    args, cfg, table, images, fps, resolution, carte=None, maillots=None, mouvement=None
+):
     """Construit le JSON de sortie au format de l'équipe.
 
     Parameters
@@ -1645,6 +1735,8 @@ def construire_resultat(args, cfg, table, images, fps, resolution, carte=None, m
         Vue redressée où sont les boîtes, voir `charger_vue`.
     maillots : dict or None, optional
         Numéros de maillot, voir `numeros_maillots`.
+    mouvement : dict or None, optional
+        Voir `suivre_mouvement` : les boîtes reviennent à leur place dans la vidéo.
 
     Returns
     -------
@@ -1664,7 +1756,7 @@ def construire_resultat(args, cfg, table, images, fps, resolution, carte=None, m
         objets = []
         pistes = im["pistes"]
         positions = projeter(pieds(pistes[:, :4]), table)
-        pistes = boites_origine(pistes, carte)
+        pistes = boites_origine(boites_vers_image(pistes, mouvement, im["numero"]), carte)
         for k in range(len(pistes)):
             x, y, w, h, piste, confiance, indice = pistes[k]
             role = int(im["roles"][k])
@@ -1684,7 +1776,8 @@ def construire_resultat(args, cfg, table, images, fps, resolution, carte=None, m
 
         ballon = im["ballon"]
         if ballon is not None:
-            ballon = boites_origine([ballon[:5]], carte)[0]
+            ballon = boites_vers_image(ballon[None, :5], mouvement, im["numero"])
+            ballon = boites_origine(ballon, carte)[0]
             objets.append(
                 {
                     "id": "ball",
@@ -1757,7 +1850,7 @@ def lisser_positions(resultat, duree_s):
             objets[k][1]["position_m"] = arrondir(lissees[k], 3)
 
 
-def sauver_captures(captures, images, nom, dossier):
+def sauver_captures(captures, images, nom, dossier, mouvement=None):
     """Dessine les pistes sur quelques images et les enregistre en JPEG.
 
     Parameters
@@ -1770,6 +1863,8 @@ def sauver_captures(captures, images, nom, dossier):
         Nom de l'essai (début du nom des fichiers).
     dossier : str
         Dossier de sortie.
+    mouvement : dict or None, optional
+        Voir `suivre_mouvement`.
     """
     par_numero = {}
     for im in images:
@@ -1777,13 +1872,14 @@ def sauver_captures(captures, images, nom, dossier):
 
     for numero, image in captures.items():
         im = par_numero[numero]
-        for k in range(len(im["pistes"])):
-            x, y, w, h, piste, _, _ = im["pistes"][k]
+        pistes = boites_vers_image(im["pistes"], mouvement, numero)
+        for k in range(len(pistes)):
+            x, y, w, h, piste, _, _ = pistes[k]
             couleur = COULEURS_CAPTURE[nom_equipe(int(im["roles"][k]))]
             cv2.rectangle(image, (int(x), int(y)), (int(x + w), int(y + h)), couleur, 3)
             cv2.putText(image, str(int(piste)), (int(x), int(y) - 4), 0, 0.8, couleur, 2)
         if im["ballon"] is not None:
-            x, y, w, h = im["ballon"][:4]
+            x, y, w, h = boites_vers_image(im["ballon"][None, :4], mouvement, numero)[0]
             centre = (int(x + w / 2), int(y + h / 2))
             cv2.circle(image, centre, 14, (255, 0, 255), 3)
         cv2.imwrite(str(Path(dossier) / f"{nom}_f{numero:05d}.jpg"), image)
@@ -1966,7 +2062,12 @@ def main():
 
     t0 = time.perf_counter()
     modele = YOLO(args.modele)
+    # Les processus de détection (`detections_seules`) relisent la caméra calée du cache
+    mouvement = None if args.detections_seules else suivre_mouvement(cfg, args, fps, modele)
     table, carte, hauteur_joueur = charger_vue(cfg, args.video, modele)
+    if mouvement is not None and carte is not None:  # les boîtes seront dans la vue redressée
+        reference = cv2.imread(cfg["calibration"]["reference"])
+        mouvement = suivre_camera(args.video, mouvement["images"], reference, carte)
     echelle = adapter_reglages(cfg, hauteur_joueur, table.shape[1], fps)
     if args.imgsz is None:
         args.imgsz = cfg["detection"]["imgsz"]
@@ -2060,6 +2161,7 @@ def main():
             carte,
             lecteur_numeros,
             fps,
+            mouvement,
         )
         temps["detection"] += attente
         totaux.append(time.perf_counter() - t0)
@@ -2073,14 +2175,14 @@ def main():
         sauver_cache(cache, chemin_cache(args, cfg))
 
     resultat = construire_resultat(
-        args, cfg, table, images, fps, resolution, carte, infos_equipes["maillots"]
+        args, cfg, table, images, fps, resolution, carte, infos_equipes["maillots"], mouvement
     )
     lisser_positions(resultat, cfg["trajectoires"]["lissage_s"])
     ecrire_json(resultat, sortie)
     # Statistiques et actions : 2 s pour 4 minutes, sans relire la vidéo
     if "actions" in cfg and "statistiques" in cfg:
         ecrire_json(analyser(resultat, cfg), sortie.with_suffix(".analyse.json"))
-    sauver_captures(captures, images, nom, args.captures)
+    sauver_captures(captures, images, nom, args.captures, mouvement)
 
     # Médiane des répétitions pour chaque étape
     temps_etapes = {}
@@ -2110,6 +2212,7 @@ def main():
         "adaptation": echelle,
         "vue_redressee": None if carte is None else [carte.shape[1], carte.shape[0]],
         "calibration": cfg["calibration"]["type"],
+        "camera_bouge_px": 0.0 if mouvement is None else round(amplitude(mouvement).max(), 1),
         "modele": args.modele,
         "imgsz": imgsz,
         "tuiles": args.tuiles,

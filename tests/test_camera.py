@@ -3,6 +3,7 @@
 import cv2
 import numpy as np
 import pytest
+from scipy.spatial.transform import Rotation
 
 from vision.modules.terrain import lignes
 from vision.modules.terrain.camera import (
@@ -81,6 +82,54 @@ def test_touche_calee_sur_la_vraie_ligne():
     # Rien à suivre : la caméra reste telle quelle
     vide = np.full_like(image, 90)
     assert lignes.caler_sur_image(vide, camera) is camera
+
+
+def test_camera_tournee_par_le_vent():
+    """Un terrain vu de travers, à des dizaines de pixels de la calibration, est retrouvé."""
+    camera = camera_test()
+    parametres = np.array(camera["parametres"], dtype=float)
+    vent = Rotation.from_rotvec(np.radians([2.0, -1.5, 2.0]))
+    parametres[2:5] = (vent * Rotation.from_rotvec(parametres[2:5])).as_rotvec()
+    penchee = {**camera, "parametres": list(parametres)}
+    trouvee = lignes.tourner_sur_image(terrain_dessine(penchee), camera)
+    grille = np.array([[x, y] for x in range(10, 100, 10) for y in (0, 20, 34, 60)], float)
+    vrais = terrain_vers_image(grille, penchee)
+    avant = np.linalg.norm(terrain_vers_image(grille, camera) - vrais, axis=1)
+    apres = np.linalg.norm(terrain_vers_image(grille, trouvee) - vrais, axis=1)
+    assert np.median(avant) > 15
+    assert np.median(apres) < 2
+
+
+def test_panoramique_de_deux_cameras():
+    """Lignes qui sautent de 9 px au milieu : une caméra par moitié ; sinon une seule suffit."""
+    camera = {**camera_test(), "taille": [3 * TAILLE[0], 3 * TAILLE[1]]}  # taille des vraies vidéos
+    image = cv2.resize(terrain_dessine(camera_test()), None, fx=3, fy=3)
+    camera = lignes.caler_sur_image(image, camera)
+    assert "raccord" not in lignes.raccorder(image, camera, parts=(0.5,))
+
+    milieu = image.shape[1] // 2
+    image[:, milieu:] = np.roll(image[:, milieu:], 9, axis=0)
+    trouvee = lignes.raccorder(image, camera, parts=(0.5,))
+    assert trouvee["raccord"]["colonne"] == milieu
+    points = np.array([[x, y] for x in (10.0, 30.0, 75.0, 95.0) for y in (5.0, 34.0, 60.0)])
+    a_droite = points[:, 0] > 52.5
+    vus = terrain_vers_image(points, camera) + np.where(a_droite[:, None], [0, 9], 0)
+    ecarts = np.linalg.norm(terrain_vers_image(points, trouvee) - vus, axis=1)
+    assert ecarts[~a_droite].mean() < 3, ecarts
+    assert ecarts[a_droite].mean() < 6, ecarts  # 9 px avec une seule caméra
+
+
+def test_aller_retour_de_part_et_d_autre_du_raccord():
+    camera = camera_test()
+    droite = np.array(camera["parametres"], dtype=float)
+    droite[3] += 0.01
+    camera["raccord"] = {"colonne": TAILLE[0] // 2, "parametres": list(droite)}
+    points = np.array([[20.0, 10.0], [30.0, 50.0], [75.0, 10.0], [85.0, 50.0]])
+    pixels = terrain_vers_image(points, camera)
+    np.testing.assert_allclose(image_vers_terrain(pixels, camera), points, atol=0.01)
+    seule = {cle: camera[cle] for cle in camera if cle != "raccord"}
+    ecarts = np.abs(terrain_vers_image(points, seule) - pixels).max(axis=1)
+    assert (ecarts > 0.5).tolist() == [False, False, True, True]
 
 
 def test_points_cliques():

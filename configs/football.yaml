@@ -11,6 +11,12 @@ terrain:
   # une taille humaine : 1,7 à 2,0 m pour les justes, 1,0 et 2,7 m pour deux fausses (24/12).
   accord_min: 0.35
   taille_joueurs_m: [1.4, 2.3]
+  # Caméra qui bouge (mât dans le vent) : suivie sur le décor, voir terrain/stabilite.py (30/12).
+  # Huit matchs sur neuf restent sous 2 px, 132831 va jusqu'à 60 px en quelques secondes.
+  stabilite:
+    seuil_px: 3.0       # en dessous, caméra immobile : rien ne change
+    controles: 24       # images regardées pour le savoir
+    pas_s: 0.2          # entre deux images suivies, quand elle bouge
 
 reference:
   # Vidéos sur lesquelles les réglages en pixels et en images ont été mis au point

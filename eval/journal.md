@@ -3271,3 +3271,62 @@ sa distance au ballon en plus du plus proche, en tailles de joueur (24 réglages
 **Non retenu** : 4 extraits mieux, 4 moins bien, 14 égaux. Trois essais sur les contacts sont faits (seuils, conduites,
 distance) : seul celui des conduites tient. Les réglages autour du réseau sont au bout ; la suite demande un réseau qui voie
 mieux les duels.
+
+## 30-31/12 - La caméra de 132831 bouge avec le vent (SCRUM-203)
+
+Point de départ : le banc d'essai de Thibault (branche SCRUM-198) trouve 27,6 joueurs par image sur la 2e mi-temps de
+132831, contre 19 à 22 partout ailleurs. Cause : ce n'est pas la détection. Le mât de la caméra oscille dans le vent, de
+plusieurs dizaines de pixels en quelques secondes. Notre calibration le suppose immobile : au fond du terrain, les
+remplaçants qui s'échauffent derrière la ligne sont projetés sur le terrain.
+
+Mesure sur 9 matchs : 8 restent sous 2 px, 132831 va jusqu'à 90 px dans les rafales.
+
+### Ce qui est ajouté
+
+1. **Suivi du décor** (`terrain/stabilite.py`) : 24 images de contrôle ; sous 3 px, rien ne change. Au-delà, le décor est
+   suivi cinq fois par seconde et les boîtes sont ramenées dans une image de référence avant la projection. Les boîtes du
+   résultat restent à leur place dans la vidéo. Chaque image est cherchée à partir de la précédente : depuis la référence
+   seule, 1 % des images décrochaient dans les rafales (saut de 193 px, 88 px en vrai). Erreur restante sur des points mis de côté : 0,8 px (16 px de mouvement).
+2. **Recalage de la caméra** (`lignes.tourner_sur_image`) sur le terrain vide stabilisé. Partie de trois images prises à
+   des moments différents, la calibration retombe sur la même erreur (1,4 m), contre 2,0, 4,9 et 6,7 m sans recalage.
+3. **Une caméra par moitié d'image** (`lignes.raccorder`) : ce panoramique est l'assemblage de deux caméras, et les lignes
+   sautent de 9 px au milieu, soit 4 m au fond du terrain. Gardée seulement si les lignes collent nettement mieux.
+   Erreur moyenne sur 8 repères du terrain : 2,0 m, puis 1,2 m avec une seule caméra recalée, puis **0,7 m** avec deux
+   (au pire : 5,6 -> 1,4 m).
+
+La vérité du dataset (GSR) a elle aussi été calculée caméra immobile : elle se trompe de 3,4 m (médiane) pendant ce passage.
+`eval/stabiliser_gsr.py` la corrige du même mouvement. **Limite** : cette vérité corrigée utilise notre suivi de caméra ;
+elle juge bien qui est un joueur, moins bien la précision en mètres. Les repères du terrain, eux, sont indépendants.
+
+### Résultats sur 132831
+
+| | C2 (4 min) | fin de 1re mi-temps (4 min) | début de 2e mi-temps (5 min) |
+|---|---:|---:|---:|
+| Mouvement de la caméra | 16 px | 88 px | 92 px |
+| Joueurs trouvés par image (22 vrais) | | 28,0 -> **20,5** | 27,1 -> **21,7** |
+| Joueurs à moins de 4 m : justes / trouvés | | 39 / 50 -> **91 / 84 %** | 48 / 59 -> **91 / 90 %** |
+| Erreur de position médiane | 1,84 -> **1,12 m** | 3,2 -> 1,3 m | 3,1 -> 1,4 m |
+| IDF1 en pixels, sans / avec arbitres | 92,6 / 84,6 -> **95,6 / 88,6 %** | | |
+| Passes, F1 | 0,845 -> 0,833 | 0,797 -> 0,826 | 0,822 -> **0,872** |
+| Passes à la bonne équipe | 89,8 -> 94,0 % | 89,4 -> 86,0 % | 95,0 -> 98,5 % |
+| Passes au bon joueur | 81,6 -> 90,0 % | | |
+| Possession juste | 94,1 -> 95,4 % | 86,5 -> 90,7 % | 92,6 -> 91,8 % |
+| Sorties justes / annoncées / vraies | 0 / 3 / 4 -> 2 / 6 / 4 | | 4 / 4 / 6 -> 4 / 9 / 6 |
+| Ballon inventé pendant les arrêts | 28 -> 31 % | | 41 -> **14 %** |
+| Tirs et buts justes | aucun | 0 tir sur 4, but annoncé au mauvais moment | 0 -> **1 tir et 1 but**, tous justes |
+
+- Les trois extraits réunis (196 passes) : F1 **0,82 -> 0,85**. Sur C2 seul, une passe juste de plus et trois fausses de plus.
+- **Moins bien** : ballon montré sur 87 % des images de C2 au lieu de 91 %, cinq sorties annoncées en trop en 2e mi-temps, et
+  un joueur de C2 dont la distance est fausse de 27 % (6,8 % au pire avant ; médiane inchangée, 1,8 %).
+
+### Les autres vidéos ne changent pas
+
+C1, 4 min de 117093 et un clip TeamTrack : résultats identiques au chiffre près. Calibration automatique : identique.
+
+### Essayé et écarté
+
+- Rotation seule pour décrire le mouvement : 1,9 px d'erreur au lieu de 0,6 à 0,8 (l'image est assemblée et déformée).
+- Une seule caméra recalée sur tout le terrain : fausses sorties de balle au fond (9 annoncées pour 4 vraies sur C2).
+- Deux moitiés réglées sans rappel : jusqu'à 32 px de glissement là où aucune ligne ne retient la caméra.
+
+**Reste à faire** : une caméra qui pivote ou zoome pour suivre le jeu n'est toujours pas prise en charge.

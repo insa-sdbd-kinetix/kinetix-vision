@@ -44,6 +44,16 @@ FORMES = ((0.04, -0.06), (0.0, 0.0), (-0.04, 0.06))
 DISPERSION = np.array([0.1, 0.03, 0.05, 0.05, 0.05, 3.0, 4.0, 2.0, 0.01, 0.03, 0.02])
 
 
+def mediane_images(images):
+    """Médiane de plusieurs images (h, w, 3) : les joueurs disparaissent."""
+    images = np.stack(images)
+    bandes = [
+        np.median(images[:, debut : debut + 100], axis=0)
+        for debut in range(0, images.shape[1], 100)  # par bandes, pour la mémoire
+    ]
+    return np.concatenate(bandes).astype(np.uint8)
+
+
 def fond_video(chemin, n_images=31):
     """Image du terrain vide : médiane de `n_images` images réparties dans la vidéo."""
     video = cv2.VideoCapture(str(chemin))
@@ -57,12 +67,7 @@ def fond_video(chemin, n_images=31):
     video.release()
     if not images:
         raise ValueError(f"aucune image lisible dans {chemin}")
-    images = np.stack(images)
-    bandes = [
-        np.median(images[:, debut : debut + 100], axis=0)
-        for debut in range(0, images.shape[1], 100)  # par bandes, pour la mémoire
-    ]
-    return np.concatenate(bandes).astype(np.uint8)
+    return mediane_images(images)
 
 
 def masque_gazon(image):
@@ -612,7 +617,9 @@ def _limite_interieure(traits, ecarts, seuil):
     return ecarts[_sommets(votes, 0.5 * votes.max(axis=1, keepdims=True)).argmax(axis=1)]
 
 
-def caler_sur_image(image, camera, dimensions=(105.0, 68.0), rayons=(10, 6, 4, 3)):
+def caler_sur_image(
+    image, camera, dimensions=(105.0, 68.0), rayons=(10, 6, 4, 3), colonnes=None, rappel=0.3
+):
     """Cale une caméra déjà proche sur les traits clairs de l'image, courbure comprise.
 
     Les touches et les lignes de but sont cherchées depuis l'intérieur du terrain : derrière elles,
@@ -629,6 +636,11 @@ def caler_sur_image(image, camera, dimensions=(105.0, 68.0), rayons=(10, 6, 4, 3
         Longueur et largeur du terrain, en mètres.
     rayons : sequence of float, optional
         Distance de recherche de chaque tour, en pixels pour une image de 4096 px.
+    colonnes : tuple of int or None, optional
+        Ne caler que cette bande de l'image (début, fin), voir `raccorder`.
+    rappel : float, optional
+        Avec `colonnes` : poids qui retient le terrain à sa place de départ. Sans lui, une moitié
+        de terrain glisse le long de ses lignes.
 
     Returns
     -------
@@ -645,11 +657,25 @@ def caler_sur_image(image, camera, dimensions=(105.0, 68.0), rayons=(10, 6, 4, 3
     travers = np.where(limite[:, None], vers_dehors, directions[:, ::-1] * [1, -1])
     cotes_terrain = [limite & (vers_dehors[:, axe] == sens) for axe in (0, 1) for sens in (-1, 1)]
     parametres = np.append(camera["parametres"], np.zeros(12 - len(camera["parametres"])))
+    debut, fin = colonnes or (0, largeur)
+    reperes = np.zeros((0, 2))
+    if colonnes:
+        x, y = np.meshgrid(np.linspace(0, dimensions[0], 15), np.linspace(0, dimensions[1], 9))
+        reperes = np.column_stack([x.ravel(), y.ravel()])
+        reperes = reperes[
+            (np.abs(terrain_vers_image(reperes, camera)[:, 0] - (debut + fin) / 2))
+            < (fin - debut) / 2
+        ]
+
+    def projeter_reperes(p):
+        return terrain_vers_image(reperes, {**camera, "parametres": p})
+
+    departs = projeter_reperes(parametres)
 
     def projeter(p, choix=slice(None)):
         return terrain_vers_image(points[choix], {**camera, "parametres": p})
 
-    for rayon in rayons:
+    for tour, rayon in enumerate(rayons):
         pixels, angles, longueurs = _dessiner(
             points, directions, parametres, camera["taille"], camera["projection"]
         )
@@ -666,6 +692,7 @@ def caler_sur_image(image, camera, dimensions=(105.0, 68.0), rayons=(10, 6, 4, 3
         traits[np.abs(ecarts) > portee[:, None]] = 0
         visibles = (longueurs > 0) & (pixels > 5).all(axis=1)
         visibles &= (pixels < np.array([largeur, hauteur]) - 5).all(axis=1)
+        visibles &= (pixels[:, 0] >= debut) & (pixels[:, 0] < fin)
         if (visibles & ~limite).sum() < 100:
             return camera
         seuil = max(6.0, 0.25 * np.median(traits[visibles & ~limite].max(axis=1)))
@@ -686,15 +713,28 @@ def caler_sur_image(image, camera, dimensions=(105.0, 68.0), rayons=(10, 6, 4, 3
         poids = np.median(px_par_m[trouves]) / np.maximum(px_par_m[trouves], 0.5)
         poids = np.sqrt(poids).clip(0.3, 4)
 
-        def residus(p, cible=cible, poids=poids, trouves=trouves, normales=normales):
+        def residus(
+            p, cible=cible, poids=poids, trouves=trouves, normales=normales, departs=departs
+        ):
             ecart = ((projeter(p, trouves) - cible) * normales).sum(axis=1) / unite
-            return np.concatenate([np.nan_to_num(ecart, nan=1e3) * poids, 3 * A_PRIORI_FIN * p])
+            glisse = projeter_reperes(p) - departs
+            glisse = np.nan_to_num(glisse.ravel(), nan=1e3) * rappel / unite
+            ecart = np.nan_to_num(ecart, nan=1e3) * poids
+            return np.concatenate([ecart, 3 * A_PRIORI_FIN * p, glisse])
 
         def descendre(depart, bas=BAS_FIN, haut=HAUT_FIN, residus=residus):
             depart = np.clip(depart, bas + 1e-7, haut - 1e-7)
             options = {"loss": "soft_l1", "f_scale": 3.0, "max_nfev": 100, "x_scale": "jac"}
             return least_squares(residus, depart, bounds=(bas, haut), **options)
 
+        if colonnes and tour < 3:
+            # D'abord la direction seule : elle suit un saut de toute la moitié sans la déformer
+            bas, haut = parametres - 1e-5, parametres + 1e-5
+            bas[2:5], haut[2:5] = BAS_FIN[2:5], HAUT_FIN[2:5]
+            n = trouves.sum()
+            parametres = descendre(parametres, bas, haut, lambda p, n=n, f=residus: f(p)[:n]).x
+            departs = projeter_reperes(parametres)
+            continue
         # La descente reste bloquée sur la forme de départ : on en impose d'autres, puis on libère
         essais = [descendre(parametres)]
         for forme in FORMES:
@@ -704,6 +744,119 @@ def caler_sur_image(image, camera, dimensions=(105.0, 68.0), rayons=(10, 6, 4, 3
             essais.append(descendre(descendre(depart, bas, haut).x))
         parametres = min(essais, key=lambda essai: essai.cost).x
     return {**camera, "parametres": [float(p) for p in parametres]}
+
+
+def _ecart_lignes(image, camera, dimensions, portee=12):
+    """Écart moyen (px, pour 4096 de large) entre les lignes dessinées et celles de l'image."""
+    gris = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY).astype(float)
+    unite = gris.shape[1] / 4096
+    points, directions = modele_lignes(dimensions, pas=0.5)
+    pixels = terrain_vers_image(points, camera)
+    pas = terrain_vers_image(points + 0.1 * directions, camera) - pixels
+    longueurs = np.linalg.norm(pas, axis=1)
+    visibles = (pixels > 15).all(axis=1) & (pixels < np.array(gris.shape[::-1]) - 15).all(axis=1)
+    visibles &= (longueurs > 0) & (longueurs < 0.01 * gris.shape[1])  # pas à cheval sur le raccord
+    normales = np.column_stack([-pas[:, 1], pas[:, 0]])[visibles] / longueurs[visibles, None]
+    ecarts = np.arange(-portee, portee + 0.1, 0.5) * unite
+    cotes = np.full(visibles.sum(), 3 * unite)
+    traits = _traits(gris, pixels[visibles], normales, ecarts, cotes)
+    trouves = np.abs(ecarts[traits.argmax(axis=1)]) / unite
+    return float(trouves[traits.max(axis=1) > 6].mean())
+
+
+def raccorder(
+    image, camera, dimensions=(105.0, 68.0), gain=0.85, parts=(0.46, 0.48, 0.5, 0.52, 0.54)
+):
+    """Une caméra par moitié d'image, si le panoramique est l'assemblage de deux caméras.
+
+    Au raccord, les lignes peuvent sauter de quelques pixels : 9 px sur 132831, soit 4 m au fond
+    du terrain, qu'aucune caméra seule ne peut suivre.
+
+    Parameters
+    ----------
+    image, camera, dimensions
+        Voir `caler_sur_image` ; `camera` déjà calée.
+    gain : float, optional
+        Les deux moitiés sont gardées si l'écart aux lignes tombe sous cette part de l'écart d'une
+        seule caméra.
+    parts : sequence of float, optional
+        Places essayées pour le raccord, en part de la largeur.
+
+    Returns
+    -------
+    dict
+        `camera`, avec `raccord` (`colonne`, et `parametres` à droite) si c'est mieux.
+    """
+    largeur = image.shape[1]
+    colonnes = [round(part * largeur) for part in parts]
+    bornes = [(0, colonne) for colonne in colonnes] + [(colonne, largeur) for colonne in colonnes]
+    with ProcessPoolExecutor(min(len(bornes), os.cpu_count() or 1)) as pool:
+        rayons = (16, 10, 6, 16, 10, 6, 4, 3, 3)
+        attendus = [
+            pool.submit(caler_sur_image, image, camera, dimensions, rayons, b) for b in bornes
+        ]
+        calees = [attendu.result() for attendu in attendus]
+    essais = []
+    for k, colonne in enumerate(colonnes):
+        raccord = {"colonne": colonne, "parametres": calees[k + len(colonnes)]["parametres"]}
+        essai = {**calees[k], "raccord": raccord}
+        essais.append((_ecart_lignes(image, essai, dimensions), k, essai))
+    seule = _ecart_lignes(image, camera, dimensions)
+    ecart, _, meilleure = min(essais)
+    print(f"lignes à {seule:.1f} px avec une caméra, {ecart:.1f} px avec deux")
+    return meilleure if ecart < gain * seule else camera
+
+
+def tourner_sur_image(image, camera, dimensions=(105.0, 68.0), ecart_deg=1.5):
+    """Tourne une caméra connue pour que le terrain dessiné suive les lignes de l'image.
+
+    Pour une caméra déplacée par le vent : sa place et son objectif n'ont pas changé, seule sa
+    direction est cherchée. Contrairement à `caler_sur_image`, retrouve un décalage de 100 px.
+
+    Parameters
+    ----------
+    image, camera, dimensions
+        Voir `caler_sur_image`.
+    ecart_deg : float, optional
+        Écart type des premières rotations essayées, en degrés sur chaque axe.
+
+    Returns
+    -------
+    dict
+        Copie de `camera`, tournée.
+    """
+    force, angle = detecter_lignes(image)
+    champs, total = _champs(force, angle, (12, 6, 3, 1.5))
+    if (total > 0.3).sum() < 100:
+        return camera
+    vue = (total > 0.3).sum() / 2.5
+    echelle = LARGEUR_RECHERCHE / camera["taille"][0]
+    modele = modele_lignes(dimensions, pas=2.0)
+    depart = np.array(camera["parametres"], dtype=float)
+    rotation = Rotation.from_rotvec(depart[2:5])
+
+    def tourner(rotvec):
+        parametres = depart.copy()
+        parametres[2:5] = (Rotation.from_rotvec(rotvec) * rotation).as_rotvec()
+        return parametres
+
+    def accord(rotvec, champ):
+        pixels, angles, longueurs = _dessiner(
+            *modele, tourner(rotvec), camera["taille"], camera["projection"]
+        )
+        longueurs = np.minimum(longueurs * echelle, 0.05 * LARGEUR_RECHERCHE)
+        commun = (_lire(champ, pixels * echelle, angles) * longueurs).sum()
+        return 2 * commun / (longueurs.sum() + vue)
+
+    alea = np.random.default_rng(0)
+    moyenne, ecarts = np.zeros(3), np.full(3, np.radians(ecart_deg))
+    for champ in champs:
+        for _ in range(6):
+            tirage = np.vstack([moyenne, alea.normal(moyenne, ecarts, (150, 3))])
+            meilleurs = tirage[np.argsort([-accord(r, champ) for r in tirage])[:15]]
+            moyenne, ecarts = meilleurs.mean(axis=0), meilleurs.std(axis=0) * 1.3 + 1e-5
+        ecarts = ecarts * 2
+    return {**camera, "parametres": [float(v) for v in tourner(moyenne)]}
 
 
 def calibrer(

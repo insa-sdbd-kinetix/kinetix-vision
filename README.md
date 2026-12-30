@@ -57,6 +57,8 @@ Conditions : caméra fixe qui voit tout le terrain. Le reste est automatique :
       - [52.5, 34, 1920, 870]     # centre du terrain
   ```
 
+- **caméra qui bouge un peu** (mât dans le vent) : suivie sur le décor, puis corrigée. Sans effet
+  si elle est immobile. Une caméra qui pivote ou zoome pour suivre le jeu reste hors périmètre.
 - **réglages** en pixels et en images : adaptés à la taille des joueurs et à la cadence.
 - **vidéo à plat très large** (gens étirés au bord de l'image) : redressée avant l'analyse. Les
   boîtes du résultat restent dans les pixels de la vidéo d'origine.

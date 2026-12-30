@@ -194,3 +194,15 @@ def test_ballon_invente_pendant_un_arret():
     positions = {i: (50.0, 40.0) for i in range(150)}  # faux pendant 25 images d'arrêt
     positions.update({i: (51.0, 1.0) for i in range(150, 300)})  # posé pour la touche
     assert ballon_invente(positions, evenements, vraies, 25, (105, 68)) == (150, 25)
+
+
+def test_pixels_gsr():
+    """Terrain -> image corrigée -> image brute, même avec plus de positions que cv2.remap."""
+    from eval.stabiliser_gsr import pixels_gsr
+
+    y, x = np.mgrid[0:70, 0:110]
+    carte = np.dstack([x + 3.0, 2.0 * y])  # image brute : décalée de 3 px, deux fois plus haute
+    positions = np.tile([[10.5, 20.0], [50.0, 30.5]], (20000, 1))
+    pixels = pixels_gsr(positions, carte, np.eye(3))
+    np.testing.assert_allclose(pixels[:2], [[13.5, 40.0], [53.0, 61.0]])
+    assert len(pixels) == 40000

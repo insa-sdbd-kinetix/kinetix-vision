@@ -79,6 +79,12 @@ def sans_deformation(deformes, k, courbure):
     return normalises
 
 
+def moities(camera):
+    """Caméras de gauche et de droite d'un panoramique assemblé (`raccord`)."""
+    gauche = {cle: valeur for cle, valeur in camera.items() if cle != "raccord"}
+    return gauche, {**gauche, "parametres": camera["raccord"]["parametres"]}
+
+
 def terrain_vers_image(points_m, camera, hauteur=0.0):
     """Projette des points du terrain (n, 2) dans l'image.
 
@@ -87,7 +93,7 @@ def terrain_vers_image(points_m, camera, hauteur=0.0):
     points_m : array_like
         Points (n, 2) au sol, en mètres.
     camera : dict
-        Caméra de `ajuster_camera`.
+        Caméra de `ajuster_camera`, en deux moitiés si elle a un `raccord` (`lignes.raccorder`).
     hauteur : float, optional
         Hauteur des points au-dessus du sol, en mètres (ballon en l'air).
 
@@ -96,6 +102,12 @@ def terrain_vers_image(points_m, camera, hauteur=0.0):
     np.ndarray
         Pixels (n, 2).
     """
+    if "raccord" in camera:
+        gauche, droite = moities(camera)
+        pixels = terrain_vers_image(points_m, gauche, hauteur)
+        autres = terrain_vers_image(points_m, droite, hauteur)
+        a_droite = autres[:, 0] >= camera["raccord"]["colonne"]
+        return np.where(a_droite[:, None], autres, pixels)
     centre, focale, etirement, formes, rotation, position = _repere(
         np.asarray(camera["parametres"]), camera["taille"]
     )
@@ -108,6 +120,11 @@ def terrain_vers_image(points_m, camera, hauteur=0.0):
 
 def image_vers_terrain(points_px, camera):
     """Position au sol (n, 2), en mètres, de points de l'image. NaN au-dessus de l'horizon."""
+    if "raccord" in camera:
+        points_px = np.asarray(points_px, dtype=float)
+        a_droite = points_px[:, 0] >= camera["raccord"]["colonne"]
+        gauche, droite = (image_vers_terrain(points_px, moitie) for moitie in moities(camera))
+        return np.where(a_droite[:, None], droite, gauche)
     centre, focale, etirement, formes, rotation, position = _repere(
         np.asarray(camera["parametres"]), camera["taille"]
     )
