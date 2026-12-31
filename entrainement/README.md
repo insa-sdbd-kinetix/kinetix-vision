@@ -128,10 +128,16 @@ integrated dataset of spatiotemporal and event data in elite soccer*, Scientific
 Deutsche Fußball Liga, licence CC BY 4.0,
 [figshare](https://doi.org/10.6084/m9.figshare.28196177).
 
+`skillcorner.py` ajoute 20 matchs de la ligue australienne 2024/2025 (31/12), vus par la même caméra
+simulée : environ 16 400 passes, 530 tirs, 1 200 sorties et 700 touches. Source à citer : SkillCorner Open Data,
+[github.com/SkillCorner/opendata](https://github.com/SkillCorner/opendata), licence MIT. Les fichiers de positions
+sont dans Git LFS : les télécharger un par un, sans cloner.
+
 ```bash
 python run.py <mi-temps> --match 118576 --debut 0 --fin 22500 --sortie 118576_0.json
 python entrainement/actions_match.py preparer 118576_0.json 118576 1 118576_12_class_events.json <dossier>
 python entrainement/matchs_publics.py <idsse> J03WMX <publics> --graine 0   # 7 matchs, graines 0 et 1
+python entrainement/skillcorner.py <opendata> 1886347 <publics> --graine 0  # 20 matchs, graine 0
 python entrainement/actions_match.py entrainer <dossier> controle.pt --sans 118576   # pour régler
 # Modèle retenu : deux réseaux par recette (graines 0 et 1), réunis dans un fichier
 python entrainement/actions_match.py entrainer <dossier> m0.pt --publics <publics> --pas 1500 --graine 0

@@ -26,7 +26,7 @@ import cv2
 import numpy as np
 import yaml
 
-from analyser import analyser, ecrire_regard, tableaux
+from analyser import analyser, ecrire_regard, reseau_actions, tableaux, trouver_actions
 from vision.modules.actions.regard import charger_regard, regarder
 from vision.modules.ballon.ballon import (
     choisir_ballon,
@@ -79,6 +79,7 @@ from vision.modules.suivi.suivi import creer_tracker, suivre
 from vision.modules.terrain.camera import (
     ajuster_camera,
     boites_origine,
+    position_camera,
     redresser_camera,
     redresser_image,
     table_camera,
@@ -107,6 +108,7 @@ from vision.modules.trajectoires.trajectoires import (
     positions_ballon,
     projeter,
 )
+from vision.modules.trajectoires.vol import hauteur_camera, place_camera, poser_au_sol, viser, vols
 
 ETAPES = ["lecture", "detection", "projection_filtre", "suivi", "equipes", "ballon"]
 # Réglages de `ballon.mains` qui ne sont pas ceux de `ballons_tenus`
@@ -331,6 +333,8 @@ def adapter_reglages(cfg, hauteur_joueur, largeur_image, fps):
     ajuster(ballon.get("dehors"), ["fenetre"], cadence, entier=True)
     ajuster(ballon.get("decor"), ["fenetre", "fenetre_loin", "pas"], cadence, entier=True)
     ajuster(trajectoire, ["trou_max"], cadence, entier=True)
+    ajuster(ballon.get("allers_retours"), ["loin_px", "fixe_px"], echelle)
+    ajuster(ballon.get("allers_retours"), ["duree"], cadence, entier=True)
     ajuster(ponts, ["trou_max"], cadence, entier=True)
     ajuster(immobiles, ["fenetre"], cadence, entier=True)
     ajuster(ballon.get("incertain"), ["demi_fenetre", "court"], cadence, entier=True)
@@ -529,6 +533,15 @@ def charger_table(cfg):
     return table
 
 
+def lire_camera(cfg):
+    """Modèle de caméra des images analysées, voir `camera.ajuster_camera`."""
+    camera = cfg["calibration"].get("vue")
+    if camera is None:
+        with open(cfg["calibration"]["camera"], encoding="utf-8") as f:
+            camera = json.load(f)
+    return camera
+
+
 def charger_zone_ballon(cfg, table):
     """Pixels où chercher le ballon, voir `camera.zone_ballon`.
 
@@ -537,12 +550,8 @@ def charger_zone_ballon(cfg, table):
     marge = cfg["ballon"].get("marge_m", cfg["filtre_hors_terrain"]["marge_m"])
     if cfg["calibration"]["type"] == "soccertrack_v2":
         return masque_terrain(table, cfg, marge)
-    camera = cfg["calibration"].get("vue")
-    if camera is None:
-        with open(cfg["calibration"]["camera"], encoding="utf-8") as f:
-            camera = json.load(f)
     dimensions = (cfg["terrain"]["longueur_m"], cfg["terrain"]["largeur_m"])
-    return zone_ballon(camera, dimensions, cfg["ballon"]["hauteur_max_m"], marge)
+    return zone_ballon(lire_camera(cfg), dimensions, cfg["ballon"]["hauteur_max_m"], marge)
 
 
 def decrire_calibration(cfg):
@@ -1855,6 +1864,52 @@ def lisser_positions(resultat, duree_s):
             objets[k][1]["position_m"] = arrondir(lissees[k], 3)
 
 
+def ramener_au_sol(resultat, images, cfg, table):
+    """Remet au-dessus du sol le ballon en l'air entre deux joueurs, voir `vol`.
+
+    Modifie `resultat` sur place : seule la `position_m` du ballon change.
+
+    Returns
+    -------
+    int
+        Nombre de vols reconnus.
+    """
+    fps = resultat["metadata"]["fps"]
+    dimensions = (cfg["terrain"]["longueur_m"], cfg["terrain"]["largeur_m"])
+    boites = np.concatenate([im["pistes"][:, :4] for im in images[:: round(fps)]])
+    if len(boites) == 0:
+        return 0
+    if cfg["calibration"]["type"] == "soccertrack_v2":
+        camera = place_camera(table, dimensions)
+        hauteur = hauteur_camera(boites, table, camera, dimensions)
+    else:
+        camera, hauteur = position_camera(lire_camera(cfg))
+    centres = np.full((len(images), 2), np.nan)
+    for k, im in enumerate(images):
+        if im["ballon"] is not None:
+            centres[k] = im["ballon"][:2] + im["ballon"][2:4] / 2
+    directions, pentes = viser(centres, table, camera, dimensions)
+    t = tableaux(resultat)
+    contacts = trouver_actions(t, fps, dimensions, cfg["actions"], reseau_actions(cfg))["contacts"]
+    trouves = vols(
+        t["ballon_m"],
+        directions,
+        pentes,
+        contacts,
+        t["positions"],
+        camera,
+        hauteur,
+        fps,
+        cfg["trajectoires"]["vols"],
+    )
+    posees = poser_au_sol(t["ballon_m"], trouves)
+    for k, frame in enumerate(resultat["frames"]):
+        for objet in frame["objects"]:
+            if objet["type"] == "ball":
+                objet["position_m"] = arrondir(posees[k], 3)
+    return len(trouves)
+
+
 def sauver_captures(captures, images, nom, dossier, mouvement=None):
     """Dessine les pistes sur quelques images et les enregistre en JPEG.
 
@@ -2216,6 +2271,8 @@ def main():
     regard = {}
     if "actions" in cfg:
         regard = regarder_contacts(resultat, args.video, cfg["actions"], fps)
+        if "vols" in cfg["trajectoires"]:
+            regard["ballon_vols"] = ramener_au_sol(resultat, images, cfg, table)
     ecrire_json(resultat, sortie)
     # Statistiques et actions : 2 s pour 4 minutes, sans relire la vidéo
     if "actions" in cfg and "statistiques" in cfg:

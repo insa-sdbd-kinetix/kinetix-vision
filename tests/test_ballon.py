@@ -2,6 +2,7 @@ import numpy as np
 import pytest
 
 from vision.modules.ballon.ballon import (
+    allers_retours,
     choisir_ballon,
     choisir_ballons,
     fusionner_candidats,
@@ -112,6 +113,37 @@ def test_trajectoire_absente_puis_revenue():
         candidats.append(np.array([bruit] if 40 <= k < 80 else [bruit, vrai]))
     resultat = trajectoire_ballon(images, candidats)
     assert sorted(resultat) == images[:40] + images[80:]
+
+
+def test_ballon_ne_saute_pas_sur_un_ballon_de_reserve():
+    """Ballon mal vu 20 images, ballon de réserve net au bord : le vrai ballon est gardé."""
+    images = list(range(100))
+    candidats = []
+    for k in images:
+        c = [boite(500 + 4 * k, 600, 0.2 if 40 <= k < 60 else 0.6)]
+        if 40 <= k < 60:
+            c.append(boite(2500 + 10 * (k % 2), 100, 0.95))
+        candidats.append(np.array(c))
+    trajet = {"trajectoire": {"cout_depart": 3.0}}
+    ailleurs = choisir_ballons(images, candidats, [np.zeros((0, 4))] * 100, trajet)
+    assert ailleurs[50][0][0] > 2000  # sans la règle, le ballon part et revient
+    assert allers_retours(images, ailleurs)[0][:2] == (40, 59)
+    juste = choisir_ballons(
+        images, candidats, [np.zeros((0, 4))] * 100, {**trajet, "allers_retours": {"loin_px": 300}}
+    )
+    assert max(b[0] for b, _ in juste.values()) < 1000 and len(juste) == 100
+
+
+def test_ballon_vraiment_parti_reste():
+    """Un ballon qui roule là-bas, ou qui n'en revient pas, n'est pas un aller-retour."""
+    ici = {t: (np.array(boite(500, 600, 0.6)), False) for t in [*range(40), *range(60, 100)]}
+    roule = {t: (np.array(boite(2000 + 15 * (t - 40), 100, 0.6)), False) for t in range(40, 60)}
+    fixe = {t: (np.array(boite(2000, 100, 0.6)), False) for t in range(40, 60)}
+    images = list(range(100))
+    assert allers_retours(images, {**ici, **roule}) == []
+    assert len(allers_retours(images, {**ici, **fixe})) == 1
+    assert allers_retours(images[:60], {t: v for t, v in {**ici, **fixe}.items() if t < 60}) == []
+    assert allers_retours(images, {**ici, **fixe}, duree=10) == []
 
 
 def test_pretraiter_garde_la_taille_et_rehausse_le_contraste():

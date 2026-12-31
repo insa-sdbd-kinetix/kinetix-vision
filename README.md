@@ -18,7 +18,7 @@ Service d'intelligence artificielle de Kinetix : il transforme une vidéo en pos
 | 4 | `equipes` | Sépare les équipes selon les maillots |
 | 5 | `suivi` | Suit les joueurs et lit leurs numéros |
 | 6 | `ballon` | Localise le ballon |
-| 7 | `trajectoires` | Convertit les pixels en positions sur le terrain |
+| 7 | `trajectoires` | Convertit les pixels en positions sur le terrain, y compris le ballon en l'air (`vol.py`) |
 | 8 | `actions` | Reconnaît les actions : possession, passes, conduites, tirs, sorties (petit réseau et règles sur les trajectoires) |
 | 9 | `statistiques` | Distances, vitesses, jeu avec le ballon, forme des équipes |
 

@@ -3529,3 +3529,79 @@ de réserve posé près d'un corner. Même erreur sur C2, avec les ballons des r
   après la frappe : sur les images regardées, la foule devant le but le cache même à l'œil.
 - **Un seul match de nuit** dans nos données : apprentissage et mesure viennent du même stade et de la même caméra, à une
   mi-temps d'écart. Un autre stade éclairé peut donner moins bien.
+
+## 31/12 (soir) - Ballon en l'air et sauts du ballon (SCRUM-203)
+
+### Le ballon sautait sur un ballon de réserve : corrigé
+
+En regardant les 38 passages où le ballon affiché bondit au loin puis revient (167 min de résultats) : ballon de réserve
+derrière la ligne, gant du gardien, chaussure blanche, main de l'arbitre, drapeau du juge de touche. Leur point commun : le
+ballon y reste sur place moins de 3 s, puis revient d'un bond impossible (plus de 300 px).
+`ballon.sans_allers_retours` retire ces candidats et refait la trajectoire. 43 passages changent (1 065 images) ; à l'œil,
+le vrai ballon est retrouvé partout sauf un doute (132877, image 20 660, gardien en rose).
+
+| | Avant | Après |
+|---|---:|---:|
+| Passes, F1, 11 extraits de jour touchés | 0,877 | 0,880 (entre +0,001 et +0,007) |
+| Passes, F1, 2 extraits de nuit touchés | 0,865 | 0,870 |
+| C2 : passes F1 / possession juste | 0,817 / 98,4 % | 0,826 / 97,0 % |
+| 6 clips TeamTrack jamais regardés, juste / faux / absent (%) | 90,8 / 4,8 / 4,3 | 91,0 / 4,7 / 4,4 |
+
+### Ballon en l'air : la pesanteur le remet à sa place
+
+Aux actions annotées, la plupart des grosses erreurs qui restent (plus de 10 m) sont de vrais ballons bien vus, mais en
+l'air : vus par la caméra, ils se projettent bien plus loin au sol.
+
+`trajectoires/vol.py` : entre deux joueurs qui touchent le ballon, sa place au sol est une ligne droite. L'écart entre
+cette ligne et le regard de la caméra donne la hauteur du ballon. Si cette hauteur suit la pesanteur (à 35 cm près, un
+rebond permis), c'était bien un vol, et la ligne droite remplace la projection. La place de la caméra se lit dans la
+calibration (les colonnes de l'image se croisent au sol sous elle, à 3 cm près) et sa hauteur dans la taille des joueurs :
+7,8 à 8,0 m sur sept matchs de jour, 8,5 m sur le match de nuit.
+
+Sur 4 matchs d'entraînement, 268 vols, 7 254 images, contre la position fournie :
+
+| | Avant | Après |
+|---|---:|---:|
+| Écart médian | 4,9 m | **2,0 m** |
+| À plus de 10 m | 25,4 % | **6,1 %** |
+| À moins de 4 m | 43 % | **76 %** |
+
+La position fournie est elle-même décalée d'environ 1,4 m sur ces matchs, et droite entre deux actions : elle ne juge pas
+la hauteur, seulement les deux bouts du vol.
+
+Essayé et écarté :
+
+| Essai | Résultat |
+|---|---|
+| Vol calculé en 3D entre deux cassures, sans les contacts | un ballon qui roule passe pour un vol ; écart médian 6,4 m après, contre 2,5 avant |
+| Pareil, en exigeant la courbure d'une chute | 5,3 m après, contre 3,6 avant |
+| Cassures près d'un joueur en plus des contacts du réseau | 4 fois plus de vols, mais 4,1 m après, contre 3,8 avant |
+| Freinage de l'air | 1,91 à 1,96 m après, contre 1,98 sans : une constante de plus pour rien |
+| Vol qui ignore un ou plusieurs contacts | un vol de moins, rien de gagné |
+
+Contrôle sur les 22 extraits de jour et 3 de nuit jamais appris (152 vols avec C1 et C2), images changées seulement :
+
+| | Jour, avant | Jour, après | Nuit, avant | Nuit, après |
+|---|---:|---:|---:|---:|
+| Images | 3 199 | | 394 | |
+| Écart médian | 5,5 m | **1,8 m** | 2,3 m | 1,5 m |
+| À plus de 10 m | 30,6 % | **5,8 %** | 0 % | 3,8 % |
+| À moins de 4 m | 40,5 % | **78,9 %** | 71,6 % | 80,5 % |
+
+Actions, avec les deux corrections du ballon, contre la version poussée ce midi :
+
+| | Avant | Après |
+|---|---:|---:|
+| Passes, F1, 22 extraits de jour | 0,893 | **0,896** (entre +0,001 et +0,006) |
+| Passes, F1, 3 extraits de nuit | 0,847 | 0,851 |
+| Récupérations, précision / rappel (jour) | 0,576 / 0,505 | 0,585 / 0,500 |
+| Tirs justes / annoncés / annotés (jour) | 32 / 50 / 43 | 33 / 50 / 43 |
+
+Le ballon est donc mieux placé pour les distances, les cartes et la relecture 2D ; les actions bougent peu, leur réseau
+lisait déjà la trajectoire brute.
+
+### Sorties : la mesure est plus sévère que la réalité
+
+94 sorties annoncées à tort sur les matchs d'entraînement, regardées une à une ou par échantillon : 25 sont de vraies
+sorties mal datées de 2 à 6 s, 5 des fautes notées OUT, et sur 30 des 69 restantes, 16 sont de vraies sorties jamais
+annotées. La vraie précision est donc de 80 à 88 %, et non 66 %.

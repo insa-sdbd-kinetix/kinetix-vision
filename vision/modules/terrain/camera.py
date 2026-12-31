@@ -263,6 +263,12 @@ def ajuster_camera(points_px, points_m, taille, dimensions=(105.0, 68.0), projec
     return meilleure
 
 
+def position_camera(camera):
+    """Point du sol sous la caméra (2,) et hauteur de la caméra, en mètres."""
+    position = _repere(np.array(camera["parametres"]), camera["taille"])[5]
+    return position[:2], -float(position[2])
+
+
 def table_camera(camera):
     """Table (h, w, 2) de la position au sol de chaque pixel, comme `terrain.table_projection`.
 

@@ -637,6 +637,96 @@ def defavoriser_dehors(candidats, zones, malus=1.0, fenetre=12, rayon_px=4.0, pa
     return corriges
 
 
+def allers_retours(images, trajectoire, v_max_px=60.0, loin_px=300.0, duree=75, fixe_px=60.0):
+    """Passages où le ballon saute sur un objet lointain, y reste immobile, puis revient.
+
+    Un ballon ne peut pas partir et revenir plus vite que `v_max_px` par image. Pendant ces
+    quelques secondes, la trajectoire suit un ballon de réserve, un gant ou une chaussure blanche.
+
+    Parameters
+    ----------
+    images : list of int
+        Numéro de chaque image, dans l'ordre.
+    trajectoire : dict
+        {numéro: (boîte (5,), interpolé)}, sortie de `trajectoire_ballon`.
+    v_max_px : float, optional
+        Déplacement maximal du ballon entre deux images, en pixels.
+    loin_px : float, optional
+        Longueur minimale des deux sauts, en pixels.
+    duree : int, optional
+        Images au plus dans le passage : au-delà, on ne sait plus lequel des deux est le ballon.
+    fixe_px : float, optional
+        Écart maximal à la position médiane du passage, en pixels.
+
+    Returns
+    -------
+    list of tuple
+        (première image, dernière image, centre (2,) en pixels) de chaque passage.
+    """
+    vues = np.array([t for t in images if t in trajectoire and not trajectoire[t][1]])
+    if len(vues) < 3:
+        return []
+    points = centres(np.array([trajectoire[t][0] for t in vues]))
+    sauts = np.linalg.norm(np.diff(points, axis=0), axis=1)
+    impossibles = np.flatnonzero((sauts > v_max_px * np.diff(vues)) & (sauts >= loin_px))
+    passages, libre = [], 0
+    for k, a in enumerate(impossibles):
+        if a < libre:
+            continue
+        for b in impossibles[k + 1 :]:
+            if vues[b] - vues[a + 1] >= duree:
+                break
+            la_bas = points[a + 1 : b + 1]
+            centre = np.median(la_bas, axis=0)
+            retour = np.linalg.norm(points[b + 1] - points[a])
+            possible = retour <= min(sauts[a], sauts[b], v_max_px * (vues[b + 1] - vues[a]))
+            if possible and np.linalg.norm(la_bas - centre, axis=1).max() <= fixe_px:
+                passages.append((int(vues[a + 1]), int(vues[b]), centre))
+                libre = b + 1
+                break
+    return passages
+
+
+def sans_allers_retours(images, trajectoire, candidats, immobiles, trajet, fixe_px=60.0, **regles):
+    """Trajectoire refaite sans les objets de `allers_retours`, 3 fois au plus.
+
+    Parameters
+    ----------
+    images : list of int
+        Numéro de chaque image, dans l'ordre.
+    trajectoire : dict
+        Sortie de `trajectoire_ballon`.
+    candidats, immobiles : list of np.ndarray
+        Ceux qui ont donné cette trajectoire ; `immobiles` peut être None.
+    trajet : dict
+        Réglages de `trajectoire_ballon`.
+    fixe_px : float, optional
+        Voir `allers_retours`. Les candidats aussi près de l'objet sont retirés du passage.
+    **regles
+        Autres réglages de `allers_retours`.
+
+    Returns
+    -------
+    dict
+        Même forme que `trajectoire`.
+    """
+    v_max_px = {**REGLAGES_TRAJECTOIRE, **trajet}["v_max_px"]
+    rangs = {image: k for k, image in enumerate(images)}
+    groupes = [list(g) for g in (candidats, immobiles) if g is not None]
+    for _ in range(3):
+        passages = allers_retours(images, trajectoire, v_max_px, fixe_px=fixe_px, **regles)
+        if not passages:
+            break
+        for debut, fin, centre in passages:
+            for k in (rangs[t] for t in range(debut, fin + 1) if t in rangs):
+                for groupe in groupes:
+                    boites = np.reshape(groupe[k], (-1, 5))
+                    loin = np.linalg.norm(centres(boites) - centre, axis=1) > fixe_px
+                    groupe[k] = boites[loin]
+        trajectoire = trajectoire_ballon(images, groupes[0], trajet, *groupes[1:])
+    return trajectoire
+
+
 def suites(marque):
     """Suites d'images marquées : liste de (début, fin exclue)."""
     bords = np.flatnonzero(np.diff(np.r_[False, marque, False].astype(int)))
@@ -801,7 +891,8 @@ def choisir_ballons(images, candidats, joueurs, reglages, zones=None, tenus=None
 
     1. objets du décor retirés (`decor`), ballons de réserve défavorisés (`dehors`) ;
     2. candidats immobiles mis à part (`immobiles`) ;
-    3. trajectoires de meilleur score total (`trajectoire`) ;
+    3. trajectoires de meilleur score total (`trajectoire`), refaites sans les objets sur lesquels
+       elles sautent puis reviennent (`allers_retours`) ;
     4. trous comblés par des ponts entre détections (`ponts`) ou, à défaut, en ligne droite avec
        repli au pied d'un joueur (`repli_joueur`) ;
     5. ballon non montré là où il est trop peu sûr (`incertain`).
@@ -841,6 +932,10 @@ def choisir_ballons(images, candidats, joueurs, reglages, zones=None, tenus=None
     if trajet.get("gain_immobile", 0) is None:
         immobiles = None
     trajectoire = trajectoire_ballon(images, gardes, trajet, immobiles)
+    if reglages.get("allers_retours"):
+        trajectoire = sans_allers_retours(
+            images, trajectoire, gardes, immobiles, trajet, **reglages["allers_retours"]
+        )
     if ponts:
         trajectoire = relier_trous(images, trajectoire, gardes, joueurs, ponts)
     elif reglages.get("repli_joueur"):

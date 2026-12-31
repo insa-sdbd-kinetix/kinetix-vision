@@ -50,6 +50,12 @@ filtre_hors_terrain:
 
 trajectoires:
   lissage_s: 0.5      # Savitzky-Golay par piste (13 images à 25 im/s), 0 = sans lissage
+  vols:               # ballon en l'air entre deux contacts, ramené au sol (31/12), voir vol.py
+    ecart_max_m: 0.35     # la hauteur du ballon doit suivre la pesanteur à cet écart près
+    cote_max_m: 1.5       # et le ballon rester au-dessus de la ligne entre les deux joueurs
+    hauteur_min_m: 1.0
+    duree_max_s: 5.0
+    pieds_m: 2.0          # touché plus loin des pieds que ça : tête ou poitrine
 
 suivi:
   tracker: bytetrack  # bytetrack ou botsort (config Ultralytics, sauf les réglages ci-dessous)
@@ -216,6 +222,12 @@ ballon:
     cout_trou: 0.2      # prix d'une image sans candidat
     v_max_px: 60.0
     trou_max: 25        # images sans candidat tolérées dans une trajectoire (1 s)
+  allers_retours:       # objet immobile et lointain où le ballon saute, puis d'où il revient (31/12)
+    # Sur 167 min de contrôle, 43 passages changent ; à l'œil, un seul doute. C'étaient des ballons
+    # de réserve, des gants ou des chaussures blanches. Voir `ballon.allers_retours`.
+    loin_px: 300.0      # 5 tailles de joueur
+    duree: 75           # 3 s au plus
+    fixe_px: 60.0       # une taille de joueur : plus loin, l'objet bouge, c'est peut-être le ballon
   ponts:                # trous entre deux détections comblés (vision/modules/ballon, relier_trous)
     # Chemin le plus cohérent parmi les candidats faibles, puis ligne droite ; aucun pont
     # entre deux positions incompatibles. Le ballon lent (conduite) est collé au pied proche.
