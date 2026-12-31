@@ -8,12 +8,14 @@ regarde 15 s de trajectoires autour de chaque instant et répond à deux questio
 - quel joueur l'a fait, parmi les dix plus proches du ballon ?
 
 Il ne voit jamais l'image, seulement les boîtes et les positions : il marche donc avec toute caméra
-et tout maillot. `touches_de_balle` en tire les possessions que lit `actions.actions`.
+et tout maillot. `regard.py`, lui, regarde l'image, et `melanger` réunit leurs notes.
+`touches_de_balle` en tire les possessions que lit `actions.actions`.
 Entraînement : `entrainement/actions_match.py`.
 """
 
 import numpy as np
 import torch
+from scipy.special import expit, logit
 from torch import nn
 
 from vision.modules.actions.actions import sommets
@@ -257,6 +259,30 @@ def noter(reseau, joueurs, ballon, distances, lot=32):
     return genres / total, qui / total
 
 
+def melanger(genres, qui, equipes, regard, reglages):
+    """Notes des trajectoires corrigées par celles de l'image (`regard.regarder`).
+
+    Parameters
+    ----------
+    genres, qui
+        Voir `noter`.
+    equipes : np.ndarray
+        Équipe (m,) de chaque joueur.
+    regard : tuple of np.ndarray
+        Notes (n, GENRES) de l'image et chance (n,) que l'équipe 1 touche le ballon.
+    reglages : dict
+        `image` : part de l'image dans les notes ; `image_equipe` : son poids pour désigner
+        l'équipe. Dans un duel, les trajectoires se trompent de camp deux fois plus souvent.
+    """
+    notes, equipe_1 = regard
+    scores = [logit(np.clip(n, 1e-6, 1 - 1e-6)) for n in (genres, notes)]
+    genres = expit((1 - reglages["image"]) * scores[0] + reglages["image"] * scores[1])
+    camp_1 = expit(reglages["image_equipe"] * logit(np.clip(equipe_1, 1e-6, 1 - 1e-6)))[:, None]
+    total = qui.sum(axis=1, keepdims=True)
+    qui = qui * np.where(equipes == 1, camp_1, 1 - camp_1)
+    return genres, qui * total / np.maximum(qui.sum(axis=1, keepdims=True), 1e-9)
+
+
 def suite_de_joueurs(contacts, parts, equipes, oubli=250):
     """Joueur de chaque contact : la suite la plus probable de tout l'extrait (Viterbi).
 
@@ -408,6 +434,8 @@ def lire_actions(reseau, t, sens, taille, dimensions, fps, reglages):
     extrait = {**t, **{cle: t[cle][lues] for cle in par_image}}
     joueurs, ballon, distances = preparer(extrait, sens, taille[lues], dimensions)
     genres, qui = noter(reseau, joueurs, ballon, distances)
+    if t.get("regard") is not None:
+        genres, qui = melanger(genres, qui, t["equipes"], [x[lues] for x in t["regard"]], reglages)
     buts = np.array([dimensions[0] if sens[int(e)] > 0 else 0.0 for e in t["equipes"]])
     places = extrait["positions"]
     du_but = np.hypot(places[..., 0] - buts, places[..., 1] - dimensions[1] / 2)

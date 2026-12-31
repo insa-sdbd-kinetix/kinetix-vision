@@ -28,7 +28,7 @@ from vision.modules.actions.actions import (
     touches_possibles,
 )
 from vision.modules.actions.arrets import avec_arrets, coups_arretes
-from vision.modules.actions.reseau import charger_reseau, lire_actions
+from vision.modules.actions.reseau import GENRES, charger_reseau, lire_actions
 from vision.modules.ballon.touches import lancers, ramasses
 from vision.modules.statistiques.statistiques import (
     avec_ballon,
@@ -71,9 +71,11 @@ def tableaux(resultat):
         `images` (n,), `ids` (m,), `equipes` (m,) 0 ou 1, `boites` (n, m, 4), `positions`
         (n, m, 2), `ballon_px` (n, 2) centre, `ballon_m` (n, 2), `confiances` (n,), `mains` (n,)
         rang du joueur qui a le ballon dans les mains, -1 sinon, `interpole` (n,) ballon déduit et
-        non vu. Joueurs seulement, sans les arbitres. NaN où l'objet est absent.
+        non vu. Joueurs seulement, sans les arbitres. NaN où l'objet est absent. `regard` : notes
+        de l'image, voir `lire_regard`.
     """
     images = resultat["frames"]
+    numeros = np.array([image["frame_index"] for image in images])
     votes = {}
     for image in images:
         for objet in image["objects"]:
@@ -102,7 +104,7 @@ def tableaux(resultat):
                 boites[t, rang[objet["id"]]] = x, y, largeur, hauteur
                 positions[t, rang[objet["id"]]] = objet["position_m"]
     return {
-        "images": np.array([image["frame_index"] for image in images]),
+        "images": numeros,
         "ids": ids,
         "equipes": np.array([int(np.argmax(votes[nom])) for nom in ids], dtype=int),
         "boites": boites,
@@ -112,7 +114,33 @@ def tableaux(resultat):
         "confiances": confiances,
         "mains": mains,
         "interpole": interpole,
+        "regard": lire_regard(resultat.get("contact_scores"), numeros),
     }
+
+
+def ecrire_regard(notes, images):
+    """Sortie de `regard.regarder` au format du result.json, clé `contact_scores`."""
+    return {
+        "frames": images[notes["images"]].tolist(),
+        "labels": list(GENRES),
+        "scores": np.round(notes["genres"], 3).tolist(),
+        "away": np.round(notes["equipe"], 3).tolist(),
+    }
+
+
+def lire_regard(notes, numeros):
+    """Notes (n, GENRES) et chance (n,) de l'équipe 1, pour les images `numeros` de la vidéo.
+
+    None si la vidéo n'a pas été regardée : ancien résultat, ou poids absents.
+    """
+    if not notes or notes["labels"] != list(GENRES):
+        return None
+    images = np.array(notes["frames"], float)
+    if len(images) > 1:  # une note vaut pour l'image regardée et la suivante
+        images += np.median(np.diff(images)) / 4
+    colonnes = np.column_stack([notes["scores"], notes["away"]])
+    lues = np.column_stack([np.interp(numeros, images, c) for c in colonnes.T])
+    return lues[:, :-1], lues[:, -1]
 
 
 def reseau_actions(cfg):
@@ -125,6 +153,8 @@ def trouver_actions(t, fps, dimensions, reglages, reseau=None):
     """Possessions et actions de l'extrait, voir `vision/modules/actions`.
 
     `reseau` (`charger_reseau`) trouve les passes. Sans lui, elles se déduisent des possessions.
+    `possessions` dit quel joueur a le ballon et combien de temps ; `contacts`, qui le touche. Les
+    contacts sont plus sûrs : ils donnent la possession des équipes.
     """
     vu = ballon_sur(t["confiances"], reglages["confiance_part"])
     taille = taille_pres_du_ballon(t["boites"], t["ballon_px"])
@@ -174,7 +204,13 @@ def trouver_actions(t, fps, dimensions, reglages, reseau=None):
         arretes,
         note_sortie,
     )
-    return {"vu": vu, "possessions": liste, "sens": sens, "actions": trouvees}
+    return {
+        "vu": vu,
+        "possessions": liste,
+        "contacts": contacts,
+        "sens": sens,
+        "actions": trouvees,
+    }
 
 
 def point(position):
@@ -253,7 +289,7 @@ def analyser(resultat, cfg):
     jeu = trouver_actions(t, fps, dimensions, cfg["actions"], reseau_actions(cfg))
     lissees = lisser(t["positions"], fps, reglages["lissage_s"])
     toutes_vitesses = vitesses(lissees, fps)
-    au_ballon = equipe_en_possession(jeu["possessions"], t["equipes"], len(t["images"]), fps)
+    au_ballon = equipe_en_possession(jeu["contacts"], t["equipes"], len(t["images"]), fps)
     parts = part_possession(au_ballon)
 
     maillots = resultat.get("shirt_numbers", {})

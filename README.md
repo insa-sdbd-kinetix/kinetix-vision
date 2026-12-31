@@ -86,7 +86,9 @@ python analyser.py resultat.json --rapport rapport.html --csv
 | `possession`, `on_ball` | morceaux de temps où une équipe, puis un joueur, a le ballon |
 
 Dans `<résultat>.json`, l'objet `ball` porte aussi `held_by` (par exemple `player_12`) quand un gardien
-ou le lanceur d'une touche a le ballon dans les mains. Il est alors placé aux pieds de ce joueur.
+ou le lanceur d'une touche a le ballon dans les mains. Il est alors placé aux pieds de ce joueur. La
+clé `contact_scores` garde ce que l'image montre autour du ballon (passe, duel, équipe qui le touche),
+12,5 fois par seconde : l'analyse s'en sert et n'a donc pas besoin de la vidéo.
 
 Dans le rapport et sur la vidéo, un joueur porte son numéro de maillot s'il a été lu, sinon « ? »
 suivi de son identifiant de suivi : « ?8 » n'est pas le numéro 8.
@@ -94,15 +96,15 @@ suivi de son identifiant de suivi : « ?8 » n'est pas le numéro 8.
 `home` et `away` sont les deux équipes du résultat : le programme ne sait pas laquelle reçoit. Un
 extrait doit tenir dans une seule mi-temps, car le sens d'attaque est supposé fixe.
 
-Fiabilité mesurée sur des mi-temps jamais apprises (`eval/journal.md`, entrées du 25 et du 26/12). Les
-actions viennent de quatre mi-temps entières de deux matchs :
+Fiabilité mesurée sur des matchs jamais appris (`eval/journal.md`, entrées du 25 au 31/12). Les actions
+viennent de 22 extraits de deux matchs, 2 h 27 en tout :
 
-- bonne : possession (96 % à la bonne équipe), distances (2 % d'écart par joueur), vitesses, forme du
+- bonne : possession (98 % à la bonne équipe), distances (2 % d'écart par joueur), vitesses, forme du
   bloc ;
-- correcte : passes (88 % des passes annoncées sont vraies, 86 % des vraies sont trouvées, et 84 à 89 %
-  sont données au bon joueur), touches (49 justes sur 60 annoncées, 70 vraies) ;
-- à vérifier sur la vidéo : buts (7 justes sur 7 annoncés, 8 vrais : trop peu de cas pour conclure), tirs
-  (39 justes sur 79 annoncés, 56 vrais), sorties (80 justes sur 120, 145 vraies) et récupérations (la
-  moitié de celles annoncées sont vraies) ;
+- correcte : passes (90 % des passes annoncées sont vraies, 88 % des vraies sont trouvées, 96 % à la bonne
+  équipe et 75 à 86 % au bon joueur), touches (39 justes sur 51 annoncées, 54 vraies) ;
+- à vérifier sur la vidéo : buts (6 justes sur 7 annoncés, 7 vrais : trop peu de cas pour conclure), tirs
+  (33 justes sur 47 annoncés, 43 vrais), sorties (67 justes sur 98, 115 vraies) et récupérations (57 % de
+  celles annoncées sont vraies, la moitié des vraies sont trouvées) ;
 - numéros de maillot : pas de faux sur les extraits mesurés, mais un numéro lu pour un joueur sur trois
   en 4 minutes.

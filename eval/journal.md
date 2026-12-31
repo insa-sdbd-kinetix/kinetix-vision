@@ -3330,3 +3330,68 @@ C1, 4 min de 117093 et un clip TeamTrack : résultats identiques au chiffre prè
 - Deux moitiés réglées sans rappel : jusqu'à 32 px de glissement là où aucune ligne ne retient la caméra.
 
 **Reste à faire** : une caméra qui pivote ou zoome pour suivre le jeu n'est toujours pas prise en charge.
+
+### Caler toutes les caméras sur les lignes : non retenu
+
+Les autres panoramiques ont la même couture au milieu. Recaler chaque caméra sur les lignes, puis une caméra par moitié,
+fait passer l'écart aux lignes blanches de 2,1-2,5 px à 0,8 px (117093, 128057, 132877). Sur les 22 extraits jamais appris,
+rien ne bouge : passes F1 0,878 -> 0,877, récupérations identiques, sorties justes / annoncées 68 / 102 -> 67 / 96, tirs
+33 / 50 -> 31 / 51. **Non retenu** : la calibration fournie suffit quand la caméra ne bouge pas.
+
+### L'écart de 27 % en distance sur C2 vient de la vérité
+
+Pour ce joueur, la vérité du dataset compte 247 m et nous 180. Elle est calculée caméra immobile : le balancement y devient
+des pas. Contre la vérité corrigée du mouvement, l'écart maximal passe de 16 à 14 % avec la caméra suivie.
+
+## 31/12 - Un réseau regarde l'image autour du ballon (SCRUM-203)
+
+Dans un duel, les trajectoires ne disent pas qui a touché le ballon : les récupérations restaient justes une fois sur deux.
+Un second réseau (`actions/regard.py`) regarde l'image autour du ballon, 12,5 fois par seconde, agrandie à la taille des
+joueurs, avec les boîtes de chaque équipe dessinées. ResNet-18 pré-entraîné, relié dans le temps, 12,7 M de paramètres,
+4 000 pas, 20 min sur une A4500. Il apprend sur 5 matchs (30 tranches, 7 h 56), jamais sur ceux de mesure.
+
+### Jugé sur des matchs retirés un par un (24 tranches, 5 matchs)
+
+| | Trajectoires | Image seule | Les deux (30 % d'image) |
+|---|---:|---:|---:|
+| Passe, F1 du contact | 0,841 | 0,838 | **0,861** |
+| Conduite | 0,763 | 0,751 | 0,777 |
+| Touche | 0,714 | 0,738 | 0,766 |
+| Centre | 0,593 | 0,575 | 0,658 |
+| Tir | 0,523 | 0,368 | 0,565 |
+| Sortie | 0,319 | 0,292 | 0,355 |
+| Équipe qui touche le ballon | 87,0 % | 90,5 % | 90,8 % |
+
+Mélange simple : 40 % d'image dans les notes, et l'équipe vue dans l'image multiplie la chance de chaque joueur. Large
+plateau (30 à 50 %, poids de l'équipe dès 1,5). Les seuils des contacts restent au mieux à leur valeur d'avant.
+
+La possession des équipes se lit maintenant dans les contacts, et non plus dans la distance au ballon : 94,4 -> 96,3 %
+sans l'image, 97,8 % avec. On la connaît sur 88 % du temps de jeu au lieu de 84 %.
+
+### Contrôle sur les matchs jamais appris (117093 et 132877, 22 extraits, 2 h 27)
+
+| | Avant | Avec l'image |
+|---|---:|---:|
+| Passes, F1 | 0,878 | **0,891** |
+| Passes à la bonne équipe | 93,2 % | **95,6 %** |
+| Possession juste | 95,6 % | **98,2 %** |
+| Récupérations annoncées justes / vraies trouvées | 48,7 / 47,9 % | **56,9** / 48,7 % |
+| Tirs justes / annoncés / vrais | 33 / 50 / 43 | 33 / 47 / 43 |
+| Buts | 6 / 7 / 7 | 6 / 7 / 7 |
+| Sorties | 68 / 102 / 115 | 67 / 98 / 115 |
+| Touches | 39 / 50 / 54 | 39 / 51 / 54 |
+
+C1 (47 passes) : F1 0,848 -> 0,863, bonne équipe 81 -> 88 %, mais possession 94,9 -> 93,7 % et connue sur 69 % du temps au
+lieu de 83. C2 (60 passes) : F1 0,833 -> 0,838, possession 95,4 -> 98,3 %, bon joueur 90 -> 86 %, récupérations justes
+64 -> 50 % (une dizaine de cas). Sur 4 min, un écart de quelques points tient à deux ou trois actions.
+
+**Coût** : 9 s et 0,9 Wh pour 4 min de vidéo sur une A4500 (2 réseaux) ; sans GPU, 43 s pour 30 s de vidéo (4 cœurs).
+
+### Essayé et écarté
+
+- **Fusion apprise** : le réseau des trajectoires relit les notes de l'image. Moins bon que le mélange simple (passes F1 0,864
+  contre 0,869, récupérations 0,42-0,45 contre 0,48, 188 tirs annoncés pour 111 vrais). Trop peu de matchs pour l'apprendre.
+- **Seuil des conduites plus bas** (0,17) : récupérations 0,48 -> 0,50, mais 59 % des conduites annoncées justes au lieu de 75.
+
+**Ce qui reste faible** : sur 510 récupérations manquées, 306 n'ont aucun contact annoncé (contres, ballons à peine touchés).
+Une passe manquée sur quatre a lieu quand le ballon n'est pas vu du tout. Le bon joueur : 75 à 86 %.

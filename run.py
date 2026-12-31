@@ -26,7 +26,8 @@ import cv2
 import numpy as np
 import yaml
 
-from analyser import analyser
+from analyser import analyser, ecrire_regard, tableaux
+from vision.modules.actions.regard import charger_regard, regarder
 from vision.modules.ballon.ballon import (
     choisir_ballon,
     choisir_ballons,
@@ -2013,6 +2014,36 @@ def lire_arguments():
     return parseur.parse_args()
 
 
+def regarder_contacts(resultat, video, reglages, fps):
+    """Ajoute au résultat ce que l'image montre autour du ballon (clé `contact_scores`).
+
+    Le ballon doit être connu sur tout l'extrait : la vidéo est donc relue. Sans les poids du
+    réseau, rien n'est ajouté et les actions se lisent dans les trajectoires seules.
+
+    Returns
+    -------
+    dict
+        Temps et énergie de cette étape, pour le fichier de l'essai.
+    """
+    reseaux = charger_regard(reglages["regard"]["modele"])
+    if reseaux is None:
+        print(f"ATTENTION : {reglages['regard']['modele']} absent, actions moins justes")
+        return {}
+    energie = creer_mesure_energie()
+    if energie is not None:
+        energie.start()
+    t0 = time.perf_counter()
+    t = tableaux(resultat)
+    resultat["contact_scores"] = ecrire_regard(regarder(reseaux, video, t, fps), t["images"])
+    mesures = {"temps_regard_s": round(time.perf_counter() - t0, 2)}
+    if energie is not None:
+        energie.stop()
+        mesures["energie_regard_wh"] = round(
+            float(energie.final_emissions_data.energy_consumed) * 1000, 3
+        )
+    return mesures
+
+
 def main():
     args = lire_arguments()
     if args.match is None:
@@ -2178,6 +2209,9 @@ def main():
         args, cfg, table, images, fps, resolution, carte, infos_equipes["maillots"], mouvement
     )
     lisser_positions(resultat, cfg["trajectoires"]["lissage_s"])
+    regard = {}
+    if "actions" in cfg:
+        regard = regarder_contacts(resultat, args.video, cfg["actions"], fps)
     ecrire_json(resultat, sortie)
     # Statistiques et actions : 2 s pour 4 minutes, sans relire la vidéo
     if "actions" in cfg and "statistiques" in cfg:
@@ -2239,6 +2273,7 @@ def main():
         "temps_etapes_s": temps_etapes,
         "energie_wh": energie_wh,
         "energie_wh_reps": arrondir(energies, 3),
+        **regard,
         # ru_maxrss est en kilo-octets sous Linux
         "ram_max_go": round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1e6, 2),
         "detections_brutes": sum(im["n_brut"] for im in images),

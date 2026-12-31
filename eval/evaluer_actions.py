@@ -288,7 +288,7 @@ def evaluer(resultat, verite, cfg, tolerance_s=1.0):
     mesures["passes_bon_resultat"] = round(float(np.mean(reussites)), 3)
 
     vraie = possession_vraie(dans_extrait, n, fps)
-    notre = equipe_en_possession(jeu["possessions"], t["equipes"], n, fps)
+    notre = equipe_en_possession(jeu["contacts"], t["equipes"], n, fps)
     notre = np.array([cote[e] if e >= 0 else PERSONNE for e in notre])
     deux = (vraie >= 0) & (notre >= 0)
     mesures["possession_juste"] = round(float((vraie[deux] == notre[deux]).mean()), 3)

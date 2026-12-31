@@ -15,6 +15,7 @@ Sept fichiers, jamais dans Git, à placer sous `donnees/modeles/` sur chaque pos
 | `apparence/apparence.pt` | Équipes, identités, non-joueurs (ResNet18) | `apparence_joueurs.py` |
 | `numeros/numeros.pt` | Numéros de maillot (petit réseau, 3 Mo) | `numeros_maillots.py` |
 | `actions/actions_v5.pt` | Qui touche le ballon : passes, conduites, tirs, sorties (8 petits réseaux, 28 Mo) | `actions_match.py`, `matchs_publics.py` |
+| `actions/regard_v1.pt` | L'image autour du ballon : quelle équipe le touche, et comment (2 ResNet-18, 51 Mo) | `regard_contacts.py` |
 
 Après un changement du modèle d'apparence ou du suivi, relancer `run.py --sauver-suivi` sur les
 matchs annotés, puis `identites.py`, et recopier les coefficients dans `configs/football.yaml`.
@@ -119,3 +120,19 @@ python entrainement/actions_match.py assembler actions_v3.pt m0.pt m1.pt p0.pt p
 # mêmes commandes sur les trajectoires du détecteur de ballon unique -> actions_v4.pt, pour les tirs
 python entrainement/actions_match.py assembler actions_v5.pt actions_v3.pt --tirs actions_v4.pt
 ```
+
+## Duels : ce que montre l'image (31/12)
+
+Dans un duel, les trajectoires ne disent pas qui a touché le ballon. Un second réseau regarde donc
+l'image autour du ballon, 12,5 fois par seconde, agrandie à la taille des joueurs. Ses notes sont
+mélangées à celles des trajectoires. Sans `regard_v1.pt`, les trajectoires servent seules.
+
+```bash
+python entrainement/regard_contacts.py preparer 118576_0.json 118576 1 118576_12_class_events.json \
+    <mi-temps> <dossier>
+python entrainement/regard_contacts.py entrainer <dossier> controle.pt --sans 118576   # pour régler
+python entrainement/regard_contacts.py entrainer <dossier> g0.pt --graine 0   # puis graine 1
+python entrainement/regard_contacts.py assembler regard_v1.pt g0.pt g1.pt
+```
+
+Les images préparées viennent des vidéos du jeu de données : elles ne vont ni dans Git, ni ailleurs.
