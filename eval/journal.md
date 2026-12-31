@@ -3764,3 +3764,42 @@ devinés. Le module n'a jamais lu les vrais fichiers. Licence : usage non commer
 
 À l'arrivée des données : `tactical_data_*.zip` seulement (2,8 Go), les vidéos ne servent pas. Régler la part de ces matchs
 face aux nôtres : 51 contre 6, ils les noieraient.
+
+## 31/12 (nuit) - 51 matchs SoccerNet : aucun gain, piste écartée (SCRUM-203)
+
+L'accès a été accordé le soir même. Les fichiers réels ont le format attendu, et `soccernet.py` les lit sans changement : 102
+mi-temps, 84,6 h de jeu, contre 8 h pour nos matchs annotés et 55 h pour les matchs publics. Le joueur est hors de l'image télé,
+donc à une place devinée, dans 51 à 69 % des lignes des six mi-temps regardées.
+
+Même protocole que l'entrée précédente, mais en partant cette fois de **quatre** matchs annotés : 118575, 118576 et 118578
+retirés à leur tour, 15 extraits, une graine (deux pour la première ligne). F1 pour les passes et les récupérations, précision
+moyenne pour le reste :
+
+| Réseau seul | Passes | Récupérations | Tirs | Défense | Centres |
+|---|---:|---:|---:|---:|---:|
+| 5 000 pas, sans SoccerNet | 0,878 | 0,513 | 0,469 | 0,176 | 0,731 |
+| avec, 36 % des exemples | 0,879 | 0,503 | 0,452 | 0,192 | 0,755 |
+| avec, 48 % | 0,878 | 0,523 | 0,461 | 0,173 | 0,761 |
+| avec, 60 % | 0,873 | 0,515 | 0,466 | 0,206 | 0,731 |
+| avec, 36 %, sans les actions dont l'auteur est hors de l'image | 0,881 | 0,526 | 0,479 | 0,166 | 0,737 |
+| 15 000 pas, sans SoccerNet | 0,886 | 0,515 | 0,415 | 0,155 | 0,721 |
+| 15 000 pas, avec (36 %, actions vues) | 0,883 | 0,521 | 0,426 | 0,147 | 0,716 |
+| Matchs publics d'abord, puis les nôtres, sans SoccerNet | 0,878 | 0,523 | 0,491 | 0,185 | 0,746 |
+| pareil, avec (actions vues) | 0,878 | 0,535 | 0,491 | 0,208 | 0,764 |
+
+| Ensemble complet, recette de `actions_v8.pt` | Passes | Récupérations | Tirs | Défense | Centres |
+|---|---:|---:|---:|---:|---:|
+| Actuel | 0,889 | 0,527 | 0,500 | 0,190 | 0,768 |
+| + 2 réseaux à 36 et 48 % | 0,885 | 0,507 | 0,499 | 0,200 | 0,778 |
+| + 15 000 pas et apprentissage en deux temps | 0,890 | 0,520 | 0,510 | 0,208 | 0,772 |
+
+**Lecture** : tous les écarts tiennent dans le bruit (la 2e graine déplace à elle seule les tirs de 0,01 à 0,05). Les 0,02 de la
+défense reviennent souvent, mais ne se voient pas dans les récupérations. L'essai préparatoire disait vrai pour un seul match
+annoté ; avec quatre, ces matchs n'apprennent plus rien au réseau. **`actions_v8.pt` est gardé.** Aucun candidat n'étant meilleur,
+les 22 extraits de contrôle n'ont pas été rejoués.
+
+La courbe d'apprentissage laissait espérer que « d'autres matchs annotés » aideraient les actions rares. À préciser : des matchs
+filmés comme les nôtres, avec leur vrai ballon. Des positions télé au ballon reconstitué ne les remplacent pas.
+
+`soccernet.py` et son test sont retirés du dépôt (dernier état : commit 31691de). Les copies de travail et les réseaux appris
+sont effacés du serveur partagé, par respect de l'accord de confidentialité. Énergie non mesurée pour ces essais.

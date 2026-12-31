@@ -133,11 +133,8 @@ simulée : environ 16 400 passes, 530 tirs, 1 200 sorties et 700 touches. Source
 [github.com/SkillCorner/opendata](https://github.com/SkillCorner/opendata), licence MIT. Les fichiers de positions
 sont dans Git LFS : les télécharger un par un, sans cloner.
 
-`soccernet.py` prépare les 51 matchs annotés de SoccerNet (jeu FOOTPASS, 31/12) : **pas encore utilisés**, accès
-demandé, et le module n'a jamais lu les vrais fichiers. Le ballon n'y est pas : il est reconstitué à partir des
-actions. Ranger le résultat avec nos matchs annotés (`<dossier>`), pas avec les matchs publics : l'essai du 31/12
-y est nettement meilleur. Source à citer : Ochin et al. (2026), *FOOTPASS*, Computer Vision and Image Understanding
-269, 104790. Usage non commercial, aucun partage : garder à part les poids appris dessus.
+Les 51 matchs annotés de SoccerNet (jeu FOOTPASS, sans ballon ni sorties) ont été essayés le 31/12 et n'apportent rien :
+voir `eval/journal.md`. Le module qui les lisait est dans le commit 31691de.
 
 ```bash
 python run.py <mi-temps> --match 118576 --debut 0 --fin 22500 --sortie 118576_0.json
