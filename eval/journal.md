@@ -3732,3 +3732,35 @@ Vidéo d'origine, sans cache, une RTX A4500 par clip sur un serveur partagé (li
 | C2 | 0,950 | 0,985 | 0,962 | 24 par min | 12 min | 56 Wh |
 
 Reste à faire : obtenir d'autres matchs annotés (tirs, sorties et duels y gagneraient), confirmer `accord` sur un autre match.
+
+## 31/12 (nuit) - SoccerNet : à quoi serviraient 51 matchs sans ballon ? (SCRUM-203)
+
+L'accès au jeu FOOTPASS de SoccerNet (SN-PCBAS-2026) est demandé, pas encore accordé. Il contient 51 matchs aux actions publiées :
+place de chaque joueur 25 fois par seconde, et chaque action avec son auteur (environ 1 100 tirs, 1 270 contres, 285 tacles).
+**Pas de ballon, pas de sorties.** Or nos réseaux d'actions lisent la trajectoire du ballon.
+
+`entrainement/soccernet.py` le reconstitue : au pied de l'auteur à chaque action, puis conduit, roulé ou en l'air jusqu'à la
+suivante. Essai sur nos propres matchs, dont on n'a gardé que les joueurs et les actions : 1,1 m d'écart médian avec le ballon
+suivi dans la vidéo, 63 à 83 % des images à moins de 4 m selon l'extrait.
+
+**Est-ce assez pour apprendre ?** Un match annoté, plus trois autres au ballon reconstitué, comparés aux mêmes trois avec leur
+vrai ballon. 27 matchs publics dans tous les cas, 5 000 pas, moyenne de 2 graines, jugé sur 118575, 118576 et 118578, chacun
+retiré à son tour (15 extraits). Précision moyenne par action, F1 pour les deux dernières colonnes :
+
+| Appris sur | Tirs | Défense | Centres | Touches | Récupérations | Passes |
+|---|---:|---:|---:|---:|---:|---:|
+| 1 match annoté | 0,373 | 0,103 | 0,625 | 0,799 | 0,481 | 0,868 |
+| + 3 reconstitués, parmi les matchs publics | 0,395 | 0,105 | 0,659 | 0,823 | 0,488 | 0,874 |
+| + 3 reconstitués, parmi nos matchs | 0,445 | 0,151 | 0,661 | 0,837 | 0,518 | 0,868 |
+| pareil, par `soccernet.py` et avec ses 8 actions | 0,425 | 0,171 | 0,680 | 0,826 | 0,521 | 0,868 |
+| + 3 matchs annotés, vrai ballon | 0,469 | 0,176 | 0,731 | 0,851 | 0,513 | 0,878 |
+
+Selon l'essai, ces matchs apportent donc 54 à 75 % du gain de vrais matchs annotés pour les tirs, 66 à 93 % pour la défense. Pour les passes,
+rien à attendre : elles plafonnent déjà.
+
+**Limites** : 74 tirs jugés et deux graines, un écart de 0,03 ne veut rien dire. L'essai part d'un seul match annoté, le modèle
+actuel en a six : le gain sera plus petit. Les positions de FOOTPASS viennent de la télévision, les joueurs hors champ y sont
+devinés. Le module n'a jamais lu les vrais fichiers. Licence : usage non commercial, aucun partage, donc des poids à part.
+
+À l'arrivée des données : `tactical_data_*.zip` seulement (2,8 Go), les vidéos ne servent pas. Régler la part de ces matchs
+face aux nôtres : 51 contre 6, ils les noieraient.
