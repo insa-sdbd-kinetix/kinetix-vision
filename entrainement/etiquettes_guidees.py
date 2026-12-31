@@ -172,6 +172,45 @@ def separer_autres(candidats, ballon, table, dimensions, conf_faux=0.15, conf_re
     return ailleurs[net, :4], douteux[:, :4], faux[faux[:, 4].argmax()] if len(faux) else None
 
 
+def exemples_verificateur(sures, partout, table, dimensions, loin=60.0, reserve=0.3, par_image=2):
+    """Ballons sûrs et faux candidats, pour apprendre au vérificateur (`verificateur_ballon.py`).
+
+    Parameters
+    ----------
+    sures : dict
+        {image: boîte (5,)} du ballon.
+    partout : list of np.ndarray
+        Candidats (n, 5) de chaque image.
+    table : np.ndarray
+        Position au sol de chaque pixel.
+    dimensions : tuple of float
+        Longueur et largeur du terrain.
+    loin : float, optional
+        Distance au ballon, en pixels, à partir de laquelle un candidat est faux.
+    reserve : float, optional
+        Derrière les lignes, un candidat plus net est peut-être un ballon de réserve : laissé.
+    par_image : int, optional
+        Nombre de faux gardés par image, les plus trompeurs.
+
+    Returns
+    -------
+    np.ndarray
+        Lignes (n, 4) : image, x, y, et 1 pour un ballon ou 0.
+    """
+    lignes = []
+    for numero, ballon in sures.items():
+        centre = ballon[:2] + ballon[2:4] / 2
+        lignes.append((numero, *centre, 1))
+        candidats = partout[numero][np.argsort(-partout[numero][:, 4])]
+        points = candidats[:, :2] + candidats[:, 2:4] / 2
+        sol = au_sol(candidats, table)
+        dehors = ~((sol >= 0) & (sol <= np.array(dimensions))).all(axis=1)
+        faux = np.linalg.norm(points - centre, axis=1) > loin
+        faux &= ~(dehors & (candidats[:, 4] >= reserve))
+        lignes += [(numero, *point, 0) for point in points[faux][:par_image]]
+    return np.array(lignes, dtype=float).reshape(-1, 4)
+
+
 def garder_proches(candidats, position, table, rayon_m, cote_max=40, ratio_max=1.6):
     """Candidats (n, 5) ronds, assez petits, et à moins de `rayon_m` de la position annotée.
 
@@ -278,7 +317,7 @@ def main():
         memoire.parent.mkdir(parents=True, exist_ok=True)
         np.savez(memoire, **{f"c{k}": boites for k, boites in enumerate(autour)})
     with np.load(args.detections) as cache:
-        partout = [cache[f"b{k}"] for k in range(len(frames))]
+        partout = [cache[f"b{depart + k}"] for k in range(len(frames))]
     # Un objet du décor n'est cherché de près que par moments : c'est dans les détections de tout
     # l'extrait qu'on voit qu'il ne bouge jamais.
     tous = [np.vstack([a, b]) for a, b in zip(autour, partout, strict=True)]
@@ -297,6 +336,8 @@ def main():
     sures = chaines_sures(trajectoire, args.longueur_min, args.conf_moyenne_min)
     sures = garder_sures(sures)
     gardees = dict(sorted(sures.items())[:: args.pas])
+    exemples = exemples_verificateur(sures, partout, table, dimensions)
+    np.save(Path(args.sortie) / "exemples.npy", exemples + [depart, 0, 0, 0])
 
     dossiers = [Path(args.sortie) / genre / "train" for genre in ("images", "labels")]
     for dossier in dossiers:
@@ -324,7 +365,9 @@ def main():
             ecrire_tuile(image, boites, x0, y0, TAILLE, nom, *dossiers)
             comptes[suffixe] += 1
     video.release()
-    deja = {f["frame_index"] for f in frames if any(o["type"] == "ball" for o in f["objects"])}
+    deja = {
+        f["frame_index"] - depart for f in frames if any(o["type"] == "ball" for o in f["objects"])
+    }
     print(
         f"{args.match} : ballon sûr sur {len(sures)} images sur {len(frames)}, dont "
         f"{len(set(sures) - deja)} où le pipeline ne montrait rien ; "

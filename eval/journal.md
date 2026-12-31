@@ -3445,3 +3445,76 @@ joueur annoté le plus souvent près du ballon quand elle est la plus proche : 9
 tombent de 46 à 36 (71 vrais) et les sorties de 113 à 84 (162 vraies).
 
 **Autres caméras** : sur 6 clips TeamTrack jamais regardés, 35 contacts jugés à l'œil, la bonne équipe presque à chaque fois.
+
+## 31/12 - Le ballon de nuit, et tout réappris avec six matchs (SCRUM-203)
+
+Le détecteur, le vérificateur et les réseaux d'actions n'avaient jamais vu de match sous les projecteurs. Ils apprennent
+sur la 1re mi-temps de 117092 et sont jugés sur la 2e, jamais apprise : trois fenêtres de 4 minutes, 310 actions, 169 passes.
+
+### D'où venaient les erreurs
+
+- **Le vérificateur** : de nuit, il acceptait 67 à 87 % des faux ballons nets, contre 0,5 à 2 % de jour. Réappris, il en
+  accepte 6 % sur une fenêtre laissée de côté, mais garde 91 % des vrais au lieu de 96.
+- **Le détecteur** : sur 4 minutes de la 1re mi-temps, aucun candidat près du vrai ballon dans 29 % des actions.
+
+### Le ballon, aux 310 actions de nuit
+
+| | À moins de 4 m | Faux | Absent | Passes, F1 |
+|---|---:|---:|---:|---:|
+| `fond_v10` + ancien vérificateur (avant) | 71,6 % | 20,0 % | 8,4 % | 0,664 |
+| `fond_v10` + `verificateur_v2` | 75,5 % | 6,5 % | 18,1 % | 0,774 |
+| `fond_v11` + ancien vérificateur | 81,3 % | 16,1 % | 2,6 % | 0,768 |
+| `fond_v11` + `verificateur_v2` | 81,9 % | 14,2 % | 3,9 % | 0,822 |
+| **`fond_v12` + `verificateur_v2`** | **81,0 %** | **11,6 %** | **7,4 %** | **0,820** |
+
+`fond_v11` = `fond_v10` + 4 201 ballons de nuit, 4 époques. `fond_v12` = pareil, avec les images de TeamTrack en double et
+un pas de 2e-4 au lieu de 5e-4, pour ne rien oublier. 37 min et 289 Wh sur une A4500. Les deux se valent de nuit et sur
+TeamTrack ; v12 est retenu parce qu'il perd moins sur C2 (passes F1 0,820 contre 0,776, et 0,838 avant).
+
+### Avec les réseaux d'actions réappris (`actions_v7`, `regard_v2`)
+
+| | Jour, avant | Jour, après | Nuit, avant | Nuit, après |
+|---|---:|---:|---:|---:|
+| Passes, F1 | 0,891 | 0,893 | 0,664 | **0,847** |
+| Passes annoncées justes / vraies trouvées | 90 / 88 % | 90 / 89 % | 76 / 59 % | **88 / 82 %** |
+| Passes à la bonne équipe | 95,6 % | 95,9 % | 93,8 % | 94,8 % |
+| Possession juste | 98,2 % | 98,5 % | 95,9 % | **99,1 %** |
+| Récupérations justes / trouvées | 57 / 49 % | 58 / 51 % | 63 / 43 % | 62 / 50 % |
+| Tirs justes / annoncés / vrais | 33 / 47 / 43 | 32 / 50 / 43 | 0 / 1 / 5 | **3 / 5 / 5** |
+| Buts | 6 / 7 / 7 | 6 / 7 / 7 | 0 / 0 / 1 | 0 / 0 / 1 |
+| Sorties | 64 / 98 / 91 | 59 / 97 / 91 | 1 / 12 / 5 | 2 / 3 / 5 |
+| Touches | 39 / 51 / 54 | 40 / 51 / 54 | 0 / 0 / 3 | 1 / 1 / 3 |
+
+Jour : les 22 extraits jamais appris de 117093 et 132877, 2 h 27. **De jour, rien ne change vraiment** : +0,001 sur les
+passes (entre -0,003 et +0,005 en retirant les extraits au hasard), 5 sorties justes de moins. Tout le gain est de nuit.
+Bon joueur : 91,1 % (91,3 avant).
+
+Quatre combinaisons de réseaux ont été comparées sur ces mêmes extraits ; elles se tiennent à 0,005 près de jour. La
+dernière est gardée parce que tous ses réseaux ont appris les six matchs, pas pour cet écart.
+
+C1 (47 passes) : F1 0,863 -> 0,854, possession 93,7 -> 95,3 %, récupérations justes 64 -> 39 %. C2 (60 passes) : F1
+0,838 -> 0,817, possession inchangée. Sur 4 minutes, un point tient à une action ; la baisse des récupérations de C1 ne se
+retrouve pas sur les 22 extraits.
+
+### Autres caméras : 17 clips TeamTrack
+
+| Ballon juste / faux / absent (%) | v10 | v12 + `verificateur_v2` |
+|---|---:|---:|
+| 6 clips jamais regardés | 91,4 / 5,8 / 2,8 | 90,8 / 4,8 / 4,3 |
+| 11 clips de réglage | 89,0 / 3,2 / 7,8 | 88,4 / 3,7 / 7,9 |
+
+Deux clips de réglage perdent 4 points chacun, les autres bougent peu. Sur l'un, le modèle suit pendant une seconde un ballon
+de réserve posé près d'un corner. Même erreur sur C2, avec les ballons des remplaçants derrière la ligne.
+
+### Essayé et écarté
+
+- **Moyenne des poids v10 et v11** : 84 % de ballon juste sur trois clips TeamTrack, contre 89.
+- **Éclaircir, débruiter ou renforcer le contraste** des images de nuit sans réapprendre : +4 points de ballons bien notés
+  au mieux.
+
+### Ce qui reste
+
+- **Tirs** : sur les matchs d'entraînement retirés un par un, 55 tirs sur 111 manquent. Dans 29 cas, le ballon n'est plus vu
+  après la frappe : sur les images regardées, la foule devant le but le cache même à l'œil.
+- **Un seul match de nuit** dans nos données : apprentissage et mesure viennent du même stade et de la même caméra, à une
+  mi-temps d'écart. Un autre stade éclairé peut donner moins bien.

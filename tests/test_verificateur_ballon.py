@@ -85,5 +85,8 @@ def test_entrainement_de_bout_en_bout(tmp_path):
         )
     entrainer(tmp_path, tmp_path / "v.pt", ["valid"], pas=2, lot=4)
     Verificateur().load_state_dict(torch.load(tmp_path / "v.pt", weights_only=True))
+    # Reprise d'un réseau déjà appris
+    entrainer(tmp_path, tmp_path / "w.pt", ["valid"], pas=2, lot=4, depart=tmp_path / "v.pt")
+    assert (tmp_path / "w.pt").exists()
     x = augmenter(torch.randint(0, 255, (3, 15, COTE, COTE), dtype=torch.uint8))
     assert x.shape == (3, 15, COTE, COTE) and torch.isfinite(x).all()

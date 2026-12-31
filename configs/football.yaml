@@ -163,13 +163,15 @@ ballon:
     # fond_v10.pt (26/12) = YOLO11s, appris en plus sur le ballon lointain de quatre matchs et sur
     # ses propres erreurs (drapeau du juge de touche, chaussures, reflets). Seul, il vaut un peu mieux que
     # le duo précédent (best.pt et `second: universel_v8.pt`) pour moitié moins de calcul.
+    # fond_v12.pt (31/12) = le même, qui a vu en plus un match de nuit sous les projecteurs.
     # Poids sous donnees/ (jamais dans Git), à copier à la main sur chaque poste.
     dossier: donnees/modeles/ballon_kinetix
-    fichier: fond_v10.pt
+    fichier: fond_v12.pt
     # Second avis sur cinq images (24/12) : écarte chaussures, gants et bouts de ligne, que le
     # détecteur prend pour un ballon. Appris sur 4 matchs et 31 clips TeamTrack, jugé sur 4 autres
     # matchs et 17 autres clips. Sans cette ligne : confiance du détecteur telle quelle.
-    verificateur: verificateur.pt
+    # v2 (31/12) : la nuit, le premier acceptait 7 faux ballons nets sur 10 ; celui-ci, 1 sur 17.
+    verificateur: verificateur_v2.pt
     pas_avis: 1         # images regardées : t-4 à t+4 à 25 im/s, deux fois plus loin à 50 im/s
     avis:               # confiance finale = moyenne pondérée des cotes (logits)
       poids_detecteur: 0.7
@@ -333,7 +335,7 @@ actions:
   tir_deduit_m: 30.0        # si elle est à moins de cette distance du but (0 s = ne rien déduire)
   tir_garde_s: 6.0          # pareil si la défense garde ensuite le ballon dans sa surface : arrêt
   reseau:                   # qui touche le ballon, entrainement/actions_match.py (25/12)
-    modele: donnees/modeles/actions/actions_v5.pt   # sans ce fichier : règles seules
+    modele: donnees/modeles/actions/actions_v7.pt   # sans ce fichier : règles seules
     lance: 0.27             # notes à partir desquelles un contact compte
     conduite: 0.22          # plus haut, 4 conduites sur 10 manquent ; plus bas, trop sont fausses
     defense: 0.35
@@ -347,7 +349,7 @@ actions:
     image_equipe: 2.0       # son poids pour dire quelle équipe touche le ballon ; plateau dès 1,5
     tir_max_m: 40.0         # du but attaqué : 157 des 158 tirs annotés partent à moins de 36 m
   regard:                   # l'image autour du ballon, entrainement/regard_contacts.py (31/12)
-    modele: donnees/modeles/actions/regard_v1.pt    # sans ce fichier : trajectoires seules
+    modele: donnees/modeles/actions/regard_v2.pt    # sans ce fichier : trajectoires seules
   engagement:               # un but est toujours suivi d'un engagement
     rayon_m: 4.5            # joueur le plus proche du centre
     marge_m: 1.0            # chaque équipe dans son camp, à cette marge près

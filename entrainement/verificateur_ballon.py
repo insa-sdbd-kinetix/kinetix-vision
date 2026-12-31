@@ -5,12 +5,15 @@ Trois étapes. Les détections viennent du cache de `run.py --cache-detections`,
 1. `vignettes` découpe les candidats d'une vidéo. L'étiquette vient :
    - de l'annotation au format MOT quand la vidéo en a une (`--verite`, TeamTrack) ;
    - sinon de la trajectoire : le ballon bien vu et suivi d'une image à l'autre est vrai, les
-     candidats faibles loin de lui sont faux (SoccerTrack v2).
+     candidats faibles loin de lui sont faux (SoccerTrack v2) ;
+   - ou des ballons trouvés par `etiquettes_guidees.py` (`--exemples`), quand le détecteur se trompe
+     trop pour que sa trajectoire serve de réponse : le match de nuit.
    Des pieds, des mains et des têtes de joueurs s'ajoutent aux faux.
 2. `poses` cherche les ballons posés avant une reprise (corner, coup franc, six mètres), à
    l'endroit annoté de la passe suivante. Une planche montre ce qui est trouvé : les reprises où
    l'on voit bien le ballon sont données à la main (`--bonnes`), les autres sont laissées.
-3. `entrainer` apprend sur toutes les vignettes, sauf celles des vidéos de `--validation`.
+3. `entrainer` apprend sur toutes les vignettes, sauf celles des vidéos de `--validation`. Avec
+   `--depart`, il reprend un vérificateur déjà appris, à petits pas.
 
 Exemple :
     python entrainement/verificateur_ballon.py vignettes clip.mp4 det.npz v/ --verite clip.txt
@@ -257,9 +260,9 @@ def poids_tirage(etiquettes, sources):
     return poids
 
 
-def entrainer(dossier, sortie, validation=(), pas=5000, lot=512):
+def entrainer(dossier, sortie, validation=(), pas=5000, lot=512, depart=None):
     """Entraîne sur les fichiers .npz de `dossier` ; mesure sur ceux dont le nom contient un mot
-    de `validation`."""
+    de `validation`. `depart` : vérificateur à reprendre, au lieu de partir de zéro."""
     appris, mesures = [], []
     fichiers = sorted(Path(dossier).glob("*.npz"))
     refuser_reserves(chemin.name for chemin in fichiers)
@@ -275,8 +278,13 @@ def entrainer(dossier, sortie, validation=(), pas=5000, lot=512):
     torch.manual_seed(0)
     appareil = "cuda" if torch.cuda.is_available() else "cpu"
     modele = Verificateur().to(appareil).to(memory_format=torch.channels_last)
-    optimiseur = torch.optim.AdamW(modele.parameters(), 2e-3, weight_decay=0.02)
-    rythme = torch.optim.lr_scheduler.OneCycleLR(optimiseur, 4e-3, total_steps=pas, pct_start=0.1)
+    if depart:
+        modele.load_state_dict(torch.load(depart, map_location=appareil, weights_only=True))
+    vitesse = 5e-4 if depart else 4e-3
+    optimiseur = torch.optim.AdamW(modele.parameters(), vitesse, weight_decay=0.02)
+    rythme = torch.optim.lr_scheduler.OneCycleLR(
+        optimiseur, vitesse, total_steps=pas, pct_start=0.1
+    )
     echelle = torch.amp.GradScaler(appareil, enabled=appareil == "cuda")
     poids = torch.from_numpy(poids_tirage(etiquettes, sources))
     cibles = torch.from_numpy(etiquettes).float()
@@ -335,6 +343,10 @@ def etape_vignettes(args):
             zip((lignes[:, 0] - premiere).astype(int), centres(lignes[:, 2:6]), strict=True)
         )
         exemples, source = exemples_annotes(cache, points, rng), "teamtrack"
+    elif args.exemples:
+        exemples, source = defaultdict(list), "guide"
+        for numero, *exemple in np.load(args.exemples):
+            exemples[int(numero)].append(tuple(exemple))
     else:
         exemples, source = exemples_suivis(cache, rng), "match"
     vignettes, etiquettes = decouper_exemples(args.video, exemples, args.cote)
@@ -394,6 +406,7 @@ def main():
     p.add_argument("cache", help="détections de run.py --cache-detections")
     p.add_argument("sortie", help="dossier des vignettes")
     p.add_argument("--verite", help="annotation MOT avec le ballon ; sinon, ballon bien suivi")
+    p.add_argument("--exemples", help="exemples.npy de etiquettes_guidees.py")
     p.add_argument("--cote", type=int, default=COTE, help="côté découpé : 0,2 x taille des tuiles")
     p = etapes.add_parser("poses")
     p.add_argument("match")
@@ -407,9 +420,10 @@ def main():
     p.add_argument("sortie", help="poids du vérificateur (.pt)")
     p.add_argument("--validation", nargs="*", default=[], help="mots des noms de fichiers à part")
     p.add_argument("--pas", type=int, default=5000)
+    p.add_argument("--depart", help="vérificateur à reprendre")
     args = parseur.parse_args()
     if args.etape == "entrainer":
-        entrainer(args.dossier, args.sortie, args.validation, args.pas)
+        entrainer(args.dossier, args.sortie, args.validation, args.pas, depart=args.depart)
         return
     Path(args.sortie).mkdir(parents=True, exist_ok=True)
     etape_vignettes(args) if args.etape == "vignettes" else etape_poses(args)

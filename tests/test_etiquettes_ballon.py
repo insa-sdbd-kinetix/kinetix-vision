@@ -11,6 +11,7 @@ from entrainement.etiquettes_ballon import (
 )
 from entrainement.etiquettes_guidees import (
     coins_autour,
+    exemples_verificateur,
     garder_proches,
     garder_sures,
     positions_annotees,
@@ -135,6 +136,24 @@ def test_ballon_de_reserve_etiquete_et_erreur_sur_le_terrain():
     np.testing.assert_allclose(reserves, [reserve[:4]])  # derrière la ligne et net : un ballon
     np.testing.assert_allclose(douteux, [flou[:4]])  # pas assez net pour décider
     np.testing.assert_allclose(faux, penalty)  # le plus confiant sur le terrain, loin du ballon
+
+
+def test_exemples_du_verificateur_sans_ballon_de_reserve():
+    lignes, colonnes = np.mgrid[0:700, 0:1200].astype(float)
+    table = np.stack([colonnes / 10, lignes / 10], axis=2)  # terrain de 100 x 60 m : 1000 x 600 px
+    ballon = np.array([95.0, 95.0, 10.0, 10.0, 0.6])
+    candidats = np.array(
+        [
+            [98, 95, 10, 10, 0.9],  # le ballon lui-même
+            [295, 95, 10, 10, 0.1],  # faux, mais deux autres trompent plus
+            [595, 95, 10, 10, 0.7],
+            [495, 645, 10, 10, 0.2],  # derrière la ligne, peu net : une lumière
+            [395, 645, 10, 10, 0.8],  # derrière la ligne et net : peut-être un ballon de réserve
+        ]
+    )
+    exemples = exemples_verificateur({1: ballon}, [None, candidats], table, (100, 60))
+    np.testing.assert_allclose(exemples, [[1, 100, 100, 1], [1, 600, 100, 0], [1, 500, 650, 0]])
+    assert exemples_verificateur({}, [], table, (100, 60)).shape == (0, 4)
 
 
 def test_etiquettes_guidees_cherchent_au_bon_endroit(tmp_path):

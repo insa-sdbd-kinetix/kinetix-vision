@@ -4,18 +4,18 @@ Scripts d'entraînement et d'export ONNX, exécutés sur un poste avec GPU. Mult
 
 ## Poids à copier à la main
 
-Sept fichiers, jamais dans Git, à placer sous `donnees/modeles/` sur chaque poste ou VM :
+Huit fichiers, jamais dans Git, à placer sous `donnees/modeles/` sur chaque poste ou VM :
 
 | Fichier | Rôle | Script |
 |---|---|---|
 | `joueurs_kinetix/best.pt` | Joueurs, arbitres et staff (YOLO11s, 2 classes) | `jeu_joueurs.py` |
-| `ballon_kinetix/fond_v10.pt` | Ballon (YOLO11s sur tuiles), seul détecteur depuis le 26/12 | `entrainer_ballon.py` |
-| `ballon_kinetix/verificateur.pt` | Ballon, second avis sur cinq images (7 Mo) | `verificateur_ballon.py` |
+| `ballon_kinetix/fond_v12.pt` | Ballon (YOLO11s sur tuiles), de jour et de nuit | `entrainer_ballon.py` |
+| `ballon_kinetix/verificateur_v2.pt` | Ballon, second avis sur cinq images (7 Mo) | `verificateur_ballon.py` |
 | `ballon_kinetix/mains_v2.pt` | Ballon tenu par le gardien ou le lanceur d'une touche (ResNet18, 45 Mo) | `ballon_tenu.py` |
 | `apparence/apparence.pt` | Équipes, identités, non-joueurs (ResNet18) | `apparence_joueurs.py` |
 | `numeros/numeros.pt` | Numéros de maillot (petit réseau, 3 Mo) | `numeros_maillots.py` |
-| `actions/actions_v5.pt` | Qui touche le ballon : passes, conduites, tirs, sorties (8 petits réseaux, 28 Mo) | `actions_match.py`, `matchs_publics.py` |
-| `actions/regard_v1.pt` | L'image autour du ballon : quelle équipe le touche, et comment (2 ResNet-18, 51 Mo) | `regard_contacts.py` |
+| `actions/actions_v7.pt` | Qui touche le ballon : passes, conduites, tirs, sorties (8 petits réseaux, 28 Mo) | `actions_match.py`, `matchs_publics.py` |
+| `actions/regard_v2.pt` | L'image autour du ballon : quelle équipe le touche, et comment (2 ResNet-18, 51 Mo) | `regard_contacts.py` |
 
 Après un changement du modèle d'apparence ou du suivi, relancer `run.py --sauver-suivi` sur les
 matchs annotés, puis `identites.py`, et recopier les coefficients dans `configs/football.yaml`.
@@ -76,6 +76,27 @@ Les 4 matchs de mesure, les clips TeamTrack de mesure et toutes les images d'Alf
 l'entraînement : liste `reserves` de [eval/videos.yaml](../eval/videos.yaml), que
 `verificateur_ballon.py` refuse d'apprendre.
 
+## Ballon de nuit : `fond_v12.pt` et `verificateur_v2.pt` (31/12)
+
+Appris sur la 1re mi-temps de 117092, sous les projecteurs, et jugé sur la 2e. Les deux partent des
+poids précédents et gardent tous leurs exemples de jour.
+
+```bash
+# Ballons sûrs autour de la position annotée ; écrit aussi exemples.npy pour le vérificateur.
+# --videos : un fichier comme eval/videos.yaml, où 117092 pointe vers la mi-temps complète
+python entrainement/etiquettes_guidees.py --match 117092 --resultat <result.json> \
+    --detections <cache .npz> --videos <videos.yaml> --sortie <dossier>
+# Tuiles de fond_v10, celles de TeamTrack en double, et celles de nuit
+python entrainement/entrainer_ballon.py <data.yaml> --modele fond_v10.pt --epochs 4 --lr0 0.0002
+python entrainement/verificateur_ballon.py vignettes <mi-temps> <cache .npz> <vignettes> \
+    --exemples <dossier>/exemples.npy
+python entrainement/verificateur_ballon.py entrainer <vignettes> verificateur_v2.pt \
+    --depart verificateur.pt --pas 4000
+```
+
+Le tri des faux candidats de nuit a été fait par un script d'essai, un peu différent de celui du
+dépôt : jusqu'à 3 000 nets et 1 500 faibles par fenêtre de 4 minutes, au lieu de deux par image.
+
 ## Ballon dans les mains : gardien et touches (25/12)
 
 Contre le corps du gardien, le détecteur ne propose aucun ballon. Un réseau regarde le haut du corps
@@ -99,7 +120,7 @@ python entrainement/ballon_tenu.py entrainer <dossier> mains_v2.pt --validation 
 
 Un petit réseau lit 15 s de trajectoires (boîtes, positions, ballon), jamais l'image. Il apprend sur les
 résultats de `run.py`, avec leurs erreurs, et sur les actions annotées de SoccerTrack v2. Les matchs de
-mesure sont refusés. Sans `actions_v5.pt`, `analyser.py` revient aux règles.
+mesure sont refusés. Sans `actions_v7.pt`, `analyser.py` revient aux règles.
 
 Nos vidéos n'ont que 37 tirs. `matchs_publics.py` ajoute 7 matchs de Bundesliga (jeu IDSSE : positions et
 actions, sans vidéo, 171 tirs), vus par une caméra simulée. Source à citer : Bassek et al. (2025), *An
@@ -121,11 +142,14 @@ python entrainement/actions_match.py assembler actions_v3.pt m0.pt m1.pt p0.pt p
 python entrainement/actions_match.py assembler actions_v5.pt actions_v3.pt --tirs actions_v4.pt
 ```
 
+`actions_v7.pt` et `regard_v2.pt` (31/12) : exactement les mêmes commandes, avec en plus la 1re mi-temps
+de nuit de 117092, analysée par `fond_v12.pt` et `verificateur_v2.pt`.
+
 ## Duels : ce que montre l'image (31/12)
 
 Dans un duel, les trajectoires ne disent pas qui a touché le ballon. Un second réseau regarde donc
 l'image autour du ballon, 12,5 fois par seconde, agrandie à la taille des joueurs. Ses notes sont
-mélangées à celles des trajectoires. Sans `regard_v1.pt`, les trajectoires servent seules.
+mélangées à celles des trajectoires. Sans `regard_v2.pt`, les trajectoires servent seules.
 
 ```bash
 python entrainement/regard_contacts.py preparer 118576_0.json 118576 1 118576_12_class_events.json \
