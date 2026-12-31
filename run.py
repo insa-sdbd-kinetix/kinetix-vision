@@ -455,10 +455,14 @@ def suivre_mouvement(cfg, args, fps, modele):
         if calibration["type"] == "points":
             camera = trouver_camera(cfg, args.video, modele)
             dimensions = (cfg["terrain"]["longueur_m"], cfg["terrain"]["largeur_m"])
-            camera = tourner_sur_image(fond, camera, dimensions)
-            for rayons in ((16, 10, 6, 4, 3), (6, 4, 3), (6, 4, 3)):
-                camera = caler_sur_image(fond, camera, dimensions, rayons)
-            camera = raccorder(fond, camera, dimensions)
+            tournee = tourner_sur_image(fond, camera, dimensions)
+            if tournee is None:
+                print("lignes trop pâles pour recaler la caméra : calibration fournie gardée")
+            else:
+                camera = tournee
+                for rayons in ((16, 10, 6, 4, 3), (6, 4, 3), (6, 4, 3)):
+                    camera = caler_sur_image(fond, camera, dimensions, rayons)
+                camera = raccorder(fond, camera, dimensions)
             ecrire_json(camera, calee, indent=2)
         else:
             calibration["fond"] = fond

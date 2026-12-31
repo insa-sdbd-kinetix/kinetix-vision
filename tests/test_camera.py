@@ -100,6 +100,19 @@ def test_camera_tournee_par_le_vent():
     assert np.median(apres) < 2
 
 
+def test_camera_non_tournee_sans_lignes_lisibles():
+    """De nuit, les traits trouvés sont des reflets : mieux vaut garder la calibration fournie."""
+    camera = camera_test()
+    nuit = np.full_like(terrain_dessine(camera), 40)
+    assert lignes.tourner_sur_image(nuit, camera) is None  # pas même de pelouse
+    nuit[:] = (30, 60, 30)
+    alea = np.random.default_rng(0)
+    for debut in alea.integers(0, (nuit.shape[1], nuit.shape[0]), (60, 2)):
+        fin = debut + alea.integers(-60, 60, 2)
+        cv2.line(nuit, tuple(map(int, debut)), tuple(map(int, fin)), (200, 200, 200), 2)
+    assert lignes.tourner_sur_image(nuit, camera) is None
+
+
 def test_panoramique_de_deux_cameras():
     """Lignes qui sautent de 9 px au milieu : une caméra par moitié ; sinon une seule suffit."""
     camera = {**camera_test(), "taille": [3 * TAILLE[0], 3 * TAILLE[1]]}  # taille des vraies vidéos

@@ -3395,3 +3395,53 @@ lieu de 83. C2 (60 passes) : F1 0,833 -> 0,838, possession 95,4 -> 98,3 %, bon j
 
 **Ce qui reste faible** : sur 510 récupérations manquées, 306 n'ont aucun contact annoncé (contres, ballons à peine touchés).
 Une passe manquée sur quatre a lieu quand le ballon n'est pas vu du tout. Le bon joueur : 75 à 86 %.
+
+## 31/12 - Match de nuit 117092 : la caméra se recalait 20 m à côté (SCRUM-203)
+
+117092 est le dernier match d'entraînement jamais utilisé, le seul de nuit. Sur ses 4 minutes annotées, les joueurs sont
+trouvés comme en plein jour (rappel 98,6 %, précision 99,9 %), mais tout était faux sur le terrain.
+
+**Cause** : la nuit, le suivi du décor voit 5 px de mouvement. La caméra était donc jugée mobile, puis recalée sur les
+« lignes » de l'image, en fait des reflets : 160 px d'écart. L'écart aux lignes ne le montre pas (4,3 px, mieux que la bonne
+caméra). La part des lignes en commun, si : 0,40 sur 132831 où le recalage est juste, 0,02 ici.
+
+**Corrections** :
+- sous 0,2 de lignes en commun, `tourner_sur_image` renonce et la calibration fournie est gardée ;
+- pour ce match, seuls 29 des 65 points fournis servent : ceux où deux lignes se croisent. Les autres, le long des
+  touches, ne correspondent à aucune marque et sont mal espacés.
+
+| 4 min de nuit | Avant | Après |
+|---|---:|---:|
+| Ballon, écart médian à la vérité | 21,0 m | **2,0 m** |
+| Passes, F1 | 0,553 | **0,693** |
+| Ballon inventé pendant les arrêts | 75 % | **12 %** |
+
+Les autres matchs ne changent pas. **Reste** : le ballon n'est bien placé qu'à 63 % des actions, bien moins que de jour. Des
+lumières derrière le terrain sont prises pour lui, et aucun match de nuit n'a servi à l'apprentissage.
+
+### Une faute n'est pas une sortie : mesure corrigée
+
+SoccerTrack v2 note OUT quand le ballon sort, mais aussi quand l'arbitre arrête le jeu : quand un coup franc suit, le ballon est
+à 16 m des lignes (médiane, 104 cas). Ces arrêts comptaient comme des sorties manquées. Les coups francs sont maintenant
+comptés à part. Sur les 22 extraits jamais appris : sorties 64 justes sur 98 annoncées et 91 vraies (70 % trouvées, et non 58),
+coups francs 8 sur 13 et 25 vrais.
+
+### Le bon joueur : 91 %, et non 75 à 86 %
+
+Les anciens chiffres venaient de C1 et C2 (quelques dizaines de passes). Sur les 22 extraits, chaque piste reçoit le nom du
+joueur annoté le plus souvent près du ballon quand elle est la plus proche : 91,3 % des actions sont au bon joueur (89,8 % sur les
+5 matchs d'entraînement, retirés un par un). La moitié des erreurs sont des erreurs d'équipe.
+
+### Essayé et écarté (réseau d'images, matchs retirés un par un)
+
+| Essai | Résultat |
+|---|---|
+| Image deux fois plus large autour du ballon | passes F1 0,869 seule, 0,878 avec l'autre, contre 0,882 |
+| Deuxième lecture en miroir | passes F1 0,872 contre 0,871, pour deux fois plus de calcul |
+| Fautes apprises à part des sorties | sorties 77 / 114 contre 77 / 121 ; 30 fautes, presque aucune reconnue |
+| Sorties imposées par la remise en jeu qui suit | 11 justes de plus, mais 28 fausses de plus |
+
+**Plus de matchs aide encore** : en apprenant sur 2 matchs au lieu de 4, les passes ne bougent pas (0,881), mais les tirs justes
+tombent de 46 à 36 (71 vrais) et les sorties de 113 à 84 (162 vraies).
+
+**Autres caméras** : sur 6 clips TeamTrack jamais regardés, 35 contacts jugés à l'œil, la bonne équipe presque à chaque fois.

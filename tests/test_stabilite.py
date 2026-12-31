@@ -1,6 +1,7 @@
 """Suivi d'une caméra qui bouge, sur un décor synthétique."""
 
 import argparse
+import json
 
 import cv2
 import numpy as np
@@ -83,11 +84,13 @@ def test_fond_stable_net(video):
     assert ecart < 0.35 * np.abs(bougee[centre].astype(int) - decor[centre]).mean()
 
 
-@pytest.mark.parametrize("fin", [2, 21])
-def test_calibration_calee_seulement_si_la_camera_bouge(video, tmp_path, monkeypatch, fin):
+@pytest.mark.parametrize(("fin", "lisible"), [(2, True), (21, True), (21, False)])
+def test_calibration_calee_si_la_camera_bouge(video, tmp_path, monkeypatch, fin, lisible):
     import run
 
-    monkeypatch.setattr(run, "tourner_sur_image", lambda fond, camera, dimensions: camera)
+    monkeypatch.setattr(
+        run, "tourner_sur_image", lambda fond, camera, dim: camera if lisible else None
+    )
     monkeypatch.setattr(run, "caler_sur_image", lambda fond, camera, *a: {**camera, "calee": 1})
     monkeypatch.setattr(run, "raccorder", lambda fond, camera, dimensions: camera)
     monkeypatch.setattr(run, "trouver_camera", lambda *a: {"parametres": [0.0]})
@@ -110,6 +113,8 @@ def test_calibration_calee_seulement_si_la_camera_bouge(video, tmp_path, monkeyp
     if fin == 21:
         assert cfg["calibration"]["camera"] == str(calee)
         assert list(mouvement["images"]) == [0, 5, 10, 15, 20]
+        # Lignes illisibles : la caméra suit le décor, mais garde sa calibration
+        assert ("calee" in json.loads(calee.read_text(encoding="utf-8"))) == lisible
 
 
 def test_rafale_suivie_depuis_l_image_voisine():

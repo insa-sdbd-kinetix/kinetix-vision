@@ -1,0 +1,42 @@
+# Match 117092 de SoccerTrack v2 (entraînement) : de nuit, deux caméras collées, bords noirs. Les
+# lignes y sont trop pâles pour la calibration automatique.
+
+calibration:
+  # 29 des 65 points fournis : ceux où deux lignes se croisent. Les autres, tous les 5,5 m le long
+  # des touches, ne correspondent à aucune marque et sont mal espacés : avec eux, 13 px d'erreur sur
+  # les croisements au lieu de 6, et le ballon à 6,9 m de la vérité au lieu de 2,2.
+  type: points
+  taille: [3840, 1906]
+  carte_distorsion: donnees/soccertrack_v2/raw/117092/117092_mapx.npy
+  homographie_terrain_vers_image: donnees/soccertrack_v2/raw/117092/117092_homography.npy
+  table: donnees/cache/table_117092.npy
+  points:  # x (m), y (m), colonne, ligne
+    - [0, 68, 230, 1121]
+    - [52.5, 68, 1986, 1452]
+    - [105, 68, 3670, 994]
+    - [0, 0, 1136, 682]
+    - [52.5, 0, 1936, 560]
+    - [105, 0, 2756, 606]
+    - [0, 54.16, 507, 988]
+    - [0, 43.16, 690, 894]
+    - [0, 37.66, 767, 856]
+    - [0, 30.34, 867, 808]
+    - [0, 24.84, 940, 776]
+    - [0, 13.84, 1066, 717]
+    - [16.5, 13.84, 1259, 674]
+    - [16.5, 54.16, 714, 969]
+    - [5.5, 43.16, 737, 886]
+    - [5.5, 24.84, 936, 791]
+    - [105, 54.16, 3409, 867]
+    - [88.5, 54.16, 3186, 850]
+    - [88.5, 13.84, 2619, 607]
+    - [99.5, 24.84, 2884, 669]
+    - [99.5, 43.16, 3132, 772]
+    - [105, 43.16, 3203, 781]
+    - [105, 37.66, 3130, 745]
+    - [105, 30.34, 3027, 703]
+    - [105, 24.84, 2950, 677]
+    - [105, 13.84, 2836, 634]
+    - [52.5, 43.15, 1943, 719]
+    - [52.5, 34, 1942, 660]
+    - [52.5, 24.85, 1940, 622]

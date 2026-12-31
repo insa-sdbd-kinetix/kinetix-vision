@@ -206,3 +206,11 @@ def test_pixels_gsr():
     pixels = pixels_gsr(positions, carte, np.eye(3))
     np.testing.assert_allclose(pixels[:2], [[13.5, 40.0], [53.0, 61.0]])
     assert len(pixels) == 40000
+
+
+def test_une_faute_n_est_pas_une_sortie():
+    from eval.evaluer_actions import sorties_vraies
+
+    suite = ["PASS", "OUT", "THROW IN", "OUT", "FREE KICK", "SHOT", "OUT"]
+    evenements = [{"image": 100 * k, "label": label} for k, label in enumerate(suite)]
+    assert [e["image"] for e in sorties_vraies(evenements)] == [100, 600]

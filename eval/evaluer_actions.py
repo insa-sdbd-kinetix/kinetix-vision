@@ -6,6 +6,7 @@
   touche, un coup franc, une tête) tombe à moins de 1 s, une seule fois chacune. Puis, parmi les
   justes : bonne équipe, bon joueur, bon résultat (réussie ou non).
 - Possession : équipe qui a le ballon, image par image, entre deux actions de la même équipe.
+- Sorties : le ballon franchit une ligne. Les fautes, notées OUT elles aussi, sont à part.
 - Récupérations : première action d'une équipe après l'autre, à 2 s près.
 - Forme du bloc (`gsr/`) : écart moyen de largeur, de profondeur et de hauteur de la défense.
 - Ballon inventé : images d'arrêt de jeu où un ballon est montré sur le terrain, loin de l'endroit
@@ -172,6 +173,20 @@ def recuperations_vraies(evenements):
     ]
 
 
+def sorties_vraies(evenements):
+    """Événements OUT où le ballon franchit une ligne.
+
+    SoccerTrack v2 note aussi OUT quand l'arbitre arrête le jeu : si un coup franc suit, le ballon
+    est à 16 m des lignes (médiane de 104 cas). C'est une faute, pas une sortie.
+    """
+    suivants = [*evenements[1:], {"label": None}]
+    return [
+        e
+        for e, suivant in zip(evenements, suivants, strict=True)
+        if e["label"] == "OUT" and suivant["label"] != "FREE KICK"
+    ]
+
+
 def possession_vraie(evenements, n, fps):
     """Équipe annotée (n,) : connue entre deux actions proches de la même équipe, sans sortie."""
     resultat = np.full(n, PERSONNE)
@@ -323,10 +338,13 @@ def evaluer(resultat, verite, cfg, tolerance_s=1.0):
     mesures["recuperations_rappel"] = round(justes / max(len(vraies_recup), 1), 3)
 
     comptes = [("tir", ("SHOT", "GOAL")), ("but", ("GOAL",))]
-    comptes += [("sortie", ("OUT",)), ("touche", ("THROW IN",))]
+    comptes += [("sortie", ()), ("touche", ("THROW IN",)), ("coup_franc", ("FREE KICK",))]
+    noms = {"coup_franc": "coups_francs"}
     for type_, etiquettes in comptes:
         siens = [a for a in jeu["actions"] if type_ in (a["type"], a.get("remise"))]
         vrais = [e for e in dans_extrait if e["label"] in etiquettes]
+        if type_ == "sortie":
+            vrais = sorties_vraies(dans_extrait)
         justes = 0
         for camp in (
             (None,) if type_ == "sortie" else (0, 1)
@@ -334,7 +352,9 @@ def evaluer(resultat, verite, cfg, tolerance_s=1.0):
             ici = [a["image"] for a in siens if camp is None or cote[a["equipe"]] == camp]
             la = [e["image"] for e in vrais if camp is None or COTES[e["team"]] == camp]
             justes += len(apparier(ici, la, 2 * tolerance_s * fps))
-        mesures[f"{type_}s"] = f"{justes} justes, {len(siens)} trouvés, {len(vrais)} vrais"
+        mesures[noms.get(type_, f"{type_}s")] = (
+            f"{justes} justes, {len(siens)} trouvés, {len(vrais)} vrais"
+        )
 
     if verite.get("gsr_compact") and Path(verite["gsr_compact"]).exists():
         images = t["images"]

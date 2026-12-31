@@ -209,9 +209,10 @@ def detecter_autour(modeles, images, coins, conf):
     return [fusionner_candidats(a, b) for a, b in zip(*avis, strict=True)]
 
 
-def chercher(source, annotees, table, modeles, conf):
-    """Candidats (n, 5) de chaque image de la vidéo, autour de la position annotée."""
+def chercher(source, depart, annotees, table, modeles, conf):
+    """Candidats (n, 5) de chaque image à partir de `depart`, autour de la position annotée."""
     video = cv2.VideoCapture(source)
+    video.set(cv2.CAP_PROP_POS_FRAMES, depart)
     candidats = []
     for debut in range(0, len(annotees), LOT):
         images, coins = [], []
@@ -238,6 +239,7 @@ def main():
     parseur.add_argument("--detections", required=True, help="cache de run.py --cache-detections")
     parseur.add_argument("--sortie", required=True)
     parseur.add_argument("--config", default=str(RACINE / "configs/football.yaml"))
+    parseur.add_argument("--videos", default=str(RACINE / "eval/videos.yaml"))
     parseur.add_argument("--rayon-m", type=float, default=6.0)
     parseur.add_argument("--conf", type=float, default=0.02)
     parseur.add_argument("--longueur-min", type=int, default=8, help="détections par trajectoire")
@@ -251,20 +253,20 @@ def main():
         cfg = yaml.safe_load(f)
     reglages = copy.deepcopy(cfg["ballon"])
     poids = reglages["kinetix"]
-    modeles = [
-        YOLO(str(RACINE / poids["dossier"] / nom)) for nom in (poids["fichier"], poids["second"])
-    ]
+    noms = (poids["fichier"], poids.get("second"))
+    modeles = [YOLO(str(RACINE / poids["dossier"] / nom)) for nom in noms if nom]
     reglages["incertain"] = None  # la position annotée remplace ce garde-fou
     reglages["trajectoire"]["conf_neutre"] = 0.05
-    with open(RACINE / "eval/videos.yaml", encoding="utf-8") as f:
+    with open(args.videos, encoding="utf-8") as f:
         match = yaml.safe_load(f)["matchs"][args.match]
 
     resultat = lire_json(args.resultat)
     dimensions = tuple(resultat["metadata"]["pitch_dimensions_m"].values())
     frames = resultat["frames"]
+    depart = frames[0]["frame_index"]  # une tranche de mi-temps ne commence pas à 0
     table = table_camera(resultat["calibration"]["camera"])
     annotees = positions_annotees(
-        match["ballon"], match.get("debut_clip", 0), len(frames), dimensions
+        match["ballon"], match.get("debut_clip", 0) + depart, len(frames), dimensions
     )
     source = str(RACINE / match["source"])
     memoire = Path(args.sortie) / "candidats.npz"
@@ -272,7 +274,7 @@ def main():
         with np.load(memoire) as gardes:
             autour = [gardes[f"c{k}"] for k in range(len(frames))]
     else:
-        autour = chercher(source, annotees, table, modeles, args.conf)
+        autour = chercher(source, depart, annotees, table, modeles, args.conf)
         memoire.parent.mkdir(parents=True, exist_ok=True)
         np.savez(memoire, **{f"c{k}": boites for k, boites in enumerate(autour)})
     with np.load(args.detections) as cache:
@@ -303,6 +305,7 @@ def main():
             ancienne.unlink()
     rng = np.random.default_rng(0)
     video = cv2.VideoCapture(source)
+    video.set(cv2.CAP_PROP_POS_FRAMES, depart)
     comptes = {"": 0, "_faux": 0}
     for numero in range(len(frames)):
         if not video.grab():
@@ -317,7 +320,7 @@ def main():
             x0, y0 = placer_tuile(boite[:4], TAILLE, image.shape[1], image.shape[0], rng)
             if len(boites_dans_tuile(douteux, x0, y0, TAILLE)):
                 continue
-            nom = f"g{args.match}_{numero:06d}{suffixe}"
+            nom = f"g{args.match}_{depart + numero:06d}{suffixe}"
             ecrire_tuile(image, boites, x0, y0, TAILLE, nom, *dossiers)
             comptes[suffixe] += 1
     video.release()

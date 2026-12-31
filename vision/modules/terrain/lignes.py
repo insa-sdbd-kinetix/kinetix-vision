@@ -807,7 +807,7 @@ def raccorder(
     return meilleure if ecart < gain * seule else camera
 
 
-def tourner_sur_image(image, camera, dimensions=(105.0, 68.0), ecart_deg=1.5):
+def tourner_sur_image(image, camera, dimensions=(105.0, 68.0), ecart_deg=1.5, accord_min=0.2):
     """Tourne une caméra connue pour que le terrain dessiné suive les lignes de l'image.
 
     Pour une caméra déplacée par le vent : sa place et son objectif n'ont pas changé, seule sa
@@ -819,16 +819,22 @@ def tourner_sur_image(image, camera, dimensions=(105.0, 68.0), ecart_deg=1.5):
         Voir `caler_sur_image`.
     ecart_deg : float, optional
         Écart type des premières rotations essayées, en degrés sur chaque axe.
+    accord_min : float, optional
+        Part des lignes en commun sous laquelle la rotation trouvée ne vaut rien : 0,40 en plein
+        jour sur 132831, 0,02 de nuit sur 117092, où elle partait 150 px à côté.
 
     Returns
     -------
-    dict
-        Copie de `camera`, tournée.
+    dict or None
+        Copie de `camera`, tournée. None si les lignes sont trop pâles pour s'y fier.
     """
-    force, angle = detecter_lignes(image)
+    try:
+        force, angle = detecter_lignes(image)
+    except ValueError:  # pelouse introuvable : image trop sombre
+        return None
     champs, total = _champs(force, angle, (12, 6, 3, 1.5))
     if (total > 0.3).sum() < 100:
-        return camera
+        return None
     vue = (total > 0.3).sum() / 2.5
     echelle = LARGEUR_RECHERCHE / camera["taille"][0]
     modele = modele_lignes(dimensions, pas=2.0)
@@ -856,6 +862,8 @@ def tourner_sur_image(image, camera, dimensions=(105.0, 68.0), ecart_deg=1.5):
             meilleurs = tirage[np.argsort([-accord(r, champ) for r in tirage])[:15]]
             moyenne, ecarts = meilleurs.mean(axis=0), meilleurs.std(axis=0) * 1.3 + 1e-5
         ecarts = ecarts * 2
+    if accord(moyenne, champs[2]) < accord_min:
+        return None
     return {**camera, "parametres": [float(v) for v in tourner(moyenne)]}
 
 
