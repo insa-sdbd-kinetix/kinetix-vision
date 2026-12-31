@@ -3721,3 +3721,14 @@ encore à chaque match. Le réseau d'images, lui, avait appris sur quatre matchs
 - **Ballon perdu un instant et revu à moins de 3 m** : comblé en ligne droite, il est juste 79 fois sur 100 sur les matchs
   d'apprentissage. À l'aveugle : 88,3 % des actions avec le ballon à moins de 4 m au lieu de 88,0 %, mais 10,0 % de ballon inventé au
   lieu de 9,4 %, et des passes inchangées (F1 0,912 contre 0,913). Retiré.
+
+### C1 et C2 refaits en entier
+
+Vidéo d'origine, sans cache, une RTX A4500 par clip sur un serveur partagé (lignes du 31/12 au soir dans `synthese.csv`) :
+
+| | Rappel | Précision | IDF1 | Changements d'identifiant | Temps pour 4 min | Énergie |
+|---|---:|---:|---:|---:|---:|---:|
+| C1 | 0,949 | 0,998 | 0,918 | 32 par min | 10 min | 46 Wh |
+| C2 | 0,950 | 0,985 | 0,962 | 24 par min | 12 min | 56 Wh |
+
+Reste à faire : obtenir d'autres matchs annotés (tirs, sorties et duels y gagneraient), confirmer `accord` sur un autre match.
