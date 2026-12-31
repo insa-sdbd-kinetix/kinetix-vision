@@ -3511,6 +3511,17 @@ de réserve posé près d'un corner. Même erreur sur C2, avec les ballons des r
 - **Moyenne des poids v10 et v11** : 84 % de ballon juste sur trois clips TeamTrack, contre 89.
 - **Éclaircir, débruiter ou renforcer le contraste** des images de nuit sans réapprendre : +4 points de ballons bien notés
   au mieux.
+- **Autre dosage entre détecteur et vérificateur** (`avis.decalage`), réglé en décembre pour l'ancien couple. Rejoué sur
+  7 clips TeamTrack de réglage et 8 minutes de 118576 (178 actions) :
+
+  | `decalage` | TeamTrack, juste / faux / absent (%) | 118576, juste / faux / absent (%) | Récupérations justes |
+  |---|---:|---:|---:|
+  | **-0,7 (gardé)** | 84,3 / 4,5 / 11,2 | 76,4 / 17,4 / 6,2 | 66 % |
+  | -0,2 | 84,8 / 5,0 / 10,2 | 77,5 / 17,4 / 5,1 | 62 % |
+  | 0,3 | 85,8 / 6,5 / 7,7 | 77,0 / 18,5 / 4,5 | 45 % |
+
+  Le ballon est un peu plus souvent là, mais plus souvent faux : sur un clip, les faux passent de 2 à 15 %. Pas essayé sur
+  les extraits de mesure. Plus bas (-1,2 et -1,7), le ballon juste chute dès les premiers clips.
 
 ### Ce qui reste
 
