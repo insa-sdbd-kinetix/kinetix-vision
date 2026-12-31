@@ -79,10 +79,10 @@ identites:            # qui est qui sur tout l'extrait (vision/modules/suivi/ide
     recouvrement_max: 0.3   # joueurs plus cachés que ça : pas de vignette
     confiance_classe: 0.5   # poids de la classe « autre » du détecteur
   numeros:            # numéros de maillot, entrainement/numeros_maillots.py
-    modele: donnees/modeles/numeros/numeros.pt   # sans ce fichier : numéros non lus
+    modele: donnees/modeles/numeros/numeros_v3.pt   # sans ce fichier : numéros non lus
     minimum: 8        # vignettes nettes qui portent le numéro, sinon il n'est pas donné
-    accord: 0.5       # part de ces vignettes parmi toutes les nettes du joueur
-  redite_numero: 0.3  # poids d'une vignette : elles se répètent toutes les 0,2 s
+    accord: 0.6       # part de ces vignettes parmi toutes les nettes ; à 0,5, deux fois plus de faux
+  redite_numero: 0.15 # poids d'une vignette : elles se répètent toutes les 0,2 s
   poids_numero: 0.6   # poids du numéro dans la preuve que deux morceaux sont le même joueur
   penalite_equipe: 15       # coût d'un changement d'équipe le long d'une piste
   part_croisement: 0.3      # pistes coupées quand deux coéquipiers se recouvrent autant
@@ -347,18 +347,18 @@ actions:
   tir_deduit_m: 30.0        # si elle est à moins de cette distance du but (0 s = ne rien déduire)
   tir_garde_s: 6.0          # pareil si la défense garde ensuite le ballon dans sa surface : arrêt
   reseau:                   # qui touche le ballon, entrainement/actions_match.py (25/12)
-    modele: donnees/modeles/actions/actions_v7.pt   # sans ce fichier : règles seules
+    modele: donnees/modeles/actions/actions_v8.pt   # sans ce fichier : règles seules
     lance: 0.27             # notes à partir desquelles un contact compte
-    conduite: 0.22          # plus haut, 4 conduites sur 10 manquent ; plus bas, trop sont fausses
+    conduite: 0.15          # plus haut, des récupérations manquent ; plus bas, trop sont fausses
     defense: 0.35
-    tir: 0.24               # suffit aussi à voir la frappe, même si `lance` reste bas
+    tir: 0.18               # suffit aussi à voir la frappe, même si `lance` reste bas
     tir_min: 0.15           # en dessous, une frappe vers le but est un centre, pas un tir
-    sortie: 0.2             # sortie que les règles n'ont pas vue
+    sortie: 0.16            # sortie que les règles n'ont pas vue
     sortie_min: 0.1         # sortie des règles que le réseau ne confirme pas : retirée
     sortie_ecart_s: 2.0     # écart accepté entre les deux ; plateau de 1,5 à 3 s
     portee: 2.0             # en tailles de joueur
     image: 0.4              # part de l'image dans les notes ; plateau de 0,3 à 0,5
-    image_equipe: 2.0       # son poids pour dire quelle équipe touche le ballon ; plateau dès 1,5
+    image_equipe: 3.0       # son poids pour dire quelle équipe touche le ballon ; plateau de 2 à 4
     tir_max_m: 40.0         # du but attaqué : 157 des 158 tirs annotés partent à moins de 36 m
   regard:                   # l'image autour du ballon, entrainement/regard_contacts.py (31/12)
     modele: donnees/modeles/actions/regard_v2.pt    # sans ce fichier : trajectoires seules

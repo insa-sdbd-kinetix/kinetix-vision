@@ -44,9 +44,9 @@ ENCHAINEMENTS = {
     "defense": (0.35, 0.35, 0.30),
 }
 COEQUIPIERS = 4  # parmi les dix joueurs proches du ballon
-# Suivre ces parts à la lettre efface les vrais changements d'équipe. À 0,4 : 37 % des récupérations
-# trouvées au lieu de 30 %, aussi souvent justes, mieux sur chacun des 5 matchs (retiré)
-FORCE_ENCHAINEMENTS = 0.4
+# Suivre ces parts à la lettre efface les vrais changements d'équipe. Depuis que l'image dit quelle
+# équipe touche le ballon : 51 % des récupérations trouvées à 0,2 contre 49 % à 0,4, aussi justes
+FORCE_ENCHAINEMENTS = 0.2
 
 
 def pente(valeurs, k):

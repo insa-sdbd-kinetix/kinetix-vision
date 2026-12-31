@@ -13,8 +13,8 @@ Huit fichiers, jamais dans Git, à placer sous `donnees/modeles/` sur chaque pos
 | `ballon_kinetix/verificateur_v2.pt` | Ballon, second avis sur cinq images (7 Mo) | `verificateur_ballon.py` |
 | `ballon_kinetix/mains_v2.pt` | Ballon tenu par le gardien ou le lanceur d'une touche (ResNet18, 45 Mo) | `ballon_tenu.py` |
 | `apparence/apparence.pt` | Équipes, identités, non-joueurs (ResNet18) | `apparence_joueurs.py` |
-| `numeros/numeros.pt` | Numéros de maillot (petit réseau, 3 Mo) | `numeros_maillots.py` |
-| `actions/actions_v7.pt` | Qui touche le ballon : passes, conduites, tirs, sorties (8 petits réseaux, 28 Mo) | `actions_match.py`, `matchs_publics.py` |
+| `numeros/numeros_v3.pt` | Numéros de maillot, lus chiffre par chiffre (ResNet18, 27 Mo) | `numeros_maillots.py` |
+| `actions/actions_v8.pt` | Qui touche le ballon : passes, conduites, tirs, sorties (12 petits réseaux, 43 Mo) | `actions_match.py`, `matchs_publics.py`, `skillcorner.py` |
 | `actions/regard_v2.pt` | L'image autour du ballon : quelle équipe le touche, et comment (2 ResNet-18, 51 Mo) | `regard_contacts.py` |
 
 Après un changement du modèle d'apparence ou du suivi, relancer `run.py --sauver-suivi` sur les
@@ -120,7 +120,7 @@ python entrainement/ballon_tenu.py entrainer <dossier> mains_v2.pt --validation 
 
 Un petit réseau lit 15 s de trajectoires (boîtes, positions, ballon), jamais l'image. Il apprend sur les
 résultats de `run.py`, avec leurs erreurs, et sur les actions annotées de SoccerTrack v2. Les matchs de
-mesure sont refusés. Sans `actions_v7.pt`, `analyser.py` revient aux règles.
+mesure sont refusés. Sans `actions_v8.pt`, `analyser.py` revient aux règles.
 
 Nos vidéos n'ont que 37 tirs. `matchs_publics.py` ajoute 7 matchs de Bundesliga (jeu IDSSE : positions et
 actions, sans vidéo, 171 tirs), vus par une caméra simulée. Source à citer : Bassek et al. (2025), *An
@@ -139,17 +139,22 @@ python entrainement/actions_match.py preparer 118576_0.json 118576 1 118576_12_c
 python entrainement/matchs_publics.py <idsse> J03WMX <publics> --graine 0   # 7 matchs, graines 0 et 1
 python entrainement/skillcorner.py <opendata> 1886347 <publics> --graine 0  # 20 matchs, graine 0
 python entrainement/actions_match.py entrainer <dossier> controle.pt --sans 118576   # pour régler
-# Modèle retenu : deux réseaux par recette (graines 0 et 1), réunis dans un fichier
-python entrainement/actions_match.py entrainer <dossier> m0.pt --publics <publics> --pas 1500 --graine 0
-python entrainement/actions_match.py entrainer <dossier> p0.pt --publics <publics> --pas-publics 2000 \
-    --pas 600 --part 0.25 --graine 0
-python entrainement/actions_match.py assembler actions_v3.pt m0.pt m1.pt p0.pt p1.pt
-# mêmes commandes sur les trajectoires du détecteur de ballon unique -> actions_v4.pt, pour les tirs
-python entrainement/actions_match.py assembler actions_v5.pt actions_v3.pt --tirs actions_v4.pt
+# Modèle retenu, actions_v8.pt : trois durées, puis tout dans un fichier
+alias entrainer="python entrainement/actions_match.py entrainer <dossier>"
+entrainer long0.pt --publics <publics> --pas 15000 --part 0.6 --graine 0    # et long1.pt, graine 1
+entrainer moyen0.pt --publics <publics> --pas 5000 --part 0.6
+entrainer moyenp0.pt --publics <publics> --pas-publics 9000 --pas 900 --part 0.25
+entrainer court0.pt --publics <publics> --pas 1500 --part 0.5
+entrainer courtp0.pt --publics <publics> --pas-publics 3000 --pas 600 --part 0.25
+python entrainement/actions_match.py assembler actions_v8.pt long0.pt long1.pt moyen0.pt moyenp0.pt \
+    --tirs m0.pt p0.pt court0.pt courtp0.pt moyen0.pt moyenp0.pt long0.pt long1.pt
 ```
 
-`actions_v7.pt` et `regard_v2.pt` (31/12) : exactement les mêmes commandes, avec en plus la 1re mi-temps
-de nuit de 117092, analysée par `fond_v12.pt` et `verificateur_v2.pt`.
+Les tirs sont jugés par plus de réseaux, car ils sont rares. `m0.pt` et `p0.pt` sont ceux de
+`actions_v7.pt`, appris sur les 7 matchs de Bundesliga sans les 20 de SkillCorner : mêmes commandes que
+`court0.pt`, et `courtp0.pt` avec 2 000 pas publics. `<dossier>` contient six matchs, dont la 1re mi-temps
+de nuit de 117092, analysée par `fond_v12.pt` et `verificateur_v2.pt`. `regard_v2.pt` apprend sur les
+mêmes six matchs.
 
 ## Duels : ce que montre l'image (31/12)
 

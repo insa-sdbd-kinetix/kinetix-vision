@@ -32,7 +32,7 @@ def test_decouper_dos_garde_le_haut_et_reste_dans_l_image():
 
 def test_lire_rend_une_probabilite_par_numero(tmp_path):
     chemin = tmp_path / "lecteur.pt"
-    torch.save({"largeur": 4, "poids": Lecteur(4).state_dict()}, chemin)
+    torch.save({nom: v.half() for nom, v in Lecteur().state_dict().items()}, chemin)
     modele = charger_lecteur(chemin)
     scores = lire(modele, [np.zeros((64, 64, 3), np.uint8)] * 2)
     assert scores.shape == (2, 99)

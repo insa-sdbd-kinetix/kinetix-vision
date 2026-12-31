@@ -3605,3 +3605,119 @@ lisait déjà la trajectoire brute.
 94 sorties annoncées à tort sur les matchs d'entraînement, regardées une à une ou par échantillon : 25 sont de vraies
 sorties mal datées de 2 à 6 s, 5 des fautes notées OUT, et sur 30 des 69 restantes, 16 sont de vraies sorties jamais
 annotées. La vraie précision est donc de 80 à 88 %, et non 66 %.
+
+
+## 31/12 (nuit) - Réseaux d'actions appris plus longtemps, numéros de maillot (SCRUM-203)
+
+### 20 matchs publics SkillCorner, et trois durées d'apprentissage
+
+`entrainement/skillcorner.py` lit les positions et les possessions de 20 matchs de la ligue australienne (licence MIT) et
+les fait passer par la même caméra simulée que les 7 matchs de Bundesliga : 16 400 passes et 530 tirs de plus. Avec ces 27
+matchs, le réseau peut apprendre dix fois plus longtemps sans réciter. `actions_v8.pt` réunit des réseaux de 1 500, 5 000 et
+15 000 pas.
+
+Les seuils ont été revus sur les cinq matchs d'apprentissage, chacun jugé par des réseaux qui ne l'ont pas vu : `conduite`
+0,15, `tir` 0,18, `sortie` 0,16, `image_equipe` 3, `FORCE_ENCHAINEMENTS` 0,2.
+
+Contrôle à l'aveugle, même ballon des deux côtés (`actions_v7.pt` contre `actions_v8.pt`) :
+
+| | Jour, avant | Jour, après | Nuit, avant | Nuit, après |
+|---|---:|---:|---:|---:|
+| Passes, F1 | 0,896 | **0,912** | 0,851 | **0,876** |
+| Récupérations, annoncées justes / vraies trouvées | 58 / 50 % | 57 / **59 %** | | 52 / 60 % |
+| Tirs justes / annoncés / vrais | 33 / 50 / 43 | 35 / 54 / 43 | | 1 / 3 / 5 |
+| Buts | 6 / 7 / 7 | 6 / 7 / 7 | | |
+| Sorties | 58 / 96 / 91 | 61 / 89 / 91 | | 2 / 7 / 5 |
+
+Jour : 22 extraits de 117093 et 132877, mieux sur 20 des 22, gain de 0,011 à 0,020 (95 %). Nuit : 2e mi-temps de 117092.
+Sur les deux clips courts : C1 0,845 -> 0,863, mais C2 0,817 -> 0,784 (60 passes, soit deux actions d'écart).
+
+### Numéros de maillot : un piège, puis un vrai lecteur
+
+**Le piège.** Un ResNet18 appris sur 878 000 vignettes de nos cinq matchs semblait bien meilleur que le petit réseau du 24/12 :
+76 % des joueurs nommés au lieu de 59 %, chaque match lu par un réseau qui ne l'avait pas appris. Sur les 22 extraits de 117093 et
+132877, c'est le contraire : 83 % de numéros justes contre 96 %. Nos cinq matchs se partagent les mêmes équipes : le réseau avait
+déjà vu ces maillots, et récitait. Un 35 devenait 55, un 65 devenait 55, un 75 devenait 15.
+
+**Le remède**, en trois parties :
+
+- *d'autres équipes* : SJN-210k (Li et al., 2018 ; Zenodo 14247819, CC BY-SA 4.0), 20 466 numéros portés dans d'autres clubs, et 40 000 numéros
+  dessinés sur de vrais dos ;
+- *une lecture chiffre par chiffre* : un seul lecteur de chiffres balaie la vignette et ne voit que 33 pixels à la fois. Le
+  reste du réseau dit seulement où sont la dizaine et l'unité ;
+- *une mesure honnête* : les numéros qu'aucun autre match d'apprentissage ne contient sont comptés à part (« neufs »).
+
+Cinq matchs, chacun lu par un réseau qui ne l'a pas appris, joueurs suivis pendant 4 minutes :
+
+| Lecteur | Joueurs nommés | Numéros justes | « Neufs » justes |
+|---|---:|---:|---:|
+| ResNet18, nos matchs seuls | 69 % | 96 % | 50 sur 84 |
+| Chiffre par chiffre, avec les autres clubs | **77 %** | **99,6 %** | **118 sur 119** |
+
+Contrôle à l'aveugle, 22 extraits de 117093 et 132877, joueurs vus au moins 30 s :
+
+| Lecteur | Joueurs nommés | Numéros justes selon la fiche |
+|---|---:|---:|
+| Petit réseau du 24/12 | 62 % | 95,6 % (302 sur 316) |
+| ResNet18, nos matchs seuls | 69 % | 83,1 % (294 sur 354) |
+| `numeros_v3.pt`, `accord` 0,5 | 90 % | 93,7 % (429 sur 458) |
+| `numeros_v3.pt`, `accord` 0,6 (retenu) | **82 %** | **96,6 %** (403 sur 417) |
+
+Neuf des 14 derniers faux viennent des fiches, vérifiés à l'œil : le joueur noté 99 dans 117093 porte le 31, le gardien noté 100
+dans 132877 porte le 1. Il reste cinq vraies erreurs (80 lu 10, 45 lu 55, 9 lu 8). `accord` 0,6 a été choisi en voyant ce
+tableau, car un numéro faux coûte plus cher qu'un numéro absent : à confirmer sur un autre match. Sur C1 et C2, 31 joueurs nommés
+sur 44 et 28 justes, contre 20 et 19 avant.
+
+Effet sur le reste : IDF1 en mètres 0,935 au lieu de 0,933, passes F1 0,914 au lieu de 0,912 de jour, 0,874 au lieu de 0,876 de
+nuit.
+
+Dans la preuve que deux morceaux sont le même joueur, `redite_numero` passe de 0,3 à 0,15 : IDF1 0,909 au lieu de 0,904 sur dix
+mi-temps. Changer aussi `poids_numero` (0,6 à 2,5) ne donne rien de stable.
+
+### Où en sont les identités
+
+Sur cinq secondes mi-temps, 5 à 11 % du temps d'un joueur est compté sous le nom d'un autre. La moitié vient de passages de moins
+de 2 s, quand deux joueurs se croisent. Les vrais échanges, de plus de 30 s, ne prennent que 0 à 1,6 % du temps, sauf sur 118577
+(4,4 %).
+
+### Réseau d'images centré sur les duels : écarté
+
+Les récupérations restent le point faible, et l'erreur vient des duels : quand le ballon change de camp, la bonne équipe n'est
+trouvée que 7 fois sur 10. Un réseau d'images a donc appris avec la moitié de ses fenêtres sur des duels et une perte double sur
+l'équipe. Deux matchs retirés (10 extraits) : F1 des passes 0,888 contre 0,893, récupérations 0,522 contre 0,526. Les deux réseaux
+ensemble : 0,895 et 0,523. Rien à gagner, `regard_v2.pt` est gardé et les trois autres matchs n'ont pas été appris.
+
+### Essayé et écarté
+
+Réseau des trajectoires, F1 des passes sur les cinq matchs retirés un par un (0,888 aujourd'hui) :
+
+| Essai | F1 | Verdict |
+|---|---:|---|
+| Notes moyennées sur les 8 symétries du terrain | 0,889 | 8 fois plus lent pour rien |
+| Extraits accélérés ou ralentis de 20 % | 0,888 | pareil |
+| Réseau deux fois plus large | 0,888 | pareil, tirs moins bons (52 trouvés contre 66) |
+| Tous ensemble | 0,888 | pareil |
+
+Ce réseau a atteint son plafond. D'autres matchs annotés aideraient-ils ? Même réseau (5 000 pas, une graine) avec 1, 2 ou 4 de nos
+matchs en plus des 27 matchs publics, jugé sur 118575, 118576 et 118578, chacun retiré à son tour. Précision moyenne par action :
+
+| Matchs annotés | Passes, F1 | Tirs | Sorties | Ballons défendus |
+|---|---:|---:|---:|---:|
+| 1 | 0,867 | 0,39 | 0,35 | 0,10 |
+| 2 | 0,879 | 0,46 | 0,38 | 0,13 |
+| 4 | 0,878 | 0,47 | 0,43 | 0,17 |
+
+Pour les passes, non : deux matchs suffisent déjà. Pour les actions rares (sorties, interventions défensives), oui : la note monte
+encore à chaque match. Le réseau d'images, lui, avait appris sur quatre matchs dans les trois cas : l'effet est donc sous-estimé.
+
+- **Reconnaître un arrêt de jeu** (100 passes fausses sur 460 y tombent) : la note est juste à 76 %, mais là où le réseau voit
+  un arrêt il n'annonçait déjà presque aucune passe. Aucun effet, quel que soit le seuil.
+- **Sortie déduite de la remise qui suit**, datée par la note et le délai habituel : 8 sorties justes de plus, 16 à 24 fausses de
+  plus. Même équilibre qu'avant.
+- **Récupérations « durables »** (l'équipe garde le ballon 2, 3 ou 5 s) : F1 0,508, 0,484 et 0,464, contre 0,483 avec la
+  définition actuelle. Pas de vrai gain, définition gardée.
+- **Place du joueur dans son équipe** pour relier deux morceaux de piste : IDF1 0,872 à 0,878 contre 0,875 sur cinq
+  secondes mi-temps, un seul match y gagne.
+- **Ballon perdu un instant et revu à moins de 3 m** : comblé en ligne droite, il est juste 79 fois sur 100 sur les matchs
+  d'apprentissage. À l'aveugle : 88,3 % des actions avec le ballon à moins de 4 m au lieu de 88,0 %, mais 10,0 % de ballon inventé au
+  lieu de 9,4 %, et des passes inchangées (F1 0,912 contre 0,913). Retiré.

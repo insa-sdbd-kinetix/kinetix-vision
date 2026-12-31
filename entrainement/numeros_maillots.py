@@ -1,199 +1,186 @@
 """Lecteur de numéros de maillot (vision/modules/suivi/numeros.py) : données, entraînement, mesure.
 
-    python entrainement/numeros_maillots.py telecharger <match> [...]
-    python entrainement/numeros_maillots.py etiqueter <match> [...]
-    python entrainement/numeros_maillots.py extraire <match> [...]
-    python entrainement/numeros_maillots.py entrainer <sortie.pt> <dossier de polices> <match> [...]
-    python entrainement/numeros_maillots.py mesurer <poids.pt> <match> [...]
+    python entrainement/numeros_maillots.py extraire <resultat.json> <gsr.npy> <video> <sortie>
+    python entrainement/numeros_maillots.py convertir <SJN-210k> <sjn>
+    python entrainement/numeros_maillots.py entrainer <sortie.pt> <polices> <sjn> <vignettes>...
+    python entrainement/numeros_maillots.py mesurer <poids.pt> <vignettes>...
 
-SoccerTrack v2 donne le numéro des joueurs dans le fichier de suivi (positions en mètres) et les
-boîtes en pixels dans les fichiers MOT, sans lien entre les deux. `etiqueter` les relie : décalage
-dans le temps trouvé sur le centre de gravité des joueurs, puis joueur le plus proche au sol,
-seconde par seconde (une piste MOT change parfois de joueur).
+`extraire` part d'un résultat de `run.py` sur une mi-temps entière et du GSR compacté du même moment
+(`eval/chargeurs.py`), qui donne le numéro de chaque joueur au sol. La sortie s'appelle
+`<match>_<mi-temps>` ; deux fichiers sont écrits, `.npy` (vignettes) et `_numeros.npy`.
 
-Avec ~22 maillots par match, un réseau entraîné sur toutes les vignettes reconnaît le joueur au
-lieu de lire. Deux parades :
-- des dossards dessinés, de toutes les couleurs et de 1 à 99 ;
-- parmi les vraies vignettes, seulement celles qu'un lecteur entraîné sur d'autres matchs lit
-  correctement (7 % : il faut être de dos et côté caméra). Sur les autres, le réseau apprend à
-  répondre « je ne sais pas ».
+Avec ~22 maillots par match, et souvent les mêmes équipes d'un match à l'autre, un réseau entraîné
+sur nos seules vignettes récite les numéros qu'il a vus. Quatre parades :
+- SJN-210k (Zenodo 14247819, CC BY-SA 4.0 ; citer Li et al., CVPR Workshops 2018), des maillots
+  d'autres clubs : `convertir` met ses 20 466 numéros au format de nos vignettes ;
+- des numéros de 1 à 99 dessinés sur de vrais dos, et des dossards entièrement dessinés ;
+- parmi nos vignettes, seulement celles qu'un lecteur entraîné sur d'autres matchs lit
+  correctement (une sur dix : il faut être de dos et côté caméra). Sur les autres, le réseau
+  apprend à répondre « je ne sais pas » ;
+- un tirage par numéro : le 55, porté dans trois matchs, ne pèse pas plus que le 35.
 """
 
-import re
+import json
 import sys
-import warnings
-from copy import deepcopy
 from pathlib import Path
 
 import cv2
 import numpy as np
 import torch
 from PIL import Image, ImageDraw, ImageFont
-from scipy.optimize import linear_sum_assignment
 from torch import nn
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from entrainement.verificateur_ballon import refuser_reserves
+from eval.chargeurs import charger_gsr
 from vision.modules.suivi.apparence import recouvrements
-from vision.modules.suivi.numeros import NUMEROS, TAILLE, Lecteur, charger_lecteur, lire
-from vision.modules.terrain.terrain import table_projection
-from vision.modules.trajectoires.trajectoires import pieds, projeter
+from vision.modules.suivi.numeros import (
+    BAS,
+    HAUT,
+    NUMEROS,
+    TAILLE,
+    Lecteur,
+    chances,
+    charger_lecteur,
+    lire,
+)
 
-warnings.filterwarnings("ignore", "Mean of empty slice|All-NaN|Degrees of freedom", RuntimeWarning)
-
-BRUT = Path("donnees/soccertrack_v2/raw")
-MOT = Path("donnees/soccertrack_v2/mot")
-DOSSIER = Path("donnees/entrainement/numeros")
-DIMENSIONS = np.array([105.0, 68.0])
-OCTETS_SUIVI = 24_000_000  # début du fichier de suivi : 10 min sur 90, assez pour nos extraits
-GRAND = 92  # vignette avec de la marge, pour les décalages aléatoires
-PAS = 5  # images
-
-
-def telecharger(match):
-    """Début du fichier de suivi, feuille de match et calibration (Hugging Face)."""
-    import requests
-    from huggingface_hub import get_token, hf_hub_url
-
-    dossier = BRUT / match
-    dossier.mkdir(parents=True, exist_ok=True)
-    for nom in ("tracker_box_metadata.xml", "homography.npy", "mapx.npy", "tracker_box_data.xml"):
-        chemin = dossier / f"{match}_{nom}"
-        if chemin.exists():
-            continue
-        entetes = {"Authorization": f"Bearer {get_token()}"}
-        if nom == "tracker_box_data.xml":
-            entetes["Range"] = f"bytes=0-{OCTETS_SUIVI}"
-        adresse = hf_hub_url(
-            "atomscott/soccertrack-v2", f"raw/{match}/{match}_{nom}", repo_type="dataset"
-        )
-        reponse = requests.get(adresse, headers=entetes, timeout=60)
-        reponse.raise_for_status()
-        chemin.write_bytes(reponse.content)
-        print(chemin, len(reponse.content))
-
-
-def lire_suivi(match):
-    """Position de chaque joueur du fichier de suivi.
-
-    Returns
-    -------
-    positions : np.ndarray
-        Tableau (images, joueurs, 2) en mètres, NaN si absent.
-    numeros : np.ndarray
-        Numéro de maillot (joueurs,).
-    """
-    feuille = (BRUT / match / f"{match}_tracker_box_metadata.xml").read_text("utf-8")
-    numeros = {}
-    for balise in re.findall(r"<player [^>]*>", feuille):
-        champs = dict(re.findall(r'(\w+)="([^"]*)"', balise))
-        if champs.get("shirtNumber", "").isdigit() and "id" in champs:
-            numeros[champs["id"]] = int(champs["shirtNumber"])
-    points, image = [], None
-    suivi = BRUT / match / f"{match}_tracker_box_data.xml"
-    with open(suivi, encoding="utf-8", errors="ignore") as f:
-        for ligne in f:
-            if trouve := re.search(r'frameNumber="(\d+)"', ligne):
-                image = int(trouve.group(1))
-            trouve = re.search(r'playerId="(\d+)" loc="\[([-\d.]+), ([-\d.]+)\]"', ligne)
-            if trouve and trouve.group(1) in numeros:
-                points.append((image, trouve.group(1), *map(float, trouve.groups()[1:])))
-    joueurs = sorted({p[1] for p in points})
-    positions = np.full((max(p[0] for p in points) + 1, len(joueurs), 2), np.nan)
-    for image, joueur, x, y in points:
-        positions[image, joueurs.index(joueur)] = np.array([x, y]) * DIMENSIONS
-    return positions, np.array([numeros[j] for j in joueurs])
-
-
-def caler(pistes, suivi, images):
-    """Décalage d'images et sens des axes qui superposent les deux nuages de joueurs.
-
-    Le centre et l'étalement du nuage suffisent : pas besoin de savoir qui est qui.
-    """
-    essais = []
-    resume = [np.concatenate([f(p, axis=1) for f in (np.nanmean, np.nanstd)], 1) for p in (pistes,)]
-    for sens in ((1, 1), (-1, 1), (1, -1), (-1, -1)):
-        tourne = suivi * sens + DIMENSIONS * (np.array(sens) < 0)
-        s = np.concatenate([np.nanmean(tourne, axis=1), np.nanstd(tourne, axis=1)], axis=1)
-        for decalage in range(-images[-1], len(suivi), 3):
-            k = images + decalage
-            dedans = (k >= 0) & (k < len(suivi))
-            if dedans.mean() > 0.5:
-                ecart = np.abs(resume[0][dedans] - s[k[dedans]]).sum(axis=1)
-                essais.append((np.nanmean(ecart), decalage, sens))
-    _, decalage, sens = min(essais)
-    return decalage, suivi * sens + DIMENSIONS * (np.array(sens) < 0)
-
-
-def etiqueter(match, fenetre=10):
-    """Numéro de chaque piste MOT, seconde par seconde ; 0 quand la position ne tranche pas."""
-    suivi, numeros = lire_suivi(match)
-    carte = np.load(BRUT / match / f"{match}_mapx.npy")
-    homographie = np.linalg.inv(np.load(BRUT / match / f"{match}_homography.npy"))
-    table = table_projection(carte, homographie)
-    mot = np.loadtxt(MOT / f"{match}.txt", delimiter=",", usecols=range(6))
-    mot = mot[mot[:, 0] % PAS == 0]
-    images, i = np.unique(mot[:, 0].astype(int), return_inverse=True)
-    pistes, j = np.unique(mot[:, 1].astype(int), return_inverse=True)
-    positions = np.full((len(images), len(pistes), 2), np.nan)
-    positions[i, j] = projeter(pieds(mot[:, 2:6]), table)
-    decalage, suivi = caler(positions, suivi, images)
-    k = images + decalage
-    proches = np.full((len(images), *suivi.shape[1:]), np.nan)
-    dedans = (k >= 0) & (k < len(suivi))
-    proches[dedans] = suivi[k[dedans]]
-    ecarts = np.linalg.norm(positions[:, :, None] - proches[:, None], axis=3)
-    lignes = []
-    for t in range(0, len(images), 5):
-        cout = np.nanmean(ecarts[max(t - fenetre, 0) : t + fenetre + 1], axis=0)
-        cout = np.nan_to_num(cout, nan=99.0)
-        for p, n in zip(*linear_sum_assignment(cout), strict=True):
-            sur = cout[p, n] < 3 and np.partition(cout[p], 1)[1] - cout[p, n] > 1.5
-            lignes.append((images[t], pistes[p], numeros[n] if sur else 0))
-    lignes = np.array(lignes)
-    DOSSIER.mkdir(parents=True, exist_ok=True)
-    np.save(DOSSIER / f"{match}_etiquettes.npy", lignes)
-    print(f"{match} : décalage {decalage}, étiquettes sûres {(lignes[:, 2] > 0).mean():.0%}")
+GRAND = 80  # vignette avec de la marge, pour les décalages aléatoires
+PAS = 10  # images
+DOUTE = 0.03  # part de vignettes mal étiquetées : une erreur sûre ne coûte pas l'infini
 
 
 def fenetre_large(image, boite):
-    """Vignette (92, 92, 3) autour du dos, un quart plus large que celle de `decouper_dos`."""
-    from vision.modules.suivi.numeros import BAS, HAUT
-
+    """Vignette (80, 80, 3) autour du dos, un quart plus large que celle de `decouper_dos`."""
     x, y, w, h = boite
     zoom = GRAND / TAILLE
     demi, milieu, haut = 0.33 * (w + 0.24 * h) * zoom, (HAUT + BAS) / 2, (BAS - HAUT) / 2 * zoom
-    source = np.float32(
-        [[x + w / 2 - demi, y + (milieu - haut) * h], [x + w / 2 + demi, 0], [0, 0]]
-    )
-    source[1, 1], source[2] = source[0, 1], (source[0, 0], y + (milieu + haut) * h)
-    but = np.float32([[0, 0], [GRAND, 0], [0, GRAND]])
-    affine = cv2.getAffineTransform(source, but)
-    return cv2.cvtColor(cv2.warpAffine(image, affine, (GRAND, GRAND)), cv2.COLOR_BGR2RGB)
+    x0, y0 = x + w / 2 - demi, y + (milieu - haut) * h
+    source = np.float32([[x0, y0], [x + w / 2 + demi, y0], [x0, y + (milieu + haut) * h]])
+    affine = cv2.getAffineTransform(source, np.float32([[0, 0], [GRAND, 0], [0, GRAND]]))
+    vignette = cv2.warpAffine(image, affine, (GRAND, GRAND), borderMode=cv2.BORDER_REPLICATE)
+    return cv2.cvtColor(vignette, cv2.COLOR_BGR2RGB)
 
 
-def extraire(match, hauteur_min=40, recouvrement_max=0.25):
+def numeros_au_sol(positions, verite, distance_max=3.0):
+    """Numéro (n,) de chaque position (n, 2) en mètres, 0 si le GSR ne tranche pas.
+
+    Le joueur et sa position GSR doivent être chacun le plus proche de l'autre.
+    """
+    numeros = np.zeros(len(positions), dtype=int)
+    if not len(positions) or not len(verite):
+        return numeros
+    ecarts = np.linalg.norm(verite[:, None, 9:11] + [52.5, 34.0] - positions[None], axis=2)
+    ecarts = np.nan_to_num(ecarts, nan=99.0)
+    proche = ecarts.argmin(axis=0)
+    rangs = np.arange(len(positions))
+    sur = (ecarts[proche, rangs] < distance_max) & (ecarts.argmin(axis=1)[proche] == rangs)
+    numeros[sur] = verite[proche[sur], 4]
+    return np.where((numeros > 0) & (numeros < 100), numeros, 0)
+
+
+def extraire(resultat, gsr, video, sortie, hauteur_min=36, recouvrement_max=0.25):
     """Vignettes des joueurs au numéro connu, une image sur 10."""
-    etiquettes = np.load(DOSSIER / f"{match}_etiquettes.npy")
-    mot = np.loadtxt(MOT / f"{match}.txt", delimiter=",", usecols=range(6))
-    video = cv2.VideoCapture(str(MOT / "clips" / f"{match}.mp4"))
-    vignettes, infos, numero = [], [], 0
-    while video.grab():
-        lignes = mot[mot[:, 0] == numero] if numero % (2 * PAS) == 0 else []
-        if len(lignes):
-            image = video.retrieve()[1]
-            instants = etiquettes[:, 0]
-            proche = etiquettes[instants == instants[np.abs(instants - numero).argmin()]]
-            noms = dict(proche[:, 1:].tolist())
-            visibles = recouvrements(lignes[:, 2:6]) < recouvrement_max
-            for ligne in lignes[visibles & (lignes[:, 5] >= hauteur_min)]:
-                maillot = noms.get(int(ligne[1]), 0)
-                if 0 < maillot < 100:
-                    vignettes.append(fenetre_large(image, ligne[2:6]))
-                    infos.append((numero, int(ligne[1]), maillot))
-        numero += 1
-    np.savez(DOSSIER / f"{match}.npz", vignettes=np.array(vignettes), infos=np.array(infos))
-    print(f"{match} : {numero} images, {len(infos)} vignettes")
+    images = json.loads(Path(resultat).read_text("utf-8"))["frames"][::PAS]
+    premiere, derniere = images[0]["frame_index"], images[-1]["frame_index"]
+    verite = charger_gsr(gsr, premiere, derniere + 1)
+    capture = cv2.VideoCapture(str(video))
+    capture.set(cv2.CAP_PROP_POS_FRAMES, premiere)
+    vignettes, numeros, courante = [], [], premiere - 1
+    for contenu in images:
+        while courante < contenu["frame_index"]:
+            if not capture.grab():
+                raise ValueError(f"{video} : image {courante + 1} illisible")
+            courante += 1
+        gens = [o for o in contenu["objects"] if o["type"] != "ball" and o["position_m"]]
+        lignes = verite.get(courante, np.zeros((0, 11)))
+        if not gens or not len(lignes):
+            continue
+        boites = np.array([o["video_bbox_px"] for o in gens], dtype=float)
+        connus = numeros_au_sol(
+            np.array([o["position_m"] for o in gens]), lignes[lignes[:, 2] <= 1]
+        )
+        bonnes = (connus > 0) & (boites[:, 3] >= hauteur_min)
+        bonnes &= recouvrements(boites) < recouvrement_max
+        if bonnes.any():
+            image = capture.retrieve()[1]
+            vignettes += [fenetre_large(image, boite) for boite in boites[bonnes]]
+            numeros += connus[bonnes].tolist()
+    Path(sortie).parent.mkdir(parents=True, exist_ok=True)
+    np.save(f"{sortie}.npy", np.array(vignettes))
+    np.save(f"{sortie}_numeros.npy", np.array(numeros))
+    print(f"{sortie} : {len(numeros)} vignettes")
+
+
+def convertir(dossier, sortie, sans_numero=40000):
+    """Vignettes de SJN-210k au format d'`extraire`, avec le numéro 0 pour « aucun visible »."""
+    alea = np.random.default_rng(0)
+    exemples = []
+    for part in ("train", "test"):
+        racine = Path(dossier) / part
+        for ligne in (racine / f"{part}_pos_label.txt").read_text().splitlines():
+            nom, premier, second, *coins = ligne.split()
+            numero = int(premier) if second == "10" else 10 * int(premier) + int(second)
+            coins = np.array(coins, float).reshape(-1, 2) if coins else None
+            if premier != "10" and 0 < numero < 100:
+                exemples.append((racine / f"{part}_pos_image" / nom, numero, coins))
+    vides = sorted(Path(dossier).glob("*/*_neg_image/*.jpg"))
+    choix = alea.permutation(len(vides))[:sans_numero]
+    exemples += [(vides[k], 0, None) for k in choix]
+    vignettes, numeros = [], []
+    for chemin, numero, coins in exemples:
+        image = cv2.imread(str(chemin))
+        boite = None if image is None else boite_du_joueur(image.shape, coins)
+        if boite is not None:
+            vignettes.append(fenetre_large(image, boite))
+            numeros.append(numero)
+    np.save(f"{sortie}.npy", np.array(vignettes))
+    np.save(f"{sortie}_numeros.npy", np.array(numeros))
+    print(f"{sortie} : {len(numeros)} vignettes, {np.count_nonzero(numeros)} numéros")
+
+
+def boite_du_joueur(forme, coins):
+    """Boîte du corps entier dans une image de SJN-210k, d'après les coins du numéro (4, 2)."""
+    h, w = forme[:2]
+    en_pied = h / w > 1.6
+    if coins is None:  # sans les coins, on ne sait pas recadrer un gros plan
+        return (0, 0, w, h) if en_pied and h / w < 3.6 else None
+    x, y = coins.mean(axis=0) * [w, h]
+    haut = np.ptp(coins[:, 1]) * h
+    if en_pied and 0.12 < y / h < 0.46 and haut < 0.3 * h:
+        return (0, 0, w, h)
+    corps = haut / 0.12  # un numéro fait un huitième de la taille du joueur
+    return (x - 0.2 * corps, y - 0.29 * corps, 0.4 * corps, corps)
+
+
+def poser(alea, vignette, numero, polices, finesse=4):
+    """Numéro dessiné sur un vrai dos (80, 80, 3) : penché, flou et éclairé comme le maillot."""
+    c, gris = finesse * GRAND, np.array([0.3, 0.59, 0.11])
+    maillot = np.median(vignette[24:54, 28:52].reshape(-1, 3), axis=0)
+    encre = np.full(3, 255.0 if maillot @ gris < 128 else 0.0)
+    for _ in range(30):
+        essai = alea.integers(0, 256, 3) if alea.random() < 0.55 else np.full(3, encre[0])
+        if abs((essai - maillot) @ gris) > 55:
+            encre = essai.astype(float)
+            break
+    haut = alea.uniform(17, 28) * finesse
+    police = ImageFont.truetype(str(polices[alea.integers(len(polices))]), int(haut / 0.72))
+    calque = Image.new("L", (c, c), 0)
+    x, y = (40 + alea.normal(0, 4.5)) * finesse, (37 + alea.normal(0, 3.5)) * finesse
+    ImageDraw.Draw(calque).text((x, y), str(numero), font=police, fill=255, anchor="mm")
+    affine = cv2.getRotationMatrix2D((x, y), alea.uniform(-13, 13), 1)
+    affine[:, 0] *= alea.uniform(0.55, 1.05)  # joueur de trois quarts : numéro plus étroit
+    affine[1, 0] += alea.uniform(-0.12, 0.12)
+    affine[:, 2] += [x, y] - affine @ [x, y, 1]
+    masque = cv2.warpAffine(np.array(calque, np.float32) / 255, affine, (c, c))
+    masque = cv2.GaussianBlur(masque, (0, 0), alea.uniform(0.5, 1.7) * finesse)
+    masque = cv2.resize(masque, (GRAND, GRAND), interpolation=cv2.INTER_AREA)[..., None]
+    masque = masque * alea.uniform(0.75, 1)
+    lumiere = cv2.GaussianBlur(vignette.astype(np.float32), (0, 0), 2) @ gris
+    ombre = np.clip(lumiere / max(maillot @ gris, 20), 0.5, 1.5)[..., None]
+    image = vignette * (1 - masque) + np.clip(encre * ombre, 0, 255) * masque
+    return np.clip(image + alea.normal(0, 2, image.shape) * masque, 0, 255).astype(np.uint8)
 
 
 def dessiner(alea, numero, polices):
@@ -239,22 +226,36 @@ def dessiner(alea, numero, polices):
 
 
 def varier(lot):
-    """Fenêtre de 64 px décalée, tournée et zoomée au hasard, couleurs permutées ou inversées."""
-    n, hasard = len(lot), lambda a, b: torch.empty(n).uniform_(a, b)
-    x = torch.from_numpy(lot).permute(0, 3, 1, 2).float()
-    zoom, angle = TAILLE / GRAND * hasard(0.85, 1.18), hasard(-0.13, 0.13)
-    theta = torch.zeros(n, 2, 3)
-    theta[:, 0, 0], theta[:, 1, 1] = zoom * hasard(0.9, 1.1), zoom * hasard(0.93, 1.07)
-    theta[:, 0, 1], theta[:, 1, 0] = angle * zoom, -angle * zoom
-    theta[:, 0, 2], theta[:, 1, 2] = hasard(-0.12, 0.12), hasard(-0.1, 0.1)
+    """Fenêtre de 64 px décalée, tournée et zoomée au hasard, parfois floue ou d'autres couleurs."""
+    n, appareil = len(lot), lot.device
+
+    def hasard(a, b, *forme):
+        return torch.empty(n, *forme, device=appareil).uniform_(a, b)
+
+    x = lot.permute(0, 3, 1, 2).float()
+    zoom, angle = TAILLE / GRAND * hasard(0.82, 1.2), hasard(-0.16, 0.16)
+    theta = torch.zeros(n, 2, 3, device=appareil)
+    theta[:, 0, 0], theta[:, 1, 1] = zoom * hasard(0.88, 1.12), zoom * hasard(0.93, 1.07)
+    theta[:, 0, 1], theta[:, 1, 0] = angle * zoom + hasard(-0.08, 0.08), -angle * zoom
+    theta[:, 0, 2], theta[:, 1, 2] = hasard(-0.14, 0.14), hasard(-0.12, 0.12)
     grille = nn.functional.affine_grid(theta, (n, 3, TAILLE, TAILLE), align_corners=False)
     x = nn.functional.grid_sample(x, grille, align_corners=False, padding_mode="border")
-    permute = torch.stack([torch.eye(3)[torch.randperm(3)] for _ in range(n)])
-    garde = torch.rand(n) < 0.5
-    x[garde] = torch.einsum("nij,njhw->nihw", permute, x)[garde]
-    inverse = torch.rand(n) < 0.2
-    x[inverse] = 255 - x[inverse]
-    x = x * hasard(0.75, 1.25).view(-1, 1, 1, 1) + hasard(-20, 20).view(-1, 1, 1, 1)
+    floues = hasard(0, 1) < 0.2  # joueur loin de la caméra
+    if floues.any():
+        petit = int(torch.randint(18, 48, (1,)))
+        reduites = nn.functional.interpolate(x[floues], size=(petit, petit), mode="area")
+        x[floues] = nn.functional.interpolate(
+            reduites, size=(TAILLE, TAILLE), mode="bilinear", align_corners=False
+        )
+    echanges = torch.stack([torch.eye(3)[torch.randperm(3)] for _ in range(n)]).to(appareil)
+    melange = 0.7 * echanges + 0.3 * torch.softmax(3 * hasard(0, 1, 3, 3), dim=2)
+    teintes = hasard(0, 1) < 0.6
+    x[teintes] = torch.einsum("nij,njhw->nihw", melange, x)[teintes]
+    inverses = hasard(0, 1) < 0.25
+    x[inverses] = 255 - x[inverses]
+    moyenne = x.mean((2, 3), keepdim=True)
+    x = (x - moyenne) * hasard(0.6, 1.4, 1, 1, 1) + moyenne * hasard(0.75, 1.25, 1, 1, 1)
+    x = x + hasard(-15, 15, 1, 1, 1) + torch.randn_like(x) * hasard(0, 7, 1, 1, 1)
     return x.clamp(0, 255)
 
 
@@ -264,116 +265,177 @@ def au_centre(vignettes):
     return vignettes[:, marge : marge + TAILLE, marge : marge + TAILLE]
 
 
-def apprendre(modele, tirer, etapes, pas_max):
+def perte(dizaines, unites, numeros):
+    """Erreur sur les numéros lisibles ; sur les autres (0), écart à « tous les chiffres égaux »."""
+    dizaines, unites = dizaines.float().log_softmax(1), unites.float().log_softmax(1)
+    lus = numeros > 0
+    cibles = torch.where(numeros < 10, 10, numeros // 10)
+    cout = nn.functional.nll_loss(dizaines[lus], cibles[lus], reduction="none")
+    cout = cout + nn.functional.nll_loss(unites[lus], numeros[lus] % 10, reduction="none")
+    total = -torch.log((1 - DOUTE) * torch.exp(-cout) + DOUTE / 121).mean()
+    if not lus.all():
+        total = total - 0.25 * (dizaines[~lus].mean() + unites[~lus].mean())
+    return total
+
+
+def apprendre(modele, tirer, etapes, pas_max=1e-3):
     """Entraîne sur `etapes` lots de `tirer()` : vignettes et numéros, 0 = illisible."""
     appareil = next(modele.parameters()).device
-    optimiseur = torch.optim.AdamW(modele.parameters(), pas_max, weight_decay=0.03)
+    optimiseur = torch.optim.AdamW(modele.parameters(), pas_max, weight_decay=0.05)
     rythme = torch.optim.lr_scheduler.OneCycleLR(
         optimiseur, pas_max, total_steps=etapes, pct_start=0.15
     )
+    echelle = torch.amp.GradScaler(appareil.type)
     pertes = []
+    modele.train()
     for etape in range(etapes):
         vignettes, numeros = tirer()
         numeros = torch.from_numpy(numeros).to(appareil)
-        modele.train()
-        dizaine, unite = (x.log_softmax(1) for x in modele(varier(vignettes).to(appareil)))
-        lu = numeros > 0
-        cible = torch.where(numeros < 10, 10, numeros // 10)
-        perte = nn.functional.nll_loss(dizaine[lu], cible[lu])
-        perte = perte + nn.functional.nll_loss(unite[lu], numeros[lu] % 10)
-        if not lu.all():  # illisible : tous les chiffres à égalité
-            perte = perte - 0.25 * (dizaine[~lu].mean() + unite[~lu].mean())
+        lot = varier(torch.from_numpy(vignettes).to(appareil))
+        with torch.autocast(appareil.type):
+            sorties = modele(lot)
+        cout = perte(*sorties, numeros)
         optimiseur.zero_grad()
-        perte.backward()
-        optimiseur.step()
+        echelle.scale(cout).backward()
+        echelle.step(optimiseur)
+        echelle.update()
         rythme.step()
-        pertes.append(perte.item())
-        if etape % 200 == 199:
-            print(f"  {etape + 1}/{etapes} perte {np.mean(pertes[-200:]):.3f}", flush=True)
+        pertes.append(cout.item())
+        if etape % 500 == 499:
+            print(f"  {etape + 1}/{etapes} perte {np.mean(pertes[-500:]):.3f}", flush=True)
     return modele.eval()
 
 
-def entrainer(sortie, polices, matchs, n_dessins=48000, largeur=16):
-    """Dessins, puis tri croisé des vraies vignettes, puis apprentissage final."""
+def tirage_egal(alea, *cles):
+    """Fonction qui tire des rangs au hasard, sans laisser un joueur ou un numéro dominer.
+
+    `cles` va du plus précis (match et numéro) au plus général (numéro). Un joueur pèse comme la
+    racine de son nombre de vignettes, un numéro porté dans trois matchs pas plus qu'un autre.
+    """
+    _, rang, nombre = np.unique(cles[0], return_inverse=True, return_counts=True)
+    poids = 1 / np.sqrt(nombre[rang])
+    for cle in cles[1:]:
+        paires = np.unique(np.stack([cle, cles[0]]), axis=1)[0]
+        valeurs, porteurs = np.unique(paires, return_counts=True)
+        poids = poids / porteurs[np.searchsorted(valeurs, cle)]
+    cumul = np.cumsum(poids)
+    return lambda n: np.searchsorted(cumul, alea.random(n) * cumul[-1])
+
+
+def entrainer(
+    sortie, polices, publiques, vignettes, tri=None, n_dessins=60000, etapes=6000, tours=2
+):
+    """Dessins et vignettes publiques, puis tri croisé des nôtres, puis apprentissage final.
+
+    Le tri est de loin le plus long : il est gardé dans `<sortie>.tri.npy`, à redonner par `tri`.
+    """
+    refuser_reserves([Path(v).name for v in vignettes])
     alea = np.random.default_rng(0)
     torch.manual_seed(0)
     polices = sorted(p for p in Path(polices).iterdir() if p.suffix.lower() == ".ttf")
-    numeros = alea.integers(1, 100, n_dessins)
-    numeros[: n_dessins // 5] = alea.integers(1, 10, n_dessins // 5)
-    dessins = np.array([dessiner(alea, int(n), polices) for n in numeros])
-    donnees = [np.load(DOSSIER / f"{match}.npz") for match in matchs]
-    vrais = np.concatenate([d["vignettes"] for d in donnees])
-    vrais_numeros = np.concatenate([d["infos"][:, 2] for d in donnees])
-    match = np.concatenate([np.full(len(d["infos"]), k) for k, d in enumerate(donnees)])
-    print(f"{len(vrais)} vraies vignettes, {n_dessins} dessins", flush=True)
+    dessines = alea.integers(1, 100, n_dessins)
+    dessines[: n_dessins // 6] = alea.integers(1, 10, n_dessins // 6)
+    dessins = np.array([dessiner(alea, int(n), polices) for n in dessines])
+    publics, numeros_publics = np.load(f"{publiques}.npy"), np.load(f"{publiques}_numeros.npy")
+    pleins, vides = np.flatnonzero(numeros_publics), np.flatnonzero(numeros_publics == 0)
+    choix_publics = tirage_egal(alea, numeros_publics[pleins])
+    vrais = [np.load(f"{v}.npy", mmap_mode="r") for v in vignettes]
+    numeros = np.concatenate([np.load(f"{v}_numeros.npy") for v in vignettes])
+    source = np.concatenate([np.full(len(v), k) for k, v in enumerate(vrais)])
+    rangs = np.concatenate([np.arange(len(v)) for v in vrais])
+    noms, match = np.unique([Path(v).name.split("_")[0] for v in vignettes], return_inverse=True)
+    match = match[source]
+    print(f"{len(numeros)} vraies vignettes, {len(noms)} matchs, {n_dessins} dessins", flush=True)
 
-    def tirage(lisibles, illisibles):
-        # Racine du nombre de vignettes : un joueur souvent lisible ne prend pas toute la place
-        joueurs = match[lisibles] * 100 + vrais_numeros[lisibles]
-        _, rang, nombre = np.unique(joueurs, return_inverse=True, return_counts=True)
-        chances = 1 / np.sqrt(nombre[rang])
+    def vraies(lignes):
+        return np.stack([vrais[source[k]][rangs[k]] for k in lignes])
 
-        def tirer(n_dessines=48, n_lisibles=56, n_illisibles=24):
-            a = alea.integers(0, n_dessins, n_dessines)
-            b = alea.choice(lisibles, n_lisibles, p=chances / chances.sum())
-            c = alea.choice(illisibles, n_illisibles)
-            vignettes = np.concatenate([dessins[a], vrais[b], vrais[c]])
-            zeros = np.zeros(n_illisibles, dtype=int)
-            return vignettes, np.concatenate([numeros[a], vrais_numeros[b], zeros]).astype(int)
+    def tirer_ailleurs(n_dessines, n_publics, n_vides):
+        a = alea.integers(0, n_dessins, n_dessines)
+        b = np.r_[pleins[choix_publics(n_publics)], alea.choice(vides, n_vides)]
+        return np.concatenate([dessins[a], publics[b]]), np.r_[dessines[a], numeros_publics[b]]
+
+    def tirage(lisibles, illisibles, n_poses=40000):
+        choix = tirage_egal(alea, match[lisibles] * 100 + numeros[lisibles], numeros[lisibles])
+        poses = alea.integers(1, 100, n_poses)
+        poses[: n_poses // 6] = alea.integers(1, 10, n_poses // 6)
+        dos = alea.choice(illisibles, n_poses)
+        ajouts = np.stack(
+            [poser(alea, vraies([k])[0], int(n), polices) for k, n in zip(dos, poses, strict=True)]
+        )
+
+        def tirer():
+            ailleurs, numeros_ailleurs = tirer_ailleurs(24, 72, 16)
+            a, b = alea.integers(0, n_poses, 60), lisibles[choix(60)]
+            lot = np.concatenate(
+                [ailleurs, ajouts[a], vraies(b), vraies(alea.choice(illisibles, 24))]
+            )
+            return lot, np.r_[numeros_ailleurs, poses[a], numeros[b], np.zeros(24, dtype=int)]
 
         return tirer
 
     def juger(modele, lignes):
-        """Probabilité du vrai numéro et bonne réponse, pour trier lisibles et illisibles."""
-        p = np.exp(lire(modele, list(au_centre(vrais[lignes]))))
-        bonne = NUMEROS[p.argmax(axis=1)] == vrais_numeros[lignes]
-        return p[np.arange(len(lignes)), vrais_numeros[lignes] - 1], bonne
+        """Probabilité du vrai numéro, probabilité maximale et bonne réponse."""
+        lues = []
+        for k in np.unique(source[lignes]):
+            for lot in np.array_split(rangs[lignes][source[lignes] == k], 50):
+                lues.append(chances(modele, list(au_centre(np.asarray(vrais[k][lot])))))
+        p = np.concatenate(lues)
+        vrai = p[np.arange(len(lignes)), numeros[lignes] - 1]
+        return vrai, p.max(axis=1), NUMEROS[p.argmax(axis=1)] == numeros[lignes]
 
-    def tirer_dessins():
-        a = alea.integers(0, n_dessins, 128)
-        return dessins[a], numeros[a].astype(int)
+    def trier(vrai, sommet, bonne, choix):
+        """Vignettes lisibles et illisibles de `choix`, d'après `juger`."""
+        lisibles = (vrai > 0.05) & ((bonne > 0) | (vrai > 0.25)) & choix
+        illisibles = (vrai < 0.015) & (sommet < 0.12) & choix
+        print(f"{lisibles.sum()} vignettes lisibles, {illisibles.sum()} illisibles", flush=True)
+        return np.flatnonzero(lisibles), np.flatnonzero(illisibles)
 
     appareil = "cuda" if torch.cuda.is_available() else "cpu"
-    base = apprendre(Lecteur(largeur).to(appareil), tirer_dessins, 7800, 3e-3)
-    proba, bonne = juger(base, np.arange(len(vrais)))
-    for _ in range(2):
-        lisibles, illisibles = (proba > 0.05) & bonne, proba < 0.012
-        print(f"{lisibles.sum()} vignettes lisibles, {illisibles.sum()} illisibles", flush=True)
-        jugement = proba.copy(), bonne.copy()
-        for moitie in (0, 1):
-            appris = match % 2 == moitie
-            tirer = tirage(np.flatnonzero(lisibles & appris), np.flatnonzero(illisibles & appris))
-            modele = apprendre(deepcopy(base), tirer, 600, 2e-3)
-            autres = np.flatnonzero(~appris)
-            jugement[0][autres], jugement[1][autres] = juger(modele, autres)
-        proba, bonne = jugement
-    tirer = tirage(np.flatnonzero((proba > 0.02) & bonne), np.flatnonzero(proba < 0.011))
-    modele = apprendre(base, tirer, 21000, 2e-3)
+    tous = np.ones(len(numeros), dtype=bool)
+    if tri is None:
+        base = apprendre(
+            Lecteur(appris=True).to(appareil), lambda: tirer_ailleurs(120, 96, 40), etapes // 2
+        )
+        jugement = juger(base, np.arange(len(numeros)))
+    else:
+        jugement, tours = tuple(np.load(tri)), 0
+    for _ in range(tours):
+        suivant = tuple(x.copy() for x in jugement)
+        for k in range(len(noms)):
+            modele = Lecteur(appris=True).to(appareil)
+            apprendre(modele, tirage(*trier(*jugement, match != k)), etapes // 2)
+            retenus = np.flatnonzero(match == k)
+            for avant, apres in zip(suivant, juger(modele, retenus), strict=True):
+                avant[retenus] = apres
+        jugement = suivant
     Path(sortie).parent.mkdir(parents=True, exist_ok=True)
-    poids = {cle: valeur.cpu() for cle, valeur in modele.state_dict().items()}
-    torch.save({"largeur": largeur, "poids": poids}, sortie)
+    np.save(f"{sortie}.tri.npy", np.array(jugement))
+    modele = apprendre(
+        Lecteur(appris=True).to(appareil), tirage(*trier(*jugement, tous)), 2 * etapes
+    )
+    torch.save({nom: valeur.cpu().half() for nom, valeur in modele.state_dict().items()}, sortie)
 
 
-def mesurer(modele, matchs):
+def mesurer(modele, vignettes):
     """Part de vignettes nettes (voir `numeros.compter_nettes`) et justesse, matchs jamais vus."""
-    for match in matchs:
-        donnees = np.load(DOSSIER / f"{match}.npz")
-        p = np.exp(lire(modele, list(au_centre(donnees["vignettes"]))))
-        sur, juste = p.max(axis=1) > 0.4, NUMEROS[p.argmax(axis=1)] == donnees["infos"][:, 2]
-        print(f"{match} : nettes {sur.mean():.1%}, justes {juste[sur].mean():.1%}")
+    for nom in vignettes:
+        p = np.exp(lire(modele, list(au_centre(np.load(f"{nom}.npy")))))
+        sur = p.max(axis=1) > 0.4
+        juste = NUMEROS[p.argmax(axis=1)] == np.load(f"{nom}_numeros.npy")
+        print(f"{nom} : nettes {sur.mean():.1%}, justes {juste[sur].mean():.1%}")
 
 
 def main():
     commande, *reste = sys.argv[1:]
-    if commande == "entrainer":
-        entrainer(reste[0], reste[1], reste[2:])
-    elif commande == "mesurer":
-        mesurer(charger_lecteur(reste[0]), reste[1:])
+    if commande == "extraire":
+        extraire(*reste)
+    elif commande == "entrainer":
+        entrainer(*reste[:3], reste[3:])
+    elif commande == "convertir":
+        convertir(*reste)
     else:
-        for match in reste:
-            {"telecharger": telecharger, "etiqueter": etiqueter, "extraire": extraire}[commande](
-                match
-            )
+        mesurer(charger_lecteur(reste[0]), reste[1:])
 
 
 if __name__ == "__main__":

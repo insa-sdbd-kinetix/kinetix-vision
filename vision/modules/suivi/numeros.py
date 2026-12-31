@@ -1,15 +1,17 @@
 """Numéro de maillot de chaque joueur, lu sur ses vignettes puis cumulé sur tout l'extrait.
 
-Le numéro n'est lisible que de dos et côté caméra, soit 7 vignettes sur 100 en plan large. Le réseau
-donne donc une probabilité par numéro (1 à 99), étalée quand il ne voit rien, et ce sont toutes les
-vignettes d'un joueur qui tranchent. Il lit la dizaine et l'unité à part : il reconnaît ainsi des
-numéros absents de l'entraînement (`entrainement/numeros_maillots.py`). Pas de numéro à 3 chiffres.
+Le numéro n'est lisible que de dos et côté caméra, soit 13 vignettes sur 100 en plan large. Le
+réseau donne donc une probabilité par numéro (1 à 99), étalée quand il ne voit rien, et ce sont
+toutes les vignettes d'un joueur qui tranchent. Il lit la dizaine et l'unité à part : il reconnaît
+ainsi des numéros absents de l'entraînement (`entrainement/numeros_maillots.py`). Pas de numéro à
+3 chiffres.
 """
 
 import cv2
 import numpy as np
 import torch
 from torch import nn
+from torchvision.models import resnet18
 
 TAILLE = 64  # côté d'une vignette, en pixels ; le numéro y fait une vingtaine de pixels de haut
 NUMEROS = np.arange(1, 100)
@@ -19,47 +21,67 @@ UNITES = NUMEROS % 10
 HAUT, BAS = 0.09, 0.49
 
 
-def _bloc(entree, sortie):
+def _bloc(entree, sortie, taille=3):
     return [
-        nn.Conv2d(entree, sortie, 3, 1, 1, bias=False),
+        nn.Conv2d(entree, sortie, taille, padding=taille // 2, bias=False),
         nn.BatchNorm2d(sortie),
         nn.ReLU(True),
     ]
 
 
 class Lecteur(nn.Module):
-    """Petit réseau (0,8 M de paramètres) à deux sorties : la dizaine et l'unité."""
+    """Lit les chiffres un par un, et cherche à part où sont la dizaine et l'unité.
 
-    def __init__(self, largeur=16):
+    Un réseau qui voit tout le numéro récite ceux de l'entraînement : un 35 devenait 55, déjà vu
+    dans trois matchs. Ici, un seul lecteur de chiffres balaie la vignette par fenêtres de 33
+    pixels. Un ResNet18, qui voit tout le torse, dit seulement où regarder et avec quelle
+    confiance.
+    """
+
+    def __init__(self, appris=False):
         super().__init__()
-        c = largeur
-        # Couche dense à la fin, et pas une moyenne : le chiffre n'occupe qu'un coin de l'image
-        self.corps = nn.Sequential(
-            nn.Conv2d(3, c, 5, 2, 2, bias=False),
-            nn.BatchNorm2d(c),
-            nn.ReLU(True),
-            *_bloc(c, 2 * c),
-            nn.MaxPool2d(2),
-            *_bloc(2 * c, 4 * c),
-            *_bloc(4 * c, 4 * c),
-            nn.MaxPool2d(2),
-            *_bloc(4 * c, 8 * c),
-            *_bloc(8 * c, 8 * c),
-            nn.MaxPool2d(2),
+        reseau = resnet18(weights="IMAGENET1K_V1" if appris else None)
+        # Première division par deux retirée : un chiffre ne fait que 10 à 20 pixels de haut
+        reseau.conv1.stride = (1, 1)
+        debut = [reseau.conv1, reseau.bn1, reseau.relu, reseau.maxpool, reseau.layer1]
+        self.debut = nn.Sequential(*debut)
+        self.suite = nn.ModuleList([reseau.layer2, reseau.layer3, reseau.layer4])
+        self.chiffre = nn.Sequential(
+            *_bloc(64, 192),
+            *_bloc(192, 192),
+            *_bloc(192, 256, 1),
+            nn.Dropout2d(0.2),
+            nn.Conv2d(256, 10, 1),
+        )
+        self.resumes = nn.ModuleList([nn.Sequential(*_bloc(c, 64, 1)) for c in (128, 256, 512)])
+        self.place = nn.Sequential(*_bloc(4 * 64, 96), *_bloc(96, 96), nn.Conv2d(96, 2, 1))
+        self.avis = nn.Sequential(  # confiance en chaque chiffre, et « pas de dizaine »
             nn.Flatten(),
             nn.Dropout(0.3),
-            nn.Linear(8 * c * 16, 256),
-            nn.BatchNorm1d(256),
+            nn.Linear(512 * 16, 192),
+            nn.BatchNorm1d(192),
             nn.ReLU(True),
             nn.Dropout(0.3),
+            nn.Linear(192, 3),
         )
-        self.dizaine = nn.Linear(256, 11)
-        self.unite = nn.Linear(256, 11)
 
     def forward(self, lot):
         """Scores (n, 11) de la dizaine et de l'unité, pour un lot (n, 3, 64, 64) de 0 à 255."""
-        traits = self.corps((lot.float() / 255 - 0.45) / 0.25)
-        return self.dizaine(traits), self.unite(traits)
+        fin = x = self.debut((lot.float() / 255 - 0.45) / 0.25)
+        etages = [fin]
+        for couche, resume in zip(self.suite, self.resumes, strict=True):
+            x = couche(x)
+            etages.append(nn.functional.interpolate(resume(x), size=fin.shape[2:], mode="bilinear"))
+        place = self.place(torch.cat(etages, 1)).float().flatten(2).softmax(2)
+        chiffres = self.chiffre(fin).float().flatten(2)
+        chiffres = chiffres - chiffres.mean(1, keepdim=True)
+        avis = self.avis(x).float()
+        lus = torch.einsum("nkp,ncp->nkc", place, chiffres)
+        lus = lus * nn.functional.softplus(avis[:, :2, None] + 1)
+        dizaine = torch.cat([lus[:, 0], avis[:, 2:]], 1)
+        # Il y a toujours une unité ; 1 % réparti sur les 11 réponses pour que la perte reste finie
+        unite = nn.functional.pad(lus[:, 1].softmax(1), (0, 1))
+        return dizaine, torch.log(0.99 * unite + 0.01 / 11)
 
 
 def decouper_dos(image, boite):
@@ -77,10 +99,23 @@ def decouper_dos(image, boite):
 def charger_lecteur(chemin):
     """Charge les poids de `entrainement/numeros_maillots.py`, prêts pour `lire`."""
     appareil = "cuda" if torch.cuda.is_available() else "cpu"
-    sauve = torch.load(chemin, map_location="cpu", weights_only=True)
-    modele = Lecteur(sauve["largeur"])
-    modele.load_state_dict(sauve["poids"])
+    modele = Lecteur()
+    modele.load_state_dict(torch.load(chemin, map_location="cpu", weights_only=True))
     return modele.to(appareil).eval()
+
+
+def chances(modele, vignettes):
+    """Réponse brute du réseau : part (n, 99) de chaque numéro sur chaque vignette."""
+    appareil = next(modele.parameters()).device
+    lignes = []
+    with torch.inference_mode():
+        for k in range(0, len(vignettes), 256):
+            lot = torch.from_numpy(np.stack(vignettes[k : k + 256])).to(appareil)
+            d, u = modele(lot.permute(0, 3, 1, 2))
+            d, u = d.softmax(1).cpu().numpy(), u.softmax(1).cpu().numpy()
+            lignes.append(d[:, DIZAINES] * u[:, UNITES])
+    p = np.concatenate(lignes)
+    return p / p.sum(axis=1, keepdims=True)
 
 
 def lire(modele, vignettes):
@@ -105,21 +140,12 @@ def lire(modele, vignettes):
     """
     if len(vignettes) == 0:
         return np.zeros((0, len(NUMEROS)), np.float32)
-    appareil = next(modele.parameters()).device
-    lignes = []
-    with torch.inference_mode():
-        for k in range(0, len(vignettes), 256):
-            lot = torch.from_numpy(np.stack(vignettes[k : k + 256])).to(appareil)
-            d, u = modele(lot.permute(0, 3, 1, 2))
-            d, u = d.softmax(1).cpu().numpy(), u.softmax(1).cpu().numpy()
-            lignes.append(d[:, DIZAINES] * u[:, UNITES])
-    p = np.concatenate(lignes)
-    p /= p.sum(axis=1, keepdims=True)
+    p = chances(modele, vignettes)
     fiable = 0.95 * p.max(axis=1, keepdims=True) ** 1.5
     return np.log(fiable * p + (1 - fiable) / len(NUMEROS)).astype(np.float32)
 
 
-def cumuler(scores, rangs, groupes, n, redite=0.3):
+def cumuler(scores, rangs, groupes, n, redite=0.15):
     """Additionne les lectures de chaque groupe de détections (une piste, un joueur).
 
     Parameters

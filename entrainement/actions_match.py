@@ -11,16 +11,15 @@ annotées de SoccerTrack v2. Deux étapes :
     python entrainement/actions_match.py preparer 118576.json 118576 1 118576_events.json a/
     python entrainement/actions_match.py entrainer a/ actions.pt --sans 118576
 
-Nos matchs ont trop peu de tirs et de sorties : `--publics` ajoute 7 matchs de Bundesliga, préparés
-par `matchs_publics.py`. Le modèle retenu réunit quatre réseaux (`assembler`), deux par recette :
+Nos matchs ont trop peu de tirs et de sorties : `--publics` ajoute 27 matchs dont on n'a que les
+positions, préparés par `matchs_publics.py` et `skillcorner.py`. Le modèle retenu réunit plusieurs
+réseaux, dont certains ne jugent que les tirs :
 
-    ... entrainer a/ m0.pt --publics publics/ --pas 1500 --part 0.5 --graine 0
-    ... entrainer a/ p0.pt --publics publics/ --pas-publics 2000 --pas 600 --part 0.25 --graine 0
-    ... assembler actions_v3.pt m0.pt m1.pt p0.pt p1.pt
-    ... assembler actions_v5.pt actions_v3.pt --tirs actions_v4.pt
+    ... entrainer a/ long0.pt --publics publics/ --pas 15000 --part 0.6 --graine 0
+    ... entrainer a/ moyenp0.pt --publics publics/ --pas-publics 9000 --pas 900 --part 0.25
+    ... assembler actions.pt long0.pt moyenp0.pt --tirs court0.pt long0.pt moyenp0.pt
 
-Le dernier fichier garde les réseaux de `actions_v3.pt`, sauf pour les tirs, jugés par ceux de
-`actions_v4.pt` : même recette, réapprise sur les trajectoires du détecteur de ballon unique.
+Recette complète : `entrainement/README.md`.
 """
 
 import argparse

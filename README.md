@@ -101,12 +101,11 @@ viennent de 22 extraits de deux matchs, 2 h 27 en tout :
 
 - bonne : possession (98 % à la bonne équipe), distances (2 % d'écart par joueur), vitesses, forme du
   bloc ;
-- correcte : passes (90 % des passes annoncées sont vraies, 89 % des vraies sont trouvées, 96 % à la bonne
-  équipe et 91 % au bon joueur), touches (40 justes sur 51 annoncées, 54 vraies) ;
+- correcte : passes (92 % des passes annoncées sont vraies, 91 % des vraies sont trouvées, 96 % à la bonne
+  équipe et 91 % au bon joueur), touches (40 justes sur 50 annoncées, 54 vraies), numéros de maillot (en
+  4 minutes, 82 % des joueurs ont le leur, 97 % de ces numéros sont justes) ;
 - à vérifier sur la vidéo : buts (6 justes sur 7 annoncés, 7 vrais : trop peu de cas pour conclure), tirs
-  (32 justes sur 50 annoncés, 43 vrais), sorties (59 justes sur 97, 91 vraies) et récupérations (58 % de
-  celles annoncées sont vraies, la moitié des vraies sont trouvées) ;
-- de nuit : un peu en dessous, sur 12 minutes d'un seul match (88 % des passes annoncées sont vraies, 82 % des
-  vraies sont trouvées, possession 99 %). Un autre stade éclairé peut donner moins bien ;
-- numéros de maillot : pas de faux sur les extraits mesurés, mais un numéro lu pour un joueur sur trois
-  en 4 minutes.
+  (33 justes sur 48 annoncés, 43 vrais), sorties (61 justes sur 85, 91 vraies) et récupérations (57 % de
+  celles annoncées sont vraies, 57 % des vraies sont trouvées) ;
+- de nuit : un peu en dessous, sur 12 minutes d'un seul match (91 % des passes annoncées sont vraies, 84 % des
+  vraies sont trouvées, possession 98 %). Un autre stade éclairé peut donner moins bien.
