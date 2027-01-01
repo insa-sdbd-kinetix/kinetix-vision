@@ -90,6 +90,24 @@ statistiques.** Sert uniquement à mesurer, jamais à entraîner.
   à 20 – 30 px près (vérifié à l'œil sur 21 images), y compris hors du terrain ;
 - positions des joueurs de Tromsø au capteur (ZXY), non utilisées.
 
+### Metrica (01/01)
+
+[Metrica sample data](https://github.com/metrica-sports/sample-data) : 3 matchs anonymes, positions des
+joueurs et du ballon à 25 im/s. Sert à entraîner `ballon_devine.py`. Source à citer.
+
+- matchs 1 et 2 : un CSV par équipe, trois lignes d'en-tête, colonnes x et y par joueur puis ballon ;
+  match 3 : format EPTS FIFA (`metadata.xml` et texte) ;
+- x et y entre 0 et 1, **origine en haut à gauche**, terrain de 105 × 68 m ; NaN = absent ou non vu.
+
+### PFF, Coupe du monde 2022 (01/01, essayé, pas retenu)
+
+64 matchs, lien reçu par formulaire, sans licence écrite : usage privé, aucune copie à donner.
+
+- actions en JSON (passe, tir, centre, duel, dégagement...), positions en `.jsonl.bz2` à 30 im/s, mètres,
+  origine au **centre** du terrain ;
+- suivi tiré de la télévision : 7 à 11 joueurs vus à la fois, ballon vu 42 % du temps, les autres places
+  sont estimées. Au moment d'un tir, le ballon est à 4 – 6 m du tireur (médiane).
+
 ## Protocole de mesure (depuis le 24/11, SCRUM-122)
 
 - **Détection et suivi : en pixels.** py-motmetrics, une prédiction est correcte si sa boîte

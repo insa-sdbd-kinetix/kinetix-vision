@@ -29,6 +29,7 @@ from vision.modules.actions.actions import (
 )
 from vision.modules.actions.arrets import avec_arrets, coups_arretes
 from vision.modules.actions.reseau import GENRES, charger_reseau, lire_actions
+from vision.modules.ballon.jeu_en_cours import chance_de_jeu, charger_jeu, noter_jeu
 from vision.modules.ballon.touches import lancers, ramasses
 from vision.modules.statistiques.statistiques import (
     avec_ballon,
@@ -149,12 +150,32 @@ def reseau_actions(cfg):
     return charger_reseau(chemin) if chemin.exists() else None
 
 
-def trouver_actions(t, fps, dimensions, reglages, reseau=None):
+def lire_arrets(t, fps, dimensions, cfg):
+    """Dit, d'après les joueurs, quand le jeu est en cours : voir `ballon/jeu_en_cours.py`.
+
+    Returns
+    -------
+    tuple
+        Note (n,) de chaque image, négative pendant un arrêt, et chance (n,) que le jeu soit en
+        cours ou sur le point de reprendre. (None, None) sans les poids ou sans deux équipes.
+    """
+    reglages = cfg.get("jeu_en_cours")
+    if not reglages or not Path(reglages["modele"]).exists() or len(set(t["equipes"])) < 2:
+        return None, None
+    sens = sens_attaque(t["positions"], t["equipes"], dimensions[0])
+    cotes = np.array([0 if sens[int(equipe)] > 0 else 1 for equipe in t["equipes"]])
+    modele = charger_jeu(reglages["modele"])
+    notes = noter_jeu(modele, t["positions"], cotes, fps, dimensions)
+    marges = (reglages["prudence"], reglages["avant_s"], reglages["apres_s"])
+    return notes, chance_de_jeu(notes, fps, *marges)
+
+
+def trouver_actions(t, fps, dimensions, reglages, reseau=None, en_jeu=None):
     """Possessions et actions de l'extrait, voir `vision/modules/actions`.
 
     `reseau` (`charger_reseau`) trouve les passes. Sans lui, elles se déduisent des possessions.
     `possessions` dit quel joueur a le ballon et combien de temps ; `contacts`, qui le touche. Les
-    contacts sont plus sûrs : ils donnent la possession des équipes.
+    contacts sont plus sûrs : ils donnent la possession des équipes. `en_jeu` : voir `lire_arrets`.
     """
     vu = ballon_sur(t["confiances"], reglages["confiance_part"])
     taille = taille_pres_du_ballon(t["boites"], t["ballon_px"])
@@ -170,7 +191,7 @@ def trouver_actions(t, fps, dimensions, reglages, reseau=None):
     contacts, lances, tirs, refuses, note_sortie = liste, None, (), (), None
     if reseau is not None:
         contacts, lances, tirs, refuses, note_sortie = lire_actions(
-            reseau, t, sens, taille, dimensions, fps, reglages["reseau"]
+            reseau, t, sens, taille, dimensions, fps, reglages["reseau"], en_jeu
         )
         contacts = avec_touches(contacts, touches)
     arretes = coups_arretes(
@@ -286,7 +307,8 @@ def analyser(resultat, cfg):
     dimensions = (meta["pitch_dimensions_m"]["length"], meta["pitch_dimensions_m"]["width"])
     reglages = cfg["statistiques"]
     t = tableaux(resultat)
-    jeu = trouver_actions(t, fps, dimensions, cfg["actions"], reseau_actions(cfg))
+    notes_jeu, en_jeu = lire_arrets(t, fps, dimensions, cfg)
+    jeu = trouver_actions(t, fps, dimensions, cfg["actions"], reseau_actions(cfg), en_jeu)
     lissees = lisser(t["positions"], fps, reglages["lissage_s"])
     toutes_vitesses = vitesses(lissees, fps)
     au_ballon = equipe_en_possession(jeu["contacts"], t["equipes"], len(t["images"]), fps)
@@ -351,6 +373,9 @@ def analyser(resultat, cfg):
         "metadata": {
             **meta,
             "duration_s": round(len(t["images"]) / fps, 1),
+            "playing_time_s": None
+            if notes_jeu is None
+            else round(float((notes_jeu > 0).sum()) / fps, 1),
             "ball_seen": round(float(jeu["vu"].mean()), 3),
             "possession_known": round(float((au_ballon >= 0).mean()), 3),
         },

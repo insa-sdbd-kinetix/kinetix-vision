@@ -79,7 +79,7 @@ python analyser.py resultat.json --rapport rapport.html --csv
 
 | Clé | Contenu |
 |---|---|
-| `metadata` | celles du résultat, plus `duration_s`, `ball_seen` (part des images où le ballon est assez sûr) et `possession_known` (part des images où l'on sait quelle équipe l'a) |
+| `metadata` | celles du résultat, plus `duration_s`, `ball_seen` (part des images où le ballon est assez sûr) et `possession_known` (part des images où l'on sait quelle équipe l'a), `playing_time_s` (temps de jeu effectif, arrêts retirés ; vide sans les poids `jeu_v1.pt`) |
 | `teams.home`, `teams.away` | sens d'attaque, possession, passes (nombre, réussite, longueur, progression, adversaires éliminés, pression), tirs, récupérations, distance, sprints, ballon par tiers de terrain, forme du bloc avec et sans ballon, gardien, réseau de passes |
 | `players` | par joueur suivi au moins 10 s : numéro de maillot (`shirt_number`, vide s'il n'a pas été assez lu), distance, distance par minute, distance au-dessus de 20 km/h, sprints, vitesse de pointe, position moyenne, ballons joués, passes, récupérations, tirs, `heatmap_s` (secondes par case de 5 m) |
 | `events` | `pass`, `carry`, `recovery`, `shot`, `goal` (déduit de l'engagement qui suit), `ball_out`, avec image, joueur, équipe, départ et arrivée en mètres ; `set_piece` d'une passe : `throw_in`, `corner`, `free_kick`, `goal_kick` ou vide |

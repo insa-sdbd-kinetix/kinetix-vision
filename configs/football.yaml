@@ -110,6 +110,14 @@ identites:            # qui est qui sur tout l'extrait (vision/modules/suivi/ide
   joueurs_max: 11           # au-delà, même quelqu'un qui porte le maillot peut être écarté
   combler_max: 12           # trous de 0,5 s au plus comblés en ligne droite (interpolated)
 
+jeu_en_cours:            # le jeu est-il arrêté ? D'après les seuls joueurs (01/01)
+  # Réseau de vision/modules/ballon/jeu_en_cours.py, appris sur 6 matchs de Bundesliga. Sans ce
+  # fichier : le jeu est supposé toujours en cours. Ballon montré sur un pied pendant les arrêts de
+  # 5 matchs d'entraînement : 2,4 -> 0,8 % du temps, 4 actions sur 1 621 perdues. Plateau : perte 3 à 4.
+  modele: donnees/modeles/ballon_kinetix/jeu_v1.pt
+  prudence: 2.0          # en log des chances : arrêt conclu au-dessus de 88 % de certitude
+  avant_s: 2.0           # le ballon est remontré avant la reprise
+  apres_s: 0.5
 ballon:
   # coco = baseline (ballon COCO le plus confiant de chaque image, 0 % aux événements au 04/12).
   # soccana = détecteur dédié + trajectoire sur l'extrait (essais du 06/12, pas encore mesuré
@@ -205,6 +213,28 @@ ballon:
   filtre_joueur:       # retire les candidats sur le haut d'un joueur (pieds autorisés)
     part_haute: 0.7
     conf_min: 0.3
+  avis_joueurs:         # ce que le placement des 22 joueurs dit de chaque candidat (01/01)
+    # Réseau de vision/modules/ballon/avis_joueurs.py, entrainement/ballon_devine.py, appris sur
+    # des matchs publics. Sans ce fichier : étape sautée. Réglé sur 5 matchs (1 621 actions) : ballon
+    # juste 76 -> 83,5 %, à plus de 8 m 4,0 -> 1,4 %, absent 7,0 -> 2,7 %.
+    modele: donnees/modeles/ballon_kinetix/devin_v1.pt
+    poids: 1.0          # part de l'avis, en log des chances
+    neutre: -7.0        # log de la densité (par m²) qui ne change rien
+    malus_max: 4.0
+    bonus_max: 3.5
+    arret:              # pendant un arrêt de jeu, voir jeu_en_cours
+      perte: 4.0        # ce que perd un candidat, en log des chances
+      conf: 0.1         # sauf s'il est au moins aussi net et loin des pieds des joueurs
+      marge: 0.3        # « aux pieds » : jusqu'à cette distance, en largeurs de joueur
+    en_l_air:           # sur une tête, le ballon se projette 10 m trop loin : hauteur devinée
+      part: 0.3         # part du temps où le ballon n'est pas au sol
+      echelle_m: 4.0    # la chance baisse d'un facteur e tous les 4 m de haut
+      marge: 0.5        # ce que la hauteur doit gagner sur le sol, en log, pour être crue
+    net:                # un ballon net ne perd rien : à l'arrêt, les joueurs ne disent plus rien
+      conf: 0.3
+      pas: 10           # sauf immobile (même place 10 images avant et après) hors du terrain
+      rayon_px: 6.0
+      bord_m: 1.0
   immobiles:            # retire les candidats fixes (ballon posé hors jeu, point de penalty)
     # ±50 images (2 s de chaque côté), immobile sur 90 % d'entre elles. Avec ±15 images et
     # 50 %, un ballon au pied d'un joueur arrêté ou tenu pour une touche était retiré : sur la
@@ -359,6 +389,8 @@ actions:
     portee: 2.0             # en tailles de joueur
     image: 0.4              # part de l'image dans les notes ; plateau de 0,3 à 0,5
     image_equipe: 3.0       # son poids pour dire quelle équipe touche le ballon ; plateau de 2 à 4
+    arret: 1.0              # ce qu'un arrêt de jeu retire aux notes, voir jeu_en_cours : passes F1
+                            # 88,8 -> 89,1 %, 15 tranches sur 24 mieux et 2 moins bien ; plateau 1 à 4
     tir_max_m: 40.0         # du but attaqué : 157 des 158 tirs annotés partent à moins de 36 m
   regard:                   # l'image autour du ballon, entrainement/regard_contacts.py (31/12)
     modele: donnees/modeles/actions/regard_v2.pt    # sans ce fichier : trajectoires seules

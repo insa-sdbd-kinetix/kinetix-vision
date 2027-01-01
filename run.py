@@ -27,7 +27,10 @@ import numpy as np
 import yaml
 
 from analyser import analyser, ecrire_regard, reseau_actions, tableaux, trouver_actions
+from vision.modules.actions.actions import sens_attaque
 from vision.modules.actions.regard import charger_regard, regarder
+from vision.modules.ballon import avis_joueurs as avis_des_joueurs
+from vision.modules.ballon import jeu_en_cours
 from vision.modules.ballon.ballon import (
     choisir_ballon,
     choisir_ballons,
@@ -339,6 +342,9 @@ def adapter_reglages(cfg, hauteur_joueur, largeur_image, fps):
     ajuster(immobiles, ["fenetre"], cadence, entier=True)
     ajuster(ballon.get("incertain"), ["demi_fenetre", "court"], cadence, entier=True)
     ajuster(ballon.get("arrets"), ["demi_fenetre"], cadence, entier=True)
+    avis_net = (ballon.get("avis_joueurs") or {}).get("net")
+    ajuster(avis_net, ["rayon_px"], echelle)
+    ajuster(avis_net, ["pas"], cadence, entier=True)
     ajuster(identites, ["marge_croisement", "morceau_min", "combler_max"], cadence, entier=True)
     ajuster(identites.get("apparence"), ["pas"], cadence, entier=True)
     return {"echelle": round(float(echelle), 3), "cadence": round(float(cadence), 3)}
@@ -1029,6 +1035,147 @@ def detecter_ballons(modeles, classes, image, cfg, voisines=None, masque=None):
     return fusionner_candidats(*candidats, rayon_px=(tuiles or {}).get("taille", 320) / 40)
 
 
+def avis_actif(cfg):
+    """L'avis des joueurs sur le ballon est-il demandé, et son réseau présent ?"""
+    reglages = cfg["ballon"].get("avis_joueurs")
+    return bool(reglages) and Path(reglages["modele"]).exists()
+
+
+def situer_camera(images, cfg, table, fps):
+    """Place au sol (2,) et hauteur de la caméra, en mètres. None sans aucun joueur."""
+    if cfg["calibration"]["type"] != "soccertrack_v2":
+        return position_camera(lire_camera(cfg))
+    boites = np.concatenate([im["pistes"][:, :4] for im in images[:: round(fps)]])
+    if len(boites) == 0:
+        return None
+    dimensions = (cfg["terrain"]["longueur_m"], cfg["terrain"]["largeur_m"])
+    camera = place_camera(table, dimensions)
+    return camera, hauteur_camera(boites, table, camera, dimensions)
+
+
+def ecouter_joueurs(images, cfg, table, fps):
+    """Candidats de chaque image, leur confiance corrigée d'après le placement des joueurs.
+
+    Voir `vision/modules/ballon/avis_joueurs.py` et `jeu_en_cours.py` : en plein arrêt de jeu, un
+    candidat est souvent une chaussure. Ajoute à `images` la clé `sol_candidats`, la
+    place au sol (k, 2) en mètres des candidats en l'air (NaN pour les autres). `candidats_ballon`
+    garde la confiance du détecteur : d'autres étapes ont leurs seuils dessus.
+
+    Returns
+    -------
+    list of np.ndarray
+        Candidats (k_t, 5). Sans deux équipes à l'image, ceux de `candidats_ballon`.
+    """
+    bruts = [im["candidats_ballon"] for im in images]
+    dimensions = np.array([cfg["terrain"]["longueur_m"], cfg["terrain"]["largeur_m"]])
+    pistes = np.concatenate([im["pistes"] for im in images])
+    roles = np.concatenate([im["roles"] for im in images])
+    rangs = np.repeat(np.arange(len(images)), [len(im["pistes"]) for im in images])
+    garde = np.isin(roles, (0, 1))
+    if len(np.unique(roles[garde])) < 2:
+        return bruts
+    ids, colonnes = np.unique(pistes[garde, 4].astype(int), return_inverse=True)
+    positions = np.full((len(images), len(ids), 2), np.nan, np.float32)
+    positions[rangs[garde], colonnes] = projeter(pieds(pistes[garde, :4]), table)
+    # Équipe la plus fréquente de chaque joueur, puis le côté qu'elle attaque
+    equipes = (np.bincount(colonnes, roles[garde]) / np.bincount(colonnes) > 0.5).astype(int)
+    sens = sens_attaque(positions, equipes, dimensions[0])
+    cotes = np.array([0 if sens[int(e)] > 0 else 1 for e in equipes])
+    reglages = dict(cfg["ballon"]["avis_joueurs"])
+    modele = avis_des_joueurs.charger_modele(reglages.pop("modele"))
+    en_l_air = reglages.pop("en_l_air")
+    net = reglages.pop("net")
+    retrait = reglages.pop("arret")
+
+    vue = situer_camera(images, cfg, table, fps)
+    if vue is None:
+        return bruts
+    camera, hauteur = vue
+    candidats = np.concatenate(bruts).astype(np.float32)
+    coupes = np.cumsum([len(c) for c in bruts])[:-1]
+    bas = pieds(candidats[:, :4])
+    regard = viser(bas, table, camera, dimensions)
+    places = avis_des_joueurs.places_possibles(*regard, camera, hauteur)
+    places[:, 0] = projeter(bas, table)
+    points = [p.reshape(-1, 2) for p in np.split(places, coupes)]
+    notes = avis_des_joueurs.noter_candidats(modele, positions, cotes, points, fps, dimensions)
+    pesees = avis_des_joueurs.peser_hauteurs(
+        np.concatenate(notes).reshape(places.shape[:2]), en_l_air["part"], en_l_air["echelle_m"]
+    )
+    sol = avis_des_joueurs.place_retenue(pesees, places, en_l_air["marge"])
+
+    # Un ballon de réserve, posé hors du terrain, est net lui aussi : celui-là doit perdre
+    immobiles = avis_des_joueurs.reperer_immobiles(bruts, net["pas"], net["rayon_px"])
+    bord = net["bord_m"]
+    dehors = ((places[:, 0] < -bord) | (places[:, 0] > dimensions + bord)).any(axis=1)
+    nets = (candidats[:, 4] > net["conf"]) & ~(np.concatenate(immobiles) & dehors)
+    en_jeu = np.ones(len(images))
+    arret = cfg.get("jeu_en_cours")
+    if arret and Path(arret["modele"]).exists():
+        notes_jeu = jeu_en_cours.noter_jeu(
+            jeu_en_cours.charger_jeu(arret["modele"]), positions, cotes, fps, dimensions
+        )
+        en_jeu = jeu_en_cours.chance_de_jeu(
+            notes_jeu, fps, arret["prudence"], arret["avant_s"], arret["apres_s"]
+        )
+    en_jeu = np.repeat(en_jeu, [len(c) for c in bruts])
+    # À l'arrêt, le ballon posé pour la reprise est seul ; la chaussure est au bout d'un joueur
+    pieds_joueurs = [
+        avis_des_joueurs.reperer_pieds(c, im["pistes"], retrait["marge"])
+        for c, im in zip(bruts, images, strict=True)
+    ]
+    seuls = (candidats[:, 4] > retrait["conf"]) & ~np.concatenate(pieds_joueurs)
+    seuls &= ~(np.concatenate(immobiles) & dehors)
+    nets |= seuls & (en_jeu < 0.5)
+    candidats[:, 4] = avis_des_joueurs.corriger_confiances(
+        candidats[:, 4],
+        np.logaddexp.reduce(pesees, axis=1),
+        **reglages,
+        nets=nets,
+        en_jeu=en_jeu,
+        arret=np.where(seuls, 0.0, retrait["perte"]),
+    )
+    for im, place in zip(images, np.split(sol, coupes), strict=True):
+        im["sol_candidats"] = place
+    return np.split(candidats, coupes)
+
+
+def rendre_confiances(trajectoire, numeros, bruts):
+    """Trajectoire du ballon avec la confiance du détecteur, pas celle corrigée par l'avis."""
+    rangs = {numero: k for k, numero in enumerate(numeros)}
+    rendue = {}
+    for t, (boite, devine) in trajectoire.items():
+        candidats = bruts[rangs[t]]
+        if not devine and len(candidats):
+            ecarts = np.abs(candidats[:, :4] - boite[:4]).sum(axis=1)
+            if ecarts.min() < 3:
+                boite = np.r_[boite[:4], candidats[ecarts.argmin(), 4]]
+        rendue[t] = (boite, devine)
+    return rendue
+
+
+def sol_ballon(avec_ballon, table):
+    """Place au sol (n, 2) du ballon de chaque image, en mètres.
+
+    Sous un ballon en l'air, c'est la place trouvée par `ecouter_joueurs`. Un ballon tenu, posé pour
+    un corner ou une touche, ou relié en ligne droite garde la projection de son appui.
+    """
+    dessous = pieds(np.array([im["ballon"][:4] for im in avec_ballon]))
+    appuis = np.array(
+        [im.get("appui_ballon", d) for im, d in zip(avec_ballon, dessous, strict=True)]
+    )
+    au_sol = projeter(appuis, table).astype(float)
+    for k, im in enumerate(avec_ballon):
+        if "sol_candidats" not in im or im.get("ballon_interpole") or not len(im["sol_candidats"]):
+            continue
+        ecarts = np.abs(im["candidats_ballon"][:, :2] - im["ballon"][:2]).sum(axis=1)
+        place = im["sol_candidats"][ecarts.argmin()]
+        pose = np.abs(appuis[k] - dessous[k]).max() > 1
+        if ecarts.min() < 3 and np.isfinite(place).all() and not pose:
+            au_sol[k] = place
+    return au_sol
+
+
 def choisir_ballons_extrait(images, cfg, table, fps, avis_gardiens=None, avis_joueurs=None):
     """Choisit le ballon de chaque image à partir des candidats de tout l'extrait.
 
@@ -1052,7 +1199,8 @@ def choisir_ballons_extrait(images, cfg, table, fps, avis_gardiens=None, avis_jo
     avis_joueurs : tuple of np.ndarray or None, optional
         Pareil pour les autres joueurs, voir `touches.lanceurs_reconnus`.
     """
-    candidats = [im["candidats_ballon"] for im in images]
+    bruts = [im["candidats_ballon"] for im in images]
+    candidats = ecouter_joueurs(images, cfg, table, fps) if avis_actif(cfg) else bruts
     numeros = [im["numero"] for im in images]
     joueurs = [im["pistes"] for im in images]
     zones = zones_ballon_pose(table, cfg)
@@ -1092,6 +1240,8 @@ def choisir_ballons_extrait(images, cfg, table, fps, avis_gardiens=None, avis_jo
         )
         # Le ballon tenu par un joueur n'est pas une fausse détection, même pendant un arrêt
         trajectoire = {t: v for t, v in trajectoire.items() if t in visibles or t in porteurs}
+    if avis_actif(cfg):  # les étapes suivantes (corners, actions) ont leurs seuils sur le détecteur
+        trajectoire = rendre_confiances(trajectoire, numeros, bruts)
     for im in images:
         if im["numero"] in trajectoire:
             im["ballon"], im["ballon_interpole"] = trajectoire[im["numero"]]
@@ -1760,10 +1910,9 @@ def construire_resultat(
     """
     avec_ballon = [im for im in images if im["ballon"] is not None]
     if avec_ballon:
-        appuis = [im.get("appui_ballon", pieds(im["ballon"][None, :4])[0]) for im in avec_ballon]
         numeros = [im["numero"] for im in avec_ballon]
         dimensions = (cfg["terrain"]["longueur_m"], cfg["terrain"]["largeur_m"])
-        au_sol = positions_ballon(numeros, projeter(np.array(appuis), table), fps, *dimensions)
+        au_sol = positions_ballon(numeros, sol_ballon(avec_ballon, table), fps, *dimensions)
         position_ballon = dict(zip(numeros, au_sol, strict=True))
     frames = []
     for im in images:
@@ -1876,14 +2025,10 @@ def ramener_au_sol(resultat, images, cfg, table):
     """
     fps = resultat["metadata"]["fps"]
     dimensions = (cfg["terrain"]["longueur_m"], cfg["terrain"]["largeur_m"])
-    boites = np.concatenate([im["pistes"][:, :4] for im in images[:: round(fps)]])
-    if len(boites) == 0:
+    vue = situer_camera(images, cfg, table, fps)
+    if vue is None:
         return 0
-    if cfg["calibration"]["type"] == "soccertrack_v2":
-        camera = place_camera(table, dimensions)
-        hauteur = hauteur_camera(boites, table, camera, dimensions)
-    else:
-        camera, hauteur = position_camera(lire_camera(cfg))
+    camera, hauteur = vue
     centres = np.full((len(images), 2), np.nan)
     for k, im in enumerate(images):
         if im["ballon"] is not None:

@@ -4,13 +4,15 @@ Scripts d'entraînement et d'export ONNX, exécutés sur un poste avec GPU. Mult
 
 ## Poids à copier à la main
 
-Huit fichiers, jamais dans Git, à placer sous `donnees/modeles/` sur chaque poste ou VM :
+Dix fichiers, jamais dans Git, à placer sous `donnees/modeles/` sur chaque poste ou VM :
 
 | Fichier | Rôle | Script |
 |---|---|---|
 | `joueurs_kinetix/best.pt` | Joueurs, arbitres et staff (YOLO11s, 2 classes) | `jeu_joueurs.py` |
 | `ballon_kinetix/fond_v12.pt` | Ballon (YOLO11s sur tuiles), de jour et de nuit | `entrainer_ballon.py` |
 | `ballon_kinetix/verificateur_v2.pt` | Ballon, second avis sur cinq images (7 Mo) | `verificateur_ballon.py` |
+| `ballon_kinetix/devin_v1.pt` | Ballon, avis des 22 joueurs sur chaque candidat (3 Mo) | `ballon_devine.py` |
+| `ballon_kinetix/jeu_v1.pt` | Jeu en cours ou arrêté, d'après les 22 joueurs (3 Mo) | `ballon_devine.py jeu` |
 | `ballon_kinetix/mains_v2.pt` | Ballon tenu par le gardien ou le lanceur d'une touche (ResNet18, 45 Mo) | `ballon_tenu.py` |
 | `apparence/apparence.pt` | Équipes, identités, non-joueurs (ResNet18) | `apparence_joueurs.py` |
 | `numeros/numeros_v3.pt` | Numéros de maillot, lus chiffre par chiffre (ResNet18, 27 Mo) | `numeros_maillots.py` |
@@ -96,6 +98,31 @@ python entrainement/verificateur_ballon.py entrainer <vignettes> verificateur_v2
 
 Le tri des faux candidats de nuit a été fait par un script d'essai, un peu différent de celui du
 dépôt : jusqu'à 3 000 nets et 1 500 faibles par fenêtre de 4 minutes, au lieu de deux par image.
+
+## L'avis des joueurs : où est le ballon sans le regarder (01/01)
+
+`ballon_devine.py` apprend à placer le ballon d'après les seuls déplacements des 22 joueurs, sur 30 matchs
+publics (60 mi-temps, 49 h) : 7 IDSSE, 20 SkillCorner et 3 [Metrica](https://github.com/metrica-sports/sample-data).
+Aucune de nos vidéos n'y sert : nos matchs sont donc tous un contrôle honnête pour ce réseau.
+
+```bash
+python entrainement/ballon_devine.py preparer idsse <idsse> J03WMX <devine>             # 7 matchs
+python entrainement/ballon_devine.py preparer skillcorner <opendata> 1886347 <devine>   # 20 matchs
+python entrainement/ballon_devine.py preparer metrica <metrica> 1 <devine>              # 1, 2 et 3
+python entrainement/ballon_devine.py entrainer <devine> devin_v1.pt --sans J03WR9 M2 2017461
+```
+
+33 minutes sur une RTX A4500 partagée. Sur les 3 matchs retirés : 1,3 m d'écart médian, 81 % à moins de 4 m.
+
+`jeu_v1.pt` part de ces poids et dit si le jeu est en cours ou arrêté. Il apprend sur 6 des 7 matchs IDSSE,
+seule source où chaque image est annotée « ballon en jeu » :
+
+```bash
+python entrainement/ballon_devine.py jeu <devine> devin_v1.pt jeu_v1.pt --sans J03WR9
+```
+
+5 minutes sur la même carte. Sur le match retiré : 97 % des instants justes, et un temps de jeu effectif de
+56 minutes pour 57 annotées.
 
 ## Ballon dans les mains : gardien et touches (25/12)
 

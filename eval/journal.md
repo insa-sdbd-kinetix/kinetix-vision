@@ -3803,3 +3803,178 @@ filmés comme les nôtres, avec leur vrai ballon. Des positions télé au ballon
 
 `soccernet.py` et son test sont retirés du dépôt (dernier état : commit 31691de). Les copies de travail et les réseaux appris
 sont effacés du serveur partagé, par respect de l'accord de confidentialité. Énergie non mesurée pour ces essais.
+
+## 01/01 - Les joueurs disent où est le ballon, et à quelle hauteur (SCRUM-203)
+
+Demande : chercher d'autres données et d'autres méthodes jusqu'à un modèle impeccable, le ballon d'abord.
+
+### Données et modèles regardés
+
+| Source | Contenu | Décision |
+|---|---|---|
+| [Metrica](https://github.com/metrica-sports/sample-data) | 3 matchs anonymes, joueurs et ballon | Sert au réseau ci-dessous |
+| PFF, Coupe du monde 2022 (formulaire) | 64 matchs suivis depuis la télévision, 110 h, actions détaillées | Écarté |
+| OpenSportsBall (Hugging Face, accès demandé) | Foot amateur en plan large, ballon annoté | En attente |
+| OSNet appris sur SportsMOT, publié avec [Deep-EIoU](https://github.com/hsiangwei0903/Deep-EIoU) | Reconnaître un joueur | Écarté |
+
+**PFF, deux essais.** Pour les actions : sur deux matchs regardés, le ballon n'est vu que dans 29 et 52 % des tirs, et il est placé à
+4 et 6 m du tireur (médiane). Y apprendre nos actions reviendrait à apprendre des erreurs. Pour le réseau ci-dessous : 30 % des exemples
+tirés de PFF font un peu moins bien que sans, sur les matchs publics retirés (79,6 contre 81,4 % à moins de 4 m) comme sur les nôtres
+(75,9 contre 76,7 %). Seuls 7 à 11 joueurs sont à l'image, et le ballon est vu 42 % du temps.
+
+**Modèle SportsMOT contre le nôtre**, même mesure que `apparence_joueurs.py mesurer` avec une vignette par seconde : le bon joueur
+est-il le plus ressemblant, 20 s plus tard, sur des matchs qu'aucun des deux n'a vus ?
+
+| Match | Le nôtre | OSNet SportsMOT | Les deux réunis |
+|---|---:|---:|---:|
+| 117093 | **0,640** | 0,309 | 0,641 |
+| 132877 | **0,666** | 0,388 | 0,662 |
+
+Ses joueurs sont filmés de près par la télévision, les nôtres font 30 pixels de large. Ses poids n'affichent aucune licence.
+
+### L'avis des joueurs
+
+Le détecteur prend encore une chaussure, un reflet ou un ballon de réserve pour le ballon. Les 22 joueurs, eux, courent vers le vrai.
+`vision/modules/ballon/avis_joueurs.py` apprend à placer le ballon d'après leurs seuls déplacements, sur 30 matchs publics et aucune de
+nos vidéos. Sortie : une densité de probabilité, lue à l'endroit de chaque candidat du détecteur et ajoutée à sa confiance.
+
+Ce que vaut l'avis seul, aux 7 906 actions annotées de 24 extraits de nos 5 matchs d'entraînement : ballon deviné à 2,6 m près
+(médiane), à moins de 8 m dans 94 % des cas. Il sépare les ballons justes des faux à plus de 8 m avec une aire sous la courbe de 0,966.
+
+**Un défaut vu à l'œil, pas dans les chiffres.** La première version montait à 81 % de ballons justes, mais effaçait aussi 243 s de ballon
+sur 75 min. Sur les 20 plus longs passages où le détecteur était sûr de lui, 8 montrent clairement le vrai ballon (posé pour un corner, ou en
+l'air), 4 un ballon de réserve, et 8 restent indécis sur une image fixe. Deux causes, deux corrections :
+
+- **La hauteur.** Un ballon à 2 m du sol, sur une tête, se projette 10 m derrière le joueur, là où il n'y a personne. L'avis est donc lu à
+  13 hauteurs, de 0 à 17 m, sous chaque candidat, le sol restant le plus probable. La meilleure hauteur donne aussi la vraie place au sol :
+  `position_m` est corrigée pour 7 % des images.
+- **L'arrêt de jeu.** Quand on prépare un corner, les joueurs ne disent plus rien du ballon. Un candidat net (confiance > 0,3) ne perd donc
+  rien, sauf s'il est immobile hors du terrain : c'est alors un ballon de réserve.
+
+Réglage cherché sur les 15 premières minutes des 5 matchs d'entraînement (1 621 actions, une quarantaine de réglages), en rejouant le seul choix du ballon :
+
+| | Juste (< 4 m) | Faux > 8 m | Absent | Ballon effacé |
+|---|---:|---:|---:|---:|
+| Sans l'avis | 0,764 | 0,040 | 0,070 | |
+| Avis, ballon supposé au sol | 0,811 | 0,014 | 0,046 | 243 s |
+| + ballon net ménagé | 0,807 | 0,030 | 0,025 | 73 s |
+| + hauteur, sans ménager | 0,830 | 0,011 | 0,036 | 185 s |
+| **Les deux** (essai) | **0,838** | **0,011** | **0,027** | **59 s** |
+| **Les deux** (code du dépôt) | **0,835** | **0,014** | **0,027** | |
+
+L'essai et le dépôt diffèrent par la caméra : déduite de la table de projection dans l'essai, caméra calée dans le dépôt. La seconde est
+la plus juste (elle donne aux joueurs une taille presque constante, de 1,68 à 1,74 m selon la distance sur 118575, contre 1,59 à 1,79 m), et l'écart
+tient à 5 actions. Coût : 18 s d'un cœur de processeur pour 15 minutes de match.
+
+**Essayé et pas retenu** : un troisième réseau qui voit aussi le ballon avant et après un trou. Sur les matchs publics, il retrouve un ballon
+perdu dans 85 % des cas, contre 44 % pour la ligne droite. Sur les nôtres, il ne tombe juste que pour 23 des 44 absences restantes, se trompe de
+plus de 8 m pour 11, et ne sait pas dire quand il doute. Il remplirait aussi les arrêts de jeu.
+
+### Le jeu est-il arrêté ? Les joueurs le disent aussi
+
+L'avis des joueurs a d'abord aggravé un défaut, vu au premier contrôle sur les matchs jamais appris : pendant les arrêts, le ballon montré
+loin de la sortie et de la reprise passait de 9,4 à 13,7 % des images. À l'œil, sur dix passages : neuf chaussures blanches ou pieds de
+joueurs regroupés, alors que le vrai ballon est dehors ou dans des mains, et un vrai ballon posé au corner.
+
+Les matchs IDSSE disent à chaque image si le ballon est en jeu. `jeu_en_cours.py` l'apprend d'après les joueurs seuls, à partir du réseau
+précédent (2 000 pas, 5 minutes).
+
+| Contrôle du réseau seul | Aire sous la courbe | Instants justes |
+|---|---:|---:|
+| Match de Bundesliga retiré (J03WR9) | 0,996 | 97 % |
+| Metrica 1 et 2, jamais appris | 0,941 et 0,978 | 90 et 94 % |
+| 5 extraits de nos matchs (908 s d'arrêt, 2 638 s de jeu) | 0,991 | arrêt vu 86 à 96 %, jeu vu 97 à 99 % |
+
+Pendant un arrêt, l'avis n'ajoute plus rien à un candidat et lui retire de la confiance ; le ballon est remontré 2 s avant la reprise.
+Le même signal baisse les notes d'action en plein arrêt. Premiers réglages, sur les matchs d'entraînement :
+
+| Ballon, 1 621 actions et 890 s d'arrêt | Juste (< 4 m) | Faux > 8 m | Absent | Inventé à l'arrêt |
+|---|---:|---:|---:|---:|
+| 31/12 | 0,764 | 0,040 | 0,070 | 0,103 |
+| Avis des joueurs | 0,835 | 0,014 | 0,027 | 0,109 |
+| + moins de bonus à l'arrêt | 0,829 | 0,014 | 0,033 | 0,099 |
+| + 3 de retrait, sans retour avant la reprise | 0,832 | 0,012 | 0,032 | 0,045 |
+| **+ 4 de retrait, ballon remontré 2 s avant la reprise** | **0,832** | **0,015** | **0,029** | **0,013** |
+
+**Ce réglage effaçait de vrais ballons.** Sur une autre caméra (TeamTrack, ballon annoté à chaque image), il faisait tomber deux clips de
+61 à 21 % et de 79 à 55 % de ballons justes : le ballon posé pour un coup de pied arrêté disparaissait, parfois au profit d'une chaussure.
+La mesure « inventé » compte tout ballon loin de la sortie et de la reprise, donc aussi celui qu'on ramène. Vérifié à l'œil sur nos
+matchs, pour les 15 passages concernés : 13 vrais ballons, posés, roulants ou portés, 1 marquage de corner, 1 douteux.
+
+Règle finale : à l'arrêt, seul perd un candidat situé dans la moitié basse d'un joueur, ou presque invisible (confiance sous 0,1). Loin des
+joueurs, il garde la confiance du détecteur.
+
+| | Nos 5 matchs, juste | Ballon sur un pied, part de l'arrêt | TeamTrack, 10 clips de réglage, juste | faux |
+|---|---:|---:|---:|---:|
+| 31/12 | 0,764 | | 0,879 | 0,036 |
+| Avis des joueurs, sans réseau d'arrêt | 0,835 | 0,024 | 0,903 | 0,042 |
+| Retrait pour tous | 0,832 | 0,002 | 0,808 | 0,106 |
+| **Retrait aux pieds des joueurs** | **0,832** | **0,008** | **0,870** | **0,040** |
+
+Le réseau d'arrêt coûte donc 3 points sur TeamTrack, tous sur les deux mêmes clips, et évite deux chaussures sur trois chez nous. Retirer
+moins (1 à 3), exiger plus de certitude (4 ou 6), garder aussi un ballon très net aux pieds (0,3 à 0,8) : même compromis, rien de mieux.
+Sur les 7 clips TeamTrack réservés : 0,914 -> 0,915 de ballons justes, 0,045 -> 0,048 de faux. Ils ne contiennent aucun arrêt reconnu : ils disent
+seulement que le reste ne bouge pas.
+
+| Actions, 24 tranches, chaque match jugé par des réseaux qui ne l'ont pas appris | Passes F1 | Tranches mieux / moins bien | Récupérations F1 |
+|---|---:|---:|---:|
+| Sans | 0,888 | | 0,523 |
+| **Notes baissées à l'arrêt (1)** | **0,891** | **15 / 2** | **0,527** |
+| Deux fois plus | 0,891 | 16 / 5 | 0,531 |
+
+Essayé et pas retenu : dater les sorties par le passage du jeu à l'arrêt (précision moyenne de la sortie 0,42 -> 0,34). Une faute arrête aussi
+le jeu, et le changement d'allure des joueurs n'est pas net à la seconde près.
+
+**Nouvelle statistique : le temps de jeu effectif** (`playing_time_s` dans l'analyse, et dans le rapport). Sur les deux mi-temps du match
+retiré : 29,0 minutes pour 29,5 annotées, puis 26,9 pour 27,4.
+
+### Réseaux vidéo plus grands pour les actions
+
+Le réseau qui regarde l'image autour du ballon (`regard_v2.pt`) voit de petites vignettes image par image. Deux réseaux vidéo préentraînés,
+bien plus gros, ont été appris à sa place sur nos matchs, chacun jugé sur des matchs retirés.
+
+| Mélange jugé | Matchs retirés | Passes F1 | Récupérations F1 | Tirs (justes / annoncés / vrais) | Apprentissage |
+|---|---|---:|---:|---|---|
+| Actuel | 118576 | 0,897 | 0,532 | 21 justes | |
+| + ConvNeXt | 118576 | 0,898 | 0,515 | 19 justes | arrêté après un match |
+| Actuel | 118576, 118578 | 0,893 | 0,526 | 32 / 48 / 53 | |
+| Swin vidéo à la place | 118576, 118578 | 0,892 | 0,530 | 30 / 54 / 53 | 2 h 55 par réseau |
+| Swin vidéo en plus | 118576, 118578 | 0,895 | 0,524 | 32 / 53 / 53 | 2 h 55 par réseau |
+
+**Écartés** : tout tient dans le bruit, pour un réseau de 7,3 Go en mémoire à l'apprentissage.
+
+### Contrôle sur les matchs jamais appris
+
+27 extraits de 5 matchs de mesure, aucun réglage fait dessus. Ballon jugé au moment de 3 771 actions (117092 de nuit, 117093, 132877).
+
+| | 31/12 | Retrait pour tous à l'arrêt | **Code final** |
+|---|---:|---:|---:|
+| Ballon juste (< 4 m) | 0,895 | 0,934 | **0,936** |
+| Ballon faux à plus de 8 m | 0,030 | 0,015 | **0,015** |
+| Ballon absent | 0,033 | 0,013 | **0,011** |
+| Ballon juste de nuit (117092) | 0,813 | 0,903 | **0,903** |
+| Actions gagnées / perdues | | 191 / 45 | **191 / 38** |
+| Passes F1, 22 extraits de jour | 0,914 | 0,921 | **0,919** |
+| Passes données à la bonne équipe | 0,965 | 0,965 | **0,965** |
+| Possession à la bonne équipe | 0,983 | 0,983 | **0,983** |
+| Récupérations, précision / rappel | 0,571 / 0,569 | 0,566 / 0,574 | **0,571 / 0,570** |
+| Tirs : justes / annoncés / vrais | 33 / 48 / 43 | 30 / 43 / 43 | **31 / 45 / 43** |
+| Buts | 6 / 7 / 7 | 6 / 7 / 7 | **6 / 7 / 7** |
+| Sorties | 61 / 85 / 91 | 62 / 77 / 91 | **60 / 79 / 91** |
+| Touches | 40 / 50 / 54 | 40 / 45 / 54 | **40 / 51 / 54** |
+| Passes F1, 3 extraits de nuit | 0,874 | 0,880 | **0,877** |
+
+**Lecture** : deux tiers des ballons absents et la moitié des gros écarts ont disparu, et la nuit rattrape presque le jour. Les actions bougent peu : l'écart
+des passes (+0,004, intervalle de -0,002 à +0,011) n'est pas certain. Le code final remontre 472 s de ballon à l'arrêt que le retrait pour
+tous effaçait ; sur 24 passages tirés au hasard, 18 montrent clairement un ballon, 2 sont faux, 4 restent indécis. Rien ne dit en revanche si c'est le
+ballon du match ou un ballon de réserve.
+
+Joueurs, C1 et C2 en entier : rappel 0,949 et 0,950, précision 0,998 et 0,985, IDF1 0,918 et 0,962, 32 et 24 changements d'identité par minute,
+comme au 31/12 : rien n'a changé de ce côté. Les mesures en pixels sont dans `synthese.csv` (étiquette `avis-joueurs`).
+
+**Coût** : 105 s et 6,1 Wh pour les 4 minutes de C1, 117 s et 6,6 Wh pour C2, détections déjà en cache, une seule répétition sur un
+serveur partagé. Apprentissage du
+réseau d'arrêt : 5 minutes ; réseaux vidéo écartés : 2 h 55 chacun. Énergie non mesurée pour les apprentissages.
+
+**À suivre** : sur TeamTrack, un clip d'arrêt garde 9 points de moins et un autre 23 que sans le réseau d'arrêt. OpenSportsBall, si l'accès est accordé,
+donnera une troisième caméra pour trancher.

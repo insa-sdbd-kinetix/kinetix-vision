@@ -281,7 +281,9 @@ const tirs = A.events.filter((e) => e.type === "shot").length;
 const deduits = A.events.filter((e) => e.type === "shot" && e.inferred).length;
 const score = Object.entries(A.teams).map(([e, t]) => `${NOMS[e]} ${t.goals}`).join(", ");
 $("titre").textContent = "Analyse de match";
-$("resume").textContent = `Extrait de ${minutes(A.metadata.duration_s)}. ${A.players.length} joueurs, ` +
+const effectif = A.metadata.playing_time_s;
+$("resume").textContent = `Extrait de ${minutes(A.metadata.duration_s)}` +
+  (effectif == null ? "" : `, dont ${minutes(effectif)} de jeu effectif`) + `. ${A.players.length} joueurs, ` +
   `${A.events.filter((e) => e.type === "pass").length} passes, ${tirs} tir${tirs > 1 ? "s" : ""}` +
   `${deduits ? ` (dont ${deduits} non vu${deduits > 1 ? "s" : ""}, déduit${deduits > 1 ? "s" : ""} de la suite du jeu)` : ""}. Buts dans l'extrait : ${score}. ` +
   `Le ballon est bien vu sur ${pourcent(A.metadata.ball_seen)} des images : les passes et la possession sont estimées sur ce temps-là.`;

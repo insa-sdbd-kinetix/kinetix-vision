@@ -298,6 +298,7 @@ def test_passe_complete_avec_le_ballon_tenu_par_le_gardien(tmp_path, monkeypatch
     # Sans cela, la zone vient de la caméra du vrai match, absente du dépôt
     monkeypatch.setattr(run, "charger_zone_ballon", lambda *_: np.ones((680, 1060), bool))
     cfg = run.charger_config("configs/football.yaml")
+    cfg.pop("jeu_en_cours")  # personne ne bouge : ses poids, s'ils sont là, y verraient un arrêt
     args = argparse.Namespace(video=chemin, debut=0, fin=75, tracker="bytetrack", reglage_suivi=[])
     modele = SimpleNamespace(names={0: "player", 1: "other"})
     images, *_ = run.une_passe(args, cfg, modele, table, set(), cache)

@@ -283,6 +283,20 @@ def melanger(genres, qui, equipes, regard, reglages):
     return genres, qui * total / np.maximum(qui.sum(axis=1, keepdims=True), 1e-9)
 
 
+def ecarter_arrets(genres, en_jeu, arret):
+    """Baisse les notes en plein arrêt de jeu, où un contact n'est pas une action.
+
+    `en_jeu` : chance (n,) que le jeu soit en cours, voir `ballon/jeu_en_cours.py`. `arret` : sa
+    part, en log des chances. La note « sortie » ne change pas : c'est elle qui arrête le jeu.
+    """
+    notes = expit(
+        logit(np.clip(genres, 1e-6, 1 - 1e-6)) + arret * np.log(np.clip(en_jeu, 1e-4, 1))[:, None]
+    )
+    sortie = list(GENRES).index("sortie")
+    notes[:, sortie] = genres[:, sortie]
+    return notes
+
+
 def suite_de_joueurs(contacts, parts, equipes, oubli=250):
     """Joueur de chaque contact : la suite la plus probable de tout l'extrait (Viterbi).
 
@@ -416,7 +430,7 @@ def touches_de_balle(genres, qui, distances, equipes, reglages, du_but=None):
     return liste, lances, tirs, refuses
 
 
-def lire_actions(reseau, t, sens, taille, dimensions, fps, reglages):
+def lire_actions(reseau, t, sens, taille, dimensions, fps, reglages, en_jeu=None):
     """`touches_de_balle` d'un extrait, quelle que soit sa cadence, et note « sortie » par image.
 
     Parameters
@@ -427,6 +441,8 @@ def lire_actions(reseau, t, sens, taille, dimensions, fps, reglages):
     fps : float
     reglages : dict
         Voir `touches_de_balle`.
+    en_jeu : np.ndarray or None, optional
+        Voir `ecarter_arrets`.
     """
     n = len(t["images"])
     lues = np.unique(np.round(np.arange(0, n, fps / FPS)).astype(int).clip(0, n - 1))
@@ -436,6 +452,8 @@ def lire_actions(reseau, t, sens, taille, dimensions, fps, reglages):
     genres, qui = noter(reseau, joueurs, ballon, distances)
     if t.get("regard") is not None:
         genres, qui = melanger(genres, qui, t["equipes"], [x[lues] for x in t["regard"]], reglages)
+    if en_jeu is not None:
+        genres = ecarter_arrets(genres, en_jeu[lues], reglages["arret"])
     buts = np.array([dimensions[0] if sens[int(e)] > 0 else 0.0 for e in t["equipes"]])
     places = extrait["positions"]
     du_but = np.hypot(places[..., 0] - buts, places[..., 1] - dimensions[1] / 2)
