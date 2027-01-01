@@ -96,16 +96,16 @@ suivi de son identifiant de suivi : « ?8 » n'est pas le numéro 8.
 `home` et `away` sont les deux équipes du résultat : le programme ne sait pas laquelle reçoit. Un
 extrait doit tenir dans une seule mi-temps, car le sens d'attaque est supposé fixe.
 
-Fiabilité mesurée sur des matchs jamais appris (`eval/journal.md`, entrées du 25 au 31/12). Les actions
+Fiabilité mesurée sur des matchs jamais appris (`eval/journal.md`, entrées du 25/12 au 1/01). Les actions
 viennent de 22 extraits de deux matchs, 2 h 27 en tout :
 
 - bonne : possession (98 % à la bonne équipe), distances (2 % d'écart par joueur), vitesses, forme du
   bloc ;
-- correcte : passes (92 % des passes annoncées sont vraies, 91 % des vraies sont trouvées, 96 % à la bonne
-  équipe et 91 % au bon joueur), touches (40 justes sur 50 annoncées, 54 vraies), numéros de maillot (en
+- correcte : ballon (à moins de 4 m de sa vraie place dans 94 % de 3 771 actions, nuit comprise), passes (F1 0,92, 96 % à la
+  bonne équipe et 91 % au bon joueur), touches (40 justes sur 51 annoncées, 54 vraies), numéros de maillot (en
   4 minutes, 82 % des joueurs ont le leur, 97 % de ces numéros sont justes) ;
 - à vérifier sur la vidéo : buts (6 justes sur 7 annoncés, 7 vrais : trop peu de cas pour conclure), tirs
-  (33 justes sur 48 annoncés, 43 vrais), sorties (61 justes sur 85, 91 vraies) et récupérations (57 % de
+  (31 justes sur 45 annoncés, 43 vrais), sorties (60 justes sur 79, 91 vraies) et récupérations (57 % de
   celles annoncées sont vraies, 57 % des vraies sont trouvées) ;
-- de nuit : un peu en dessous, sur 12 minutes d'un seul match (91 % des passes annoncées sont vraies, 84 % des
-  vraies sont trouvées, possession 98 %). Un autre stade éclairé peut donner moins bien.
+- de nuit : un peu en dessous, sur 12 minutes d'un seul match (passes F1 0,88, ballon juste dans 90 % des
+  actions). Un autre stade éclairé peut donner moins bien.
